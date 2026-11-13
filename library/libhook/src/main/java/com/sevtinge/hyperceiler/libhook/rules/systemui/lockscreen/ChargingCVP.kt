@@ -31,7 +31,7 @@ import com.sevtinge.hyperceiler.common.utils.PrefsBridge
 import com.sevtinge.hyperceiler.libhook.base.BaseHook
 import io.github.lingqiqi5211.ezhooktool.core.callMethod
 import io.github.lingqiqi5211.ezhooktool.core.callStaticMethod
-import io.github.lingqiqi5211.ezhooktool.core.findMethod
+import io.github.lingqiqi5211.ezhooktool.core.findMethodOrNull
 import io.github.lingqiqi5211.ezhooktool.xposed.common.HookParam
 import io.github.lingqiqi5211.ezhooktool.xposed.dsl.createHook
 import io.github.lingqiqi5211.ezhooktool.xposed.dsl.createHooks
@@ -86,9 +86,12 @@ object ChargingCVP : BaseHook() {
         }
 
 
-        // 修改底部文本信息
-        findClassIfExists("com.miui.charge.ChargeUtils")?: findClass("com.android.keyguard.charge.ChargeUtils").findMethod { name("getChargingHintText"); paramCount(3) }
-            .createHook {
+        // 修改底部文本信息：getChargingHintText 在三版 SystemUI 的 ChargeUtils 上皆无
+        // （仅旧 ROM/Settings 侧存在）→ 两个候选类与方法全部改空安全，缺失即跳过、不中断 init
+        val chargeUtils = findClassIfExists("com.miui.charge.ChargeUtils")
+            ?: findClassIfExists("com.android.keyguard.charge.ChargeUtils")
+        chargeUtils?.findMethodOrNull { name("getChargingHintText"); paramCount(3) }
+            ?.createHook {
                 after { param ->
                     param.result = param.result?.let {
                         "${getTemp()}$it\n${getCVP()}"
@@ -140,30 +143,34 @@ object ChargingCVP : BaseHook() {
                 }
 
                 fun doUpdateForHyperOS() {
-                    val mBatteryStatus =
-                        instanceMiuiChargeController.getObjectFieldOrNull("mBatteryStatus")!!
-                    val level = mBatteryStatus.getObjectFieldOrNull("level")
-                    val plugged = mBatteryStatus.getObjectFieldOrNull("plugged") as Int
-                    val isPluggedIn =
-                        mBatteryStatus.callMethod("isPluggedIn", plugged)
-                    val mContext =
-                        instanceMiuiChargeController.getObjectFieldOrNull("mContext")
-                    val clazzChargeUtils =
-                        findClass("com.miui.charge.ChargeUtils", lpparam.classLoader)
-                    val chargingHintText =
-                        callStaticMethod(
-                            clazzChargeUtils,
-                            "getChargingHintText",
-                            level,
-                            isPluggedIn,
-                            mContext
+                    // getChargingHintText / mComputePowerIndication 在三版目标 ROM 皆无：
+                    // 整段 try 一次，缺失时该刷新周期静默降级（不再写入 CVP 文本）。
+                    runCatching {
+                        val mBatteryStatus =
+                            instanceMiuiChargeController.getObjectFieldOrNull("mBatteryStatus")!!
+                        val level = mBatteryStatus.getObjectFieldOrNull("level")
+                        val plugged = mBatteryStatus.getObjectFieldOrNull("plugged") as Int
+                        val isPluggedIn =
+                            mBatteryStatus.callMethod("isPluggedIn", plugged)
+                        val mContext =
+                            instanceMiuiChargeController.getObjectFieldOrNull("mContext")
+                        val clazzChargeUtils =
+                            findClass("com.miui.charge.ChargeUtils", lpparam.classLoader)
+                        val chargingHintText =
+                            callStaticMethod(
+                                clazzChargeUtils,
+                                "getChargingHintText",
+                                level,
+                                isPluggedIn,
+                                mContext
+                            )
+                        keyguardIndicationController.setObjectField("mComputePowerIndication", chargingHintText)
+                        keyguardIndicationController.callMethod(
+                            "updateDeviceEntryIndication",
+                            null,
+                            false
                         )
-                    keyguardIndicationController.setObjectField("mComputePowerIndication", chargingHintText)
-                    keyguardIndicationController.callMethod(
-                        "updateDeviceEntryIndication",
-                        null,
-                        false
-                    )
+                    }
                 }
             }
 

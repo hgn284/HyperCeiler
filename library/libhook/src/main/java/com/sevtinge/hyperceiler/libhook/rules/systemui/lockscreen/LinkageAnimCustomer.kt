@@ -24,7 +24,7 @@ import com.sevtinge.hyperceiler.common.utils.PrefsBridge
 import com.sevtinge.hyperceiler.libhook.base.BaseHook
 import io.github.lingqiqi5211.ezhooktool.core.callMethod
 import io.github.lingqiqi5211.ezhooktool.xposed.dsl.beforeHookMethod
-import io.github.lingqiqi5211.ezhooktool.xposed.dsl.getObjectField
+import io.github.lingqiqi5211.ezhooktool.xposed.dsl.getObjectFieldOrNull
 
 // from https://github.com/Art-Chen/MIUI-Extra-YukiAPI/blob/f5a3ba5d17e0e62114fc355c3ff1a8daa9da94ff/app/src/main/java/moe/chenxy/miuiextra/hooker/entity/systemui/LinkageAnimCustomer.kt
 class LinkageAnimCustomer : BaseHook() {
@@ -35,58 +35,75 @@ class LinkageAnimCustomer : BaseHook() {
     fun initAnim() {
         if (listener != null) return
 
-        listener =
-            findClass($$"com.android.keyguard.clock.animation.ClockBaseAnimation$1").getDeclaredConstructor(
-                SurfaceControl.Transaction::class.java, Int::class.java
-            ).newInstance(SurfaceControl.Transaction(), 1 /* toLock */)
-        showEase =
-            findClass($$"miuix.animation.utils.EaseManager$InterpolateEaseStyle").declaredConstructors[0].newInstance(
-                20,
-                floatArrayOf(1.0f)
-            )
+        // 三版目标 ROM 的 ClockBaseAnimation$1 已随 R8 重排不存在（class 缺失即 findClass 抛错），
+        // ease/AnimConfig 内部亦跨版漂移：整体 try 一次，失败时三个状态量保持 null，
+        // 钩体经既有 `?.` 路径自然降级（不再挂接联动动画监听）。
+        runCatching {
+            listener =
+                findClass($$"com.android.keyguard.clock.animation.ClockBaseAnimation$1").getDeclaredConstructor(
+                    SurfaceControl.Transaction::class.java, Int::class.java
+                ).newInstance(SurfaceControl.Transaction(), 1 /* toLock */)
+            showEase =
+                findClass($$"miuix.animation.utils.EaseManager$InterpolateEaseStyle").declaredConstructors[0].newInstance(
+                    20,
+                    floatArrayOf(1.0f)
+                )
 
-        animConfig =
-            findClass("miuix.animation.base.AnimConfig").declaredConstructors[0].newInstance()
-        val listeners = animConfig!!.getObjectField("listeners") as HashSet<Any>
-        listeners.add(listener!!)
+            animConfig =
+                findClass("miuix.animation.base.AnimConfig").declaredConstructors[0].newInstance()
+            val listeners = animConfig!!.getObjectFieldOrNull("listeners") as? HashSet<Any>
+            listeners?.add(listener!!)
+        }.onFailure {
+            listener = null
+            showEase = null
+            animConfig = null
+        }
     }
 
     override fun init() {
-        findClass("com.android.keyguard.clock.animation.ClockBaseAnimation")
-            .beforeHookMethod(
-                "doAnimationToAod",
-                Boolean::class.java,
-                Boolean::class.java,
-                Boolean::class.java
-            ) { param ->
-                val fromKeyguard = param.args[2] as Boolean
-                if (!fromKeyguard) return@beforeHookMethod
+        // doAnimationToAod 重载跨版漂移（OS3: (IZZ)/(ZZ)，OS4: (IZZ)/(ZZ)/(ZZZZ+tracker)），
+        // 本规则按 (Boolean,Boolean,Boolean) 定位的 (ZZZ) 签名在三版皆无：
+        // 注册期不匹配即抛错 → 用 runCatching 包住，失配时整体跳过、不中断宿主规则 init。
+        // 钩体内改用 `as?` + 越界守卫：即便命中 (IZZ)/(ZZ) 重载，类型/下标不符也安全早退。
+        runCatching {
+            findClass("com.android.keyguard.clock.animation.ClockBaseAnimation")
+                .beforeHookMethod(
+                    "doAnimationToAod",
+                    Boolean::class.java,
+                    Boolean::class.java,
+                    Boolean::class.java
+                ) { param ->
+                    if (param.args.size < 3) return@beforeHookMethod
+                    val fromKeyguard = param.args[2] as? Boolean ?: return@beforeHookMethod
+                    if (!fromKeyguard) return@beforeHookMethod
 
-                val toAod = param.args[0] as Boolean
-                val hasNotification = param.args[1] as Boolean
+                    val toAod = param.args[0] as? Boolean ?: return@beforeHookMethod
+                    val hasNotification = param.args[1] as? Boolean ?: return@beforeHookMethod
 
-                val on = PrefsBridge.getInt("system_ui_lock_screen_linkage_anim_on", 300)
-                val off = PrefsBridge.getInt("system_ui_lock_screen_linkage_anim_off", 300)
+                    val on = PrefsBridge.getInt("system_ui_lock_screen_linkage_anim_on", 300)
+                    val off = PrefsBridge.getInt("system_ui_lock_screen_linkage_anim_off", 300)
 
-                if (toAod) {
-                    val mWallpaperHideEase =
-                        param.thisObject.getObjectField("mWallpaperHideEase")
-                    mWallpaperHideEase?.callMethod("setDuration", off.toLong())
-                } else {
-                    initAnim()
+                    if (toAod) {
+                        // mWallpaperHideEase 三版皆无（跨版改名）：改空安全读法，缺失即跳过
+                        val mWallpaperHideEase =
+                            param.thisObject.getObjectFieldOrNull("mWallpaperHideEase")
+                        mWallpaperHideEase?.callMethod("setDuration", off.toLong())
+                    } else {
+                        initAnim()
 
-                    showEase?.callMethod("setDuration", on.toLong())
-                    val stateStyle = callStaticMethod(
-                        findClass("miuix.animation.Folme"),
-                        "useValue",
-                        arrayOf("WallpaperParam")
-                    )
-                    animConfig?.callMethod("setEase", showEase)
-                    stateStyle?.callMethod("to", arrayOf("wallpaperBlack", 0f, animConfig))
+                        showEase?.callMethod("setDuration", on.toLong())
+                        val stateStyle = callStaticMethod(
+                            findClass("miuix.animation.Folme"),
+                            "useValue",
+                            arrayOf("WallpaperParam")
+                        )
+                        animConfig?.callMethod("setEase", showEase)
+                        stateStyle?.callMethod("to", arrayOf("wallpaperBlack", 0f, animConfig))
 
-                    param.thisObject.callMethod("doAnimationToAod", false, hasNotification)
-                    param.result = null
+                        param.thisObject.callMethod("doAnimationToAod", false, hasNotification)
+                        param.result = null
+                    }
                 }
-            }
+        }
     }
 }
