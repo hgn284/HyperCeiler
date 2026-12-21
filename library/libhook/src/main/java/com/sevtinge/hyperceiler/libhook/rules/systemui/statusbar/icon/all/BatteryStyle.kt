@@ -26,10 +26,12 @@ import com.sevtinge.hyperceiler.common.utils.PrefsBridge
 import com.sevtinge.hyperceiler.libhook.base.BaseHook
 import com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isMoreHyperOSVersion
 import com.sevtinge.hyperceiler.libhook.utils.api.DisplayUtils.dp2px
-import io.github.lingqiqi5211.ezhooktool.core.findMethod
+import io.github.lingqiqi5211.ezhooktool.core.findMethodOrNull
 import io.github.lingqiqi5211.ezhooktool.core.loadClass
 import io.github.lingqiqi5211.ezhooktool.xposed.common.HookParam
 import io.github.lingqiqi5211.ezhooktool.xposed.dsl.createAfterHook
+import io.github.lingqiqi5211.ezhooktool.xposed.dsl.getObjectField
+import io.github.lingqiqi5211.ezhooktool.xposed.dsl.getObjectFieldOrNull
 
 object BatteryStyle : BaseHook() {
     private val fontSize by lazy {
@@ -65,7 +67,11 @@ object BatteryStyle : BaseHook() {
     }
 
     override fun init() {
-        mBatteryMeterViewClass.findMethod { name("updateAll$1") }.createAfterHook { param ->
+        // 更新路径按名候选：旧 ROM 的 lambda 名 updateAll$1 在三版目标 ROM 中均已不存在，
+        // 稳定的结构锚点是 updateAll（三版在位）。命中哪个挂哪个，都不存在则跳过（只降级）。
+        val updateMethod = mBatteryMeterViewClass.findMethodOrNull { name("updateAll$1") }
+            ?: mBatteryMeterViewClass.findMethodOrNull { name("updateAll") } ?: return
+        updateMethod.createAfterHook { param ->
                 hookStatusBattery(param)
             }
     }
@@ -132,8 +138,10 @@ object BatteryStyle : BaseHook() {
             getObjectField(param.thisObject, "mBatteryPercentView") as TextView
         val mBatteryPercentMarkView =
             getObjectField(param.thisObject, "mBatteryPercentMarkView") as TextView
-        val mBatteryTextDigitView =
-            getObjectField(param.thisObject, "mBatteryTextDigitView") as TextView
+        // 数字位 TextView：旧 ROM 为 mBatteryTextDigitView；三版目标 ROM 的数字位即
+        // mBatteryPercentView（mBatteryTextDigitView 三版皆无）。按候选解析，取第一个在位者。
+        val mBatteryTextDigitView = (param.thisObject.getObjectFieldOrNull("mBatteryTextDigitView")
+            ?: mBatteryPercentView) as TextView
 
         // 交换电池图标与电量位置（电量外显下才能正常交换）
         // Todo：HyperOS3 因为修改了布局，需要重新适配

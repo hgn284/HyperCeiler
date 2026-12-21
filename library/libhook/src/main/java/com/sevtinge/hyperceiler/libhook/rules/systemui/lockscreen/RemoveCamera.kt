@@ -43,11 +43,12 @@ object RemoveCamera : BaseHook() {
             }
         }
 
-        // 屏蔽滑动撞墙动画
-        loadClassOrNull("com.android.keyguard.KeyguardMoveRightController")!!.findMethod { name("onTouchMove"); paramCount(2) }.createHook {
+        // 屏蔽滑动撞墙动画（KeyguardMoveRightController 三版目标 ROM 皆无 —— 不存在则跳过，不中断）
+        val moveRightController = loadClassOrNull("com.android.keyguard.KeyguardMoveRightController")
+        moveRightController?.findMethod { name("onTouchMove"); paramCount(2) }?.createHook {
                 returnConstant(false)
             }
-        loadClassOrNull("com.android.keyguard.KeyguardMoveRightController")!!.findMethod { name("reset") }.createHook {
+        moveRightController?.findMethod { name("reset") }?.createHook {
                 returnConstant(null)
             }
     }
