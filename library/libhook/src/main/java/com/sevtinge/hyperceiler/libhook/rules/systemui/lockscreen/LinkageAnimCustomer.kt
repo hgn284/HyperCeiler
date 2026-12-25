@@ -61,17 +61,21 @@ class LinkageAnimCustomer : BaseHook() {
     }
 
     override fun init() {
-        // doAnimationToAod 重载跨版漂移（OS3: (IZZ)/(ZZ)，OS4: (IZZ)/(ZZ)/(ZZZZ+tracker)），
-        // 本规则按 (Boolean,Boolean,Boolean) 定位的 (ZZZ) 签名在三版皆无：
-        // 注册期不匹配即抛错 → 用 runCatching 包住，失配时整体跳过、不中断宿主规则 init。
-        // 钩体内改用 `as?` + 越界守卫：即便命中 (IZZ)/(ZZ) 重载，类型/下标不符也安全早退。
+        // doAnimationToAod 重载跨版漂移；402 真机实证：ClockBaseAnimation 仅存 (ZZ)V 与
+        // (ZZZZ,AnimationTracker)V 两个重载，字节码 iput 序+日志字符串证实后者参数序为
+        // (toAod, hasNotification, fromKeyguard, needAnim, tracker)，与钩体 args[0..2] 语义一致。
+        // 原 (Z,Z,Z) 挂点三版皆无 → 改挂 (Z,Z,Z,Z,AnimationTracker)；
+        // 其余版本若重载缺失，注册期抛错由 runCatching 吞掉、不中断宿主规则 init。
+        // 钩体内保留 `as?` + 越界守卫：类型/下标不符也安全早退。
         runCatching {
             findClass("com.android.keyguard.clock.animation.ClockBaseAnimation")
                 .beforeHookMethod(
                     "doAnimationToAod",
                     Boolean::class.java,
                     Boolean::class.java,
-                    Boolean::class.java
+                    Boolean::class.java,
+                    Boolean::class.java,
+                    findClass("com.android.keyguard.clock.animation.AnimationTracker")
                 ) { param ->
                     if (param.args.size < 3) return@beforeHookMethod
                     val fromKeyguard = param.args[2] as? Boolean ?: return@beforeHookMethod

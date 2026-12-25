@@ -28,6 +28,7 @@ import com.sevtinge.hyperceiler.libhook.base.BaseLoad;
 import com.sevtinge.hyperceiler.libhook.rules.systemsettings.AllowManageAllNotifications;
 import com.sevtinge.hyperceiler.libhook.rules.systemsettings.MoreNotificationSettings;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.AutoDismissExpandedPopupsHook;
+import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.BlurEnable;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.ControlCenterStyle;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.CustomCarrierText;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.DisableTransparent;
@@ -36,8 +37,13 @@ import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.MuteVisible
 import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.NotificationColor;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.NotificationImportanceHyperOSFix;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.NotificationWeather;
+import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.HideDelimiter;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.OldWeather;
+import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.QQSGrid;
+import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.QSGrid;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.RedirectToNotificationChannelSetting;
+import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.ShadeHeaderGradientBlur;
+import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.SmartHome;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.RemoveNotifNumLimitOS4;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.UnimportantNotification;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.ZenModeFix;
@@ -57,7 +63,12 @@ import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.tiles.NewFl
 import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.tiles.ReduceBrightColorsTile;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.tiles.SnowLeopardModeTile;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.tiles.SunlightModeTile;
+import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.tiles.TaplusTile;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.lockscreen.AllowThirdLockScreenUseFace;
+import com.sevtinge.hyperceiler.libhook.rules.systemui.lockscreen.ChargingCVP;
+import com.sevtinge.hyperceiler.libhook.rules.systemui.lockscreen.CustomizeBottomButton;
+import com.sevtinge.hyperceiler.libhook.rules.systemui.lockscreen.LinkageAnimCustomer;
+import com.sevtinge.hyperceiler.libhook.rules.systemui.lockscreen.RemoveCamera;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.lockscreen.DisableUnlockByBleToast;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.lockscreen.HideLockScreenHint;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.lockscreen.HideLockScreenStatusBar;
@@ -66,6 +77,8 @@ import com.sevtinge.hyperceiler.libhook.rules.systemui.lockscreen.KeepNotificati
 import com.sevtinge.hyperceiler.libhook.rules.systemui.lockscreen.LockScreenDoubleTapToSleep;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.lockscreen.NotificationShowOnKeyguard;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.lockscreen.ScramblePIN;
+import com.sevtinge.hyperceiler.libhook.rules.systemui.navigation.HandleLineCustom;
+import com.sevtinge.hyperceiler.libhook.rules.systemui.navigation.NavigationCustom;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.navigation.RotationButtonB;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.other.AutoSEffSwitchForSystemUi;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.other.BrightnessPct;
@@ -73,6 +86,7 @@ import com.sevtinge.hyperceiler.libhook.rules.systemui.other.DisableBottomBar;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.other.DisableInfinitymodeGesture;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.other.DisableMiuiMultiWinSwitch;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.other.ForceFreeformResize;
+// import com.sevtinge.hyperceiler.libhook.rules.systemui.other.FuckStatusbarGestures; // 2026-12-23 死挂点移除
 import com.sevtinge.hyperceiler.libhook.rules.systemui.other.GuidedAccessDialogBlock;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.other.MonetThemeOverlay;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.other.NotificationFreeform;
@@ -106,6 +120,8 @@ import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.network.Network
 import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.network.NetworkSpeedSpacing;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.network.NewNetworkSpeed;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.network.NewNetworkSpeedStyle;
+import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.UnlockAlwaysOnDisplay;
+import com.sevtinge.hyperceiler.libhook.utils.hookapi.systemui.Keyguard;
 import com.sevtinge.hyperceiler.libhook.utils.hookapi.systemui.MiuiStub;
 import com.sevtinge.hyperceiler.libhook.utils.hookapi.systemui.controlcenter.MediaControlBgFactory;
 
@@ -135,6 +151,10 @@ public class SystemUIB extends BaseLoad {
         MiuiStub.createHook();
         initHook(new com.sevtinge.hyperceiler.libhook.rules.systemui.navigation.BackGestureWidthOS4(),
             isHyperOSVersion(4f));
+        // OS4 ⑤ 资源级移植（2026-12-25）：setDensityReplacement/setObjectReplacement 无类目标，
+        // OS4 arsc 资源名验证归真机阶段。
+        initHook(new HandleLineCustom(), PrefsBridge.getBoolean("system_ui_navigation_handle_custom"));
+        initHook(new NavigationCustom(), PrefsBridge.getBoolean("system_ui_navigation_custom"));
         // PluginHelper
         initHook(NewPluginHelperKt.INSTANCE);
         // Actions
@@ -151,6 +171,14 @@ public class SystemUIB extends BaseLoad {
         initHook(AllowThirdLockScreenUseFace.INSTANCE, PrefsBridge.getBoolean("system_ui_lock_screen_allow_third_face"));
         initHook(new DisableUnlockByBleToast(), PrefsBridge.getBoolean("system_ui_lock_screen_disable_unlock_by_ble_toast"));
         initHook(LockScreenDoubleTapToSleep.INSTANCE, PrefsBridge.getBoolean("system_ui_lock_screen_double_lock"));
+        // OS4 B 类移植（V 容器规则，2026-12-22）：B 容器 minSdk=36 已隐含 OS4 代际，
+        // V 注册行中的 !isMoreSmallVersion(200, 2f) 守卫在 OS4 上恒为 false，故不再叠加。
+        initHook(CustomizeBottomButton.INSTANCE, Keyguard.getLeftButtonType() != 0);
+        initHook(RemoveCamera.INSTANCE, PrefsBridge.getBoolean("system_ui_lock_screen_hide_camera"));
+        initHook(new LinkageAnimCustomer(), PrefsBridge.getBoolean("system_ui_lock_screen_linkage_anim"));
+        // OS4 ④ 部分移植（2026-12-25）：主目标 ChargeUtils/MiuiChargeController/KeyguardIndication* 均在；
+        // MiuiDependency 段已做锚点降级，真机验证。
+        initHook(ChargingCVP.INSTANCE, PrefsBridge.getBoolean("system_ui_lock_screen_show_charging_cv"));
 
         // 状态栏图标
         initHook(new StatusBarIcon(), true);
@@ -220,6 +248,15 @@ public class SystemUIB extends BaseLoad {
         initHook(ControlCenterStyle.INSTANCE, PrefsBridge.getBoolean("system_control_center_unlock_old"));
         initHook(CustomCarrierText.INSTANCE, PrefsBridge.getStringAsInt("system_ui_control_center_hide_operator", 0) != 0);
         initHook(new NotificationColor(), PrefsBridge.getBoolean("system_ui_control_center_opt_notification_element_background_color"));
+        // OS4 B 类移植（V 容器规则，2026-12-22）
+        initHook(new ShadeHeaderGradientBlur(), PrefsBridge.getBoolean("system_ui_shade_header_gradient_blur"));
+        initHook(new BlurEnable(), PrefsBridge.getBoolean("system_ui_control_center_statusbar_blur"));
+        initHook(new SmartHome());
+        initHook(new QSGrid(), PrefsBridge.getBoolean("system_control_center_old_enable"));
+        initHook(new QQSGrid(), PrefsBridge.getBoolean("system_control_center_old_enable"));
+        // OS4 ④ 部分移植（2026-12-25）：运营商文本隐藏主路径 MiuiCarrierTextController 在；
+        // ControlCenterStatusBar 段 OS4 缺失，规则内 try/catch 自然跳过（OS3-only）。
+        initHook(new HideDelimiter(), PrefsBridge.getStringAsInt("system_ui_control_center_hide_operator", 0) != 0);
 
         // 磁贴
         initHook(new AutoCollapse(), PrefsBridge.getBoolean("system_ui_control_auto_close"));
@@ -235,6 +272,7 @@ public class SystemUIB extends BaseLoad {
                 PrefsBridge.getStringAsInt("system_control_center_sunshine_new_mode", 0) != 0
         );
         initHook(new FixTilesList(), PrefsBridge.getBoolean("system_ui_control_center_fix_tiles_list"));
+        initHook(new TaplusTile(), PrefsBridge.getBoolean("security_center_taplus"));
 
         // Media Card
         int ncBgMode = PrefsBridge.getStringAsInt("system_ui_control_center_media_control_background_mode", 0);
@@ -255,6 +293,10 @@ public class SystemUIB extends BaseLoad {
         // Other
         initHook(DoubleTapToSleep.INSTANCE, PrefsBridge.getBoolean("system_ui_status_bar_double_tap_to_sleep"));
         initHook(new HideStatusBarBeforeScreenshot(), PrefsBridge.getBoolean("system_ui_status_bar_hide_icon"));
+        // FuckStatusbarGestures：2026-12-23 移除。402/405 全容器均无 CentralSurfacesImpl 字段
+        // mGestureRec/mLogfile（MIUI 12–14 时代产物）→ 挂点恒为 NoSuchFieldException no-op。
+        // 规则文件 rules/systemui/other/FuckStatusbarGestures.java 保留备恢复。
+        initHook(new UnlockAlwaysOnDisplay(), PrefsBridge.getBoolean("aod_unlock_always_on_display_hyper"));
 
         initHook(new GuidedAccessDialogBlock(),
             PrefsBridge.getBoolean("system_framework_guided_access")

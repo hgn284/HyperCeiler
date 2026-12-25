@@ -37,17 +37,37 @@ public class SmartHome extends BaseHook {
             public void after(HookParam param) {
                 ApplicationInfo appInfo = (ApplicationInfo) param.getArgs()[0];
                 if ("miui.systemui.plugin".equals(appInfo.packageName)) {
-                    if (mPluginLoader == null) {
-                        mPluginLoader = (ClassLoader) param.getResult();
-                        com.sevtinge.hyperceiler.libhook.base.BaseHook.findAndHookMethod("miui.systemui.devicecontrols.ui.MiuiControlsUiControllerImpl", mPluginLoader, "updateOrientation", new IMethodHook() {
-                            @Override
-                            public void after(HookParam param) {
-                                RelativeLayout mParent = (RelativeLayout) getObjectField(param.getThisObject(), "parent");
-                            }
-                        });
-                    }
+                    hookPluginClassLoader((ClassLoader) param.getResult());
                 }
             }
         });
+        // OS4: PluginManagerImpl#getClassLoader(ApplicationInfo) 已移除；
+        // 等价挂点为 PluginInstance$PluginFactory#createClassLoader()（402 真机实证存在，
+        // 同类保有 pluginAppInfo 字段可用于包名过滤）。旧挂点在 OS4 为空钩子不抛异常。
+        findAndHookMethod("com.android.systemui.shared.plugins.PluginInstance$PluginFactory", "createClassLoader", new IMethodHook() {
+            @Override
+            public void after(HookParam param) {
+                try {
+                    ApplicationInfo appInfo = (ApplicationInfo) getObjectField(param.getThisObject(), "pluginAppInfo");
+                    if (appInfo != null && "miui.systemui.plugin".equals(appInfo.packageName)) {
+                        hookPluginClassLoader((ClassLoader) param.getResult());
+                    }
+                } catch (Throwable ignore) {
+                }
+            }
+        });
+    }
+
+    private void hookPluginClassLoader(ClassLoader pluginLoader) {
+        if (pluginLoader == null) return;
+        if (mPluginLoader == null) {
+            mPluginLoader = pluginLoader;
+            com.sevtinge.hyperceiler.libhook.base.BaseHook.findAndHookMethod("miui.systemui.devicecontrols.ui.MiuiControlsUiControllerImpl", mPluginLoader, "updateOrientation", new IMethodHook() {
+                @Override
+                public void after(HookParam param) {
+                    RelativeLayout mParent = (RelativeLayout) getObjectField(param.getThisObject(), "parent");
+                }
+            });
+        }
     }
 }

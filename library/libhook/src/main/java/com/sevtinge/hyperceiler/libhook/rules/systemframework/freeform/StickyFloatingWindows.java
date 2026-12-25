@@ -63,28 +63,65 @@ public class StickyFloatingWindows extends BaseHook {
             initializeSystemReady(restoredAtms, restoredContext);
         }
         Class<?> MiuiMultiWindowUtils = findClass("android.util.MiuiMultiWindowUtils");
-        hookAllMethods("com.android.server.wm.ActivityStarterInjector", "modifyLaunchActivityOptionIfNeed", new IMethodHook() {
+        // OS4: com.android.server.wm.MiuiFreeformServiceImpl#modifyLaunchActivityOptionIfNeed
+        // (RootWindowContainer, ActivityOptions, Intent) -> ActivityOptions，3 参形状（真机 402 实证）。
+        // OS3/405: com.android.server.wm.ActivityStarterInjector 同名方法为 8 参形状。
+        // 两个挂点都保留，after 钩子内按 args.length 分支；旧 ROM 上未命中的挂点为空钩子不抛异常。
+        IMethodHook modifyLaunchHandler = new IMethodHook() {
             @Override
             public void after(HookParam param) {
-                if (param.getArgs().length != 8) return;
-                Intent intent = (Intent) param.getArgs()[5];
-                Object activityRecord = param.getArgs()[7];
-                Intent recordIntent = (Intent) getObjectField(activityRecord, "intent");
-                String recordPackageName = recordIntent.getComponent().getPackageName();
-                String packageName = intent.getComponent().getPackageName();
-                if (recordPackageName.equals(packageName)) {
-                    // 如果是相同应用跳转就忽略,防止出现全屏应用跳转页面之后变成小窗的情况
+                Object[] args = param.getArgs();
+                Intent intent;
+                if (args.length == 8) {
+                    // 旧形状：args[5]=intent, args[7]=ActivityRecord
+                    intent = (Intent) args[5];
+                    Object activityRecord = args[7];
+                    Intent recordIntent = (Intent) getObjectField(activityRecord, "intent");
+                    String recordPackageName = recordIntent.getComponent().getPackageName();
+                    String packageName = intent.getComponent().getPackageName();
+                    if (recordPackageName.equals(packageName)) {
+                        // 如果是相同应用跳转就忽略,防止出现全屏应用跳转页面之后变成小窗的情况
+                        return;
+                    }
+                } else if (args.length == 3) {
+                    // OS4 形状：args[0]=RootWindowContainer, args[1]=ActivityOptions, args[2]=intent
+                    // 无 ActivityRecord 参数，同应用跳转守卫降级为 best-effort：
+                    // 用 RootWindowContainer#getTopResumedActivity 的 intent 比对包名，失败则放行。
+                    intent = (Intent) args[2];
+                    if (intent == null || intent.getComponent() == null) return;
+                    try {
+                        Object topActivity = callMethod(args[0], "getTopResumedActivity");
+                        if (topActivity != null) {
+                            Intent topIntent = (Intent) getObjectField(topActivity, "intent");
+                            if (topIntent != null && topIntent.getComponent() != null
+                                && topIntent.getComponent().getPackageName()
+                                .equals(intent.getComponent().getPackageName())) {
+                                return;
+                            }
+                        }
+                    } catch (Throwable ignore) {
+                        // best-effort 守卫失败时放行，不影响小窗主流程
+                    }
+                } else {
                     return;
                 }
                 if (intent == null || intent.getComponent() == null) return;
                 ActivityOptions options = (ActivityOptions) param.getResult();
                 String pkgName = intent.getComponent().getPackageName();
                 if (fwBlackList.contains(pkgName)) return;
-                Context mContext;
+                Context mContext = null;
                 try {
-                    mContext = (Context) getObjectField(param.getArgs()[0], "mContext");
+                    mContext = (Context) getObjectField(args[0], "mContext");
                 } catch (Throwable ignore) {
-                    mContext = (Context) getObjectField(getObjectField(param.getArgs()[0], "mService"), "mContext");
+                    try {
+                        // 3 参形状下 args[0] 为 RootWindowContainer，经 mService 取 Context
+                        mContext = (Context) getObjectField(getObjectField(args[0], "mService"), "mContext");
+                    } catch (Throwable ignore2) {
+                    }
+                }
+                if (mContext == null) {
+                    XposedLog.w(TAG, getPackageName(), "modifyLaunch: cannot resolve Context");
+                    return;
                 }
                 if (fwApps.containsKey(pkgName)) {
                     try {
@@ -99,7 +136,9 @@ public class StickyFloatingWindows extends BaseHook {
                     }
                 }
             }
-        });
+        };
+        hookAllMethods("com.android.server.wm.ActivityStarterInjector", "modifyLaunchActivityOptionIfNeed", modifyLaunchHandler);
+        hookAllMethods("com.android.server.wm.MiuiFreeformServiceImpl", "modifyLaunchActivityOptionIfNeed", modifyLaunchHandler);
 
         hookAllMethods("com.android.server.wm.ActivityTaskSupervisor", "startActivityFromRecents", new IMethodHook() {
 
@@ -133,11 +172,21 @@ public class StickyFloatingWindows extends BaseHook {
             }
         });
 
-        hookAllMethods("com.android.server.wm.MiuiFreeFormGestureController", "notifyFullScreenWidnowModeStart", new IMethodHook() {
+        // OS4: notifyFullScreenWidnowModeStart 三版本均不存在；语义等价物为
+        // MiuiFreeFormGestureController#moveFreeformToFullScreen(MiuiFreeFormActivityStack)（私有，402/405/OS3 实证存在）。
+        // args[0]=stack；thisObject 仍为 GestureController，skipFreeFormStateClear 标志逻辑不变。
+        // OS3 存在同名重载命中风险，getStackPackageName 以 try/catch 兜底。
+        hookAllMethods("com.android.server.wm.MiuiFreeFormGestureController", "moveFreeformToFullScreen", new IMethodHook() {
             @Override
             public void before(HookParam param) {
-                if (param.getArgs().length != 3) return;
-                String pkgName = (String) callMethod(param.getArgs()[1], "getStackPackageName");
+                if (param.getArgs().length < 1) return;
+                String pkgName;
+                try {
+                    pkgName = (String) callMethod(param.getArgs()[0], "getStackPackageName");
+                } catch (Throwable ignore) {
+                    return;
+                }
+                if (pkgName == null) return;
                 Object skipClear = getAdditionalInstanceField(param.getThisObject(), "skipFreeFormStateClear");
                 boolean skipFreeFormStateClear = false;
                 if (skipClear != null) {
@@ -154,6 +203,35 @@ public class StickyFloatingWindows extends BaseHook {
             }
         });
 
+        // OS4: launchSmallFreeFormWindow 不存在；小窗启动入口为
+        // ATMSService#launchMiniFreeFormWindowVersion2(int taskId, int cornerPosition, String reason, Rect fromRect)
+        // 与 launchMiniFreeFormWindowTest(int taskId)（402/405/OS3 实证，locals 参数名确认）。
+        // args[0]=taskId，后续路径与原逻辑同构：mMiuiFreeFormManagerService -> getMiuiFreeFormActivityStack -> getStackPackageName。
+        IMethodHook launchMiniHandler = new IMethodHook() {
+            @Override
+            public void after(HookParam param) {
+                int taskId = (int) param.getArgs()[0];
+                Object mMiuiFreeFormManagerService = getObjectField(param.getThisObject(), "mMiuiFreeFormManagerService");
+                if (mMiuiFreeFormManagerService == null) return;
+                Object miuiFreeFormActivityStack = callMethod(mMiuiFreeFormManagerService, "getMiuiFreeFormActivityStack", taskId);
+                if (miuiFreeFormActivityStack == null) return;
+                String pkgName;
+                try {
+                    pkgName = (String) callMethod(miuiFreeFormActivityStack, "getStackPackageName");
+                } catch (Throwable ignore) {
+                    return;
+                }
+                if (pkgName == null || fwBlackList.contains(pkgName)) return;
+                if (!fwApps.containsKey(pkgName)) {
+                    fwApps.put(pkgName, new Pair<>(0f, null));
+                    Context mContext = (Context) getObjectField(param.getThisObject(), "mContext");
+                    storeFwAppsInSetting(mContext);
+                }
+            }
+        };
+        hookAllMethods("com.android.server.wm.ActivityTaskManagerService", "launchMiniFreeFormWindowVersion2", launchMiniHandler);
+        hookAllMethods("com.android.server.wm.ActivityTaskManagerService", "launchMiniFreeFormWindowTest", launchMiniHandler);
+        // 兼容旧形状（若存在则生效，缺失时为空钩子）
         hookAllMethods("com.android.server.wm.ActivityTaskManagerService", "launchSmallFreeFormWindow", new IMethodHook() {
             @Override
             public void after(HookParam param) {
