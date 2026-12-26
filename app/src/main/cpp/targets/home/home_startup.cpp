@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 #include "home_startup.h"
 #include "home_startup_plan.generated.h"
+#include "targets/home/home_image_identity.h"
 #include <atomic>
 #include <array>
 #include <cstring>
@@ -414,6 +415,9 @@ Result execute(const Request &request) noexcept {
     if (!live(generation, request.still_authorized, request.context))
         return {Outcome::Declined, mask, 0, mask, Error::NotAuthorized};
     g_state.base = request.dart_load_bias; g_state.hook = request.hook; g_state.unhook = request.unhook;
+    // WP2 step 1: detection-only runtime image identity; plan selection is
+    // unchanged until the multi-variant dispatch lands.
+    image_identity::report(g_state.base);
     if (!guards()) return {Outcome::Declined, mask, 0, mask, Error::GuardMismatch};
     detail::initialize_consumers(g_state.base, plan::kIndicatorBranches[0], plan::kIndicatorBranches[1],
         plan::kIndicatorBranches[2], plan::kIndicatorBranches[3], plan::kFolderResume);
