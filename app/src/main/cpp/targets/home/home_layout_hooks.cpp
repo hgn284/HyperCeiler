@@ -5,6 +5,9 @@
 #include "home_folder_geometry.h"
 #include "home_indicator_pair.h"
 #include "home_hotseat_capacity.h"
+#ifdef HYPERCEILER_HYOS_BACKEND
+#include "home_startup.h"
+#endif
 #include "home_layout_elf_targets.h"
 #include "nativehook/hook_bank.h"
 #include "nativehook/memory_io.h"
@@ -120,7 +123,8 @@ uintptr_t hc_layout_folder_resume[5]{};
 uint64_t hc_layout_folder_hits[5]{};
 void *hc_layout_folder_original[5]{};
 uint32_t hc_layout_folder_enabled = 0;
-void hc_layout_folder_body(uintptr_t frame, uint64_t heap, uintptr_t saved, unsigned kind);
+void hc_layout_folder_body(uintptr_t frame, uint64_t heap, uintptr_t saved, unsigned kind,
+    uintptr_t root);
 void hc_layout_workspace_entry();
 void hc_layout_workspace_occupied_entry();
 void hc_layout_hotseat_horizontal_entry();
@@ -855,34 +859,85 @@ bool capsule_wrapper_layout_compatible(uint32_t wrapper_va, uint32_t wrapper_siz
             &container_size) || container_size < 0x314
         || !hometweaks::HomeTweaksFindSymbol("Padding.createRenderObject", &padding_create_va,
             &padding_create_size) || padding_create_size < 0x18) return false;
+    // The device OS4.0.2.0 image rebuilds the builder prologue: both wrapper
+    // calls shift +4 bytes (+0x1e4/+0x220 instead of +0x1e0/+0x21c), the
+    // guarded pair window moves to +0x224, and a third wrapper call appears
+    // at +0x1b4 outside the hooked splice (deliberately not verified).
+    // Discriminate the layout from the builder's own words, then pin each
+    // version's complete windows below.
+    std::vector<uint32_t> probe;
+    uint32_t first_call = 0, second_call = 0, pair_offset = 0, called_va = 0;
+    if (!dart_words(launcher_va + 0x1e0, 1, probe)) return false;
+    if (bl_target(probe[0], launcher_va + 0x1e0, &called_va) && called_va == wrapper_va) {
+        first_call = 0x1e0; second_call = 0x21c; pair_offset = 0x220;
+    } else {
+        if (!dart_words(launcher_va + 0x1e4, 1, probe)) return false;
+        if (!bl_target(probe[0], launcher_va + 0x1e4, &called_va)
+            || called_va != wrapper_va) return false;
+        if (!dart_words(launcher_va + 0x220, 1, probe)) return false;
+        if (!bl_target(probe[0], launcher_va + 0x220, &called_va)
+            || called_va != wrapper_va) return false;
+        first_call = 0x1e4; second_call = 0x220; pair_offset = 0x224;
+    }
     std::vector<uint32_t> wrapper_call, parent_call, padding_call, padding_read;
-    uint32_t wrapper_alloc_va = 0, padding_alloc_va = 0, called_va = 0;
+    uint32_t wrapper_alloc_va = 0, padding_alloc_va = 0;
     if (!dart_words(wrapper_va + 0x94, 1, wrapper_call)
-        || !dart_words(launcher_va + 0x21c, 1, parent_call)
+        || !dart_words(launcher_va + second_call, 1, parent_call)
         || !dart_words(container_va + 0x310, 1, padding_call)
         || !dart_words(padding_create_va + 0x14, 1, padding_read)
         || !bl_target(wrapper_call[0], wrapper_va + 0x94, &wrapper_alloc_va)
-        || !bl_target(parent_call[0], launcher_va + 0x21c, &called_va)
+        || !bl_target(parent_call[0], launcher_va + second_call, &called_va)
         || !bl_target(padding_call[0], container_va + 0x310, &padding_alloc_va)
         || called_va != wrapper_va || padding_read[0] != 0xb840f002u) return false;
     std::vector<uint32_t> wrapper_alloc, padding_alloc;
     if (!dart_words(wrapper_alloc_va, 2, wrapper_alloc)
-        || !dart_words(padding_alloc_va, 2, padding_alloc)
-        || wrapper_alloc[0] != 0xd2868382u || wrapper_alloc[1] != 0xf2a04302u
-        || padding_alloc[0] != 0xd28a4382u || padding_alloc[1] != 0xf2a03c42u) return false;
+        || !dart_words(padding_alloc_va, 2, padding_alloc)) return false;
+    // The Dart heap layout shifts both allocation immediate pairs per image.
+    // Pin each known combination as a whole; no masking, no cross-mixing.
+    constexpr uint32_t alloc_pairs[][4] = {
+        {0xd2868382u, 0xf2a04302u, 0xd28a4382u, 0xf2a03c42u}, // 7722/7719/405/S44
+        {0xd29c8382u, 0xf2a044e2u, 0xd2844382u, 0xf2a03e22u}, // 402
+        {0xd28a8382u, 0xf2a048e2u, 0xd2844382u, 0xf2a041e2u}, // device OS4.0.2.0
+    };
+    bool alloc_ok = false;
+    for (const auto &alloc_pair : alloc_pairs) {
+        alloc_ok = alloc_ok
+            || (wrapper_alloc[0] == alloc_pair[0] && wrapper_alloc[1] == alloc_pair[1]
+                && padding_alloc[0] == alloc_pair[2] && padding_alloc[1] == alloc_pair[3]);
+    }
+    if (!alloc_ok) return false;
     constexpr uint32_t pair_words[] = {
         0xaa1603e1u, 0xd28000c2u, 0xf81f83a0u, 0x94278e38u,
         0xaa0003e2u, 0xf85f03a0u, 0xf81e03a2u, 0xb800f040u,
         0xf85e83a0u, 0xb8013040u, 0xf85f83a0u, 0xb8017040u};
+    // The device image rebuilds the builder frame: three STR/LDR slot
+    // immediates drift (str x0 -8->-48, str x2 -32->-56, ldr x0 -8->-48) and
+    // the Array allocator BL (same target symbol) moves with the window.
+    // Pin the complete window; each version matches as a whole, no masking.
+    constexpr uint32_t pair_words_device[] = {
+        0xaa1603e1u, 0xd28000c2u, 0xf81d83a0u, 0x942a9655u,
+        0xaa0003e2u, 0xf85f03a0u, 0xf81c83a2u, 0xb800f040u,
+        0xf85e83a0u, 0xb8013040u, 0xf85d83a0u, 0xb8017040u};
     std::vector<uint32_t> pair;
-    if (!dart_words(launcher_va + 0x220, std::size(pair_words), pair)
-        || !std::equal(std::begin(pair_words), std::end(pair_words), pair.begin())) return false;
-    if (!dart_words(launcher_va + 0x1e0, 1, parent_call)
-        || !bl_target(parent_call[0], launcher_va + 0x1e0, &called_va)
+    // 7719 moves only the original Array allocator BL within this guarded window.
+    constexpr home_layout::CallWordVariant pair_calls_7719[] = {{0x0c, 0x94278da0u}};
+    // 405 moves only the same Array allocator BL word within this guarded window.
+    constexpr home_layout::CallWordVariant pair_calls_405[] = {{0x0c, 0x9427957bu}};
+    // 402 moves only the same Array allocator BL word within this guarded window.
+    constexpr home_layout::CallWordVariant pair_calls_402[] = {{0x0c, 0x942c486eu}};
+    if (!dart_words(launcher_va + pair_offset, std::size(pair_words), pair)) return false;
+    if (pair_offset == 0x224) {
+        if (!home_layout::exact_call_variant(pair, pair_words_device, {})) return false;
+    } else if (!home_layout::exact_call_variant(pair, pair_words, {})
+        && !home_layout::exact_call_variant(pair, pair_words, pair_calls_7719)
+        && !home_layout::exact_call_variant(pair, pair_words, pair_calls_405)
+        && !home_layout::exact_call_variant(pair, pair_words, pair_calls_402)) return false;
+    if (!dart_words(launcher_va + first_call, 1, parent_call)
+        || !bl_target(parent_call[0], launcher_va + first_call, &called_va)
         || called_va != wrapper_va) return false;
     // Do not relocate the Array allocator BL: a GC inside a relocated Dart call
     // would return to an alien code PC. Splice after that original call instead.
-    *caller_va = launcher_va + 0x230;
+    *caller_va = launcher_va + pair_offset + 0x10;
     return true;
 }
 
@@ -897,20 +952,40 @@ bool workspace_geometry_code_compatible(uint32_t va, uint32_t size, bool occupie
             && std::equal(std::begin(expected), std::end(expected), code.begin());
     };
     if (occupied == false) {
-        if (size != 0x5cc) return false;
         constexpr uint32_t words0[] = {0xb841b003u, 0x8b1c8063u, 0xf81f83a3u, 0xfc42b060u, 0xfc1b03a0u, 0xfc433061u, 0xfc1b83a1u, 0xb846b061u};
         constexpr uint32_t words1[] = {0xf85f83a0u, 0xf81d83a2u, 0xb843b003u, 0x8b1c8063u, 0xf81e03a3u, 0xfc407060u, 0xfc1a83a0u, 0xf85f03a4u, 0xfc5b03a1u, 0xfc5b83a2u, 0xfc5c03a3u, 0xf85ff040u, 0xd34c7c00u};
         constexpr uint32_t words2[] = {0xfc5a83a0u, 0xf8407002u, 0x9e620044u, 0x1e610885u, 0x1e652804u, 0xfc1983a4u, 0xf840f002u, 0x9e620045u, 0x1e6208a6u, 0x1e6328c5u, 0xfc1a03a5u};
         constexpr uint32_t words3[] = {0xfc5b03a0u, 0xf81d03a0u, 0xfc007000u, 0xfc00f000u, 0xfc5b83a1u, 0xfc017001u, 0xfc01f001u, 0xf85f03a3u};
-        return matches(0x18, words0) && matches(0xbc, words1) && matches(0x1d4, words2) && matches(0x2c8, words3);
+        // Device OS4.0.2.0 (MiuiHome 8.01.03.343): one oversized ADD immediate
+        // at body+0x114 is materialized as a MOVZ+MOVZ+ADD triple, inserting
+        // two words. Every expected word is unchanged; the windows after the
+        // insertion shift +8 (0x1d4->0x1dc, 0x2c8->0x2d0) and the size grows
+        // 0x5cc->0x5d4. Both runtime splice offsets (0xd8) stay before it.
+        if (size == 0x5cc) {
+            return matches(0x18, words0) && matches(0xbc, words1) && matches(0x1d4, words2) && matches(0x2c8, words3);
+        }
+        if (size == 0x5d4) {
+            return matches(0x18, words0) && matches(0xbc, words1) && matches(0x1dc, words2) && matches(0x2d0, words3);
+        }
+        return false;
     }
     if (occupied == true) {
         if (size != 0x6ac) return false;
         constexpr uint32_t words0[] = {0xf85f83a2u, 0xb8417040u, 0x8b1c8000u, 0xfc42b000u, 0xfc1a03a0u, 0xfc433001u, 0xfc1a83a1u, 0xb840f043u};
         constexpr uint32_t words1[] = {0xb843b001u, 0x8b1c8021u, 0xfc407022u, 0xfc1b03a2u, 0xa9460345u, 0x910040a5u, 0xeb05001fu, 0x54002a09u};
         constexpr uint32_t words2[] = {0xfc5a03a0u, 0xfc5a83a1u, 0xfc5b03a2u, 0xf85f03a0u, 0xf85e83a1u, 0xf8437002u, 0x9e620043u, 0x1e600864u, 0x1e642843u, 0xfc1903a3u, 0xf843f002u, 0x9e620044u, 0x1e610885u, 0xfc1983a5u, 0xf9403f40u, 0xf9524800u, 0xf9402370u, 0x6b10001fu};
+        // 405 keeps every other window word; only O2 word 15 (body+0x238) is an
+        // LDR immediate that drifts with the systematic field-layout shift.
+        // The same drift continues: 402 loads #0x2560 and the device
+        // OS4.0.2.0 image loads #0x28F0. It is not a BL, so pin the whole
+        // alternate window instead.
+        constexpr uint32_t words2_405[] = {0xfc5a03a0u, 0xfc5a83a1u, 0xfc5b03a2u, 0xf85f03a0u, 0xf85e83a1u, 0xf8437002u, 0x9e620043u, 0x1e600864u, 0x1e642843u, 0xfc1903a3u, 0xf843f002u, 0x9e620044u, 0x1e610885u, 0xfc1983a5u, 0xf9403f40u, 0xf9524c00u, 0xf9402370u, 0x6b10001fu};
+        constexpr uint32_t words2_402[] = {0xfc5a03a0u, 0xfc5a83a1u, 0xfc5b03a2u, 0xf85f03a0u, 0xf85e83a1u, 0xf8437002u, 0x9e620043u, 0x1e600864u, 0x1e642843u, 0xfc1903a3u, 0xf843f002u, 0x9e620044u, 0x1e610885u, 0xfc1983a5u, 0xf9403f40u, 0xf952b000u, 0xf9402370u, 0x6b10001fu};
+        constexpr uint32_t words2_device[] = {0xfc5a03a0u, 0xfc5a83a1u, 0xfc5b03a2u, 0xf85f03a0u, 0xf85e83a1u, 0xf8437002u, 0x9e620043u, 0x1e600864u, 0x1e642843u, 0xfc1903a3u, 0xf843f002u, 0x9e620044u, 0x1e610885u, 0xfc1983a5u, 0xf9403f40u, 0xf9547800u, 0xf9402370u, 0x6b10001fu};
         constexpr uint32_t words3[] = {0xfc5803a0u, 0xf81c83a0u, 0xfc007000u, 0xfc00f000u, 0xfc5883a0u, 0xfc017000u, 0xfc01f000u, 0xf85f83a3u, 0xb840b064u, 0x8b1c8084u};
-        return matches(0x90, words0) && matches(0xc4, words1) && matches(0x1fc, words2) && matches(0x440, words3);
+        if (!matches(0x90, words0) || !matches(0xc4, words1) || !matches(0x440, words3)) return false;
+        return matches(0x1fc, words2) || matches(0x1fc, words2_405)
+            || matches(0x1fc, words2_402) || matches(0x1fc, words2_device);
     }
     return false;
 }
@@ -918,19 +993,70 @@ bool workspace_geometry_code_compatible(uint32_t va, uint32_t size, bool occupie
 bool hotseat_geometry_code_compatible(uint32_t va, uint32_t size) {
     // OS4 7722: final Dock ParentData.offset.x, after original per-icon calculation.
     // Verify delegate count, compressed ItemInfo chain, column and Offset stores.
-    if (size != 0x72c) return false;
+    // The 402 image re-encodes the same delegate at size 0x6a4 and the device
+    // OS4.0.2.0 image at size 0x680; their pinned windows are below and both
+    // the runtime and the fixture derive the splice offset from
+    // home_layout::hotseat_store_offset. Each version must match as a whole.
+    if (size != 0x72c && size != 0x6a4 && size != 0x680) return false;
     std::vector<uint32_t> code;
-    const auto matches = [&](uint32_t offset, const auto &expected) {
+    const auto matches = [&](uint32_t offset, const auto &expected,
+        std::span<const home_layout::CallWordVariant> calls = {}) {
         return dart_words(va + offset, std::size(expected), code)
-            && code.size() >= std::size(expected)
-            && std::equal(std::begin(expected), std::end(expected), code.begin());
+            && home_layout::exact_call_variant(code, expected, calls);
     };
     constexpr uint32_t words0[] = {0xa9bf79fdu, 0xaa0f03fdu, 0xd10281efu, 0xf81f83a1u, 0xf81f03a2u, 0xd28000c1u, 0x9411837cu, 0xaa0003e1u};
     constexpr uint32_t words1[] = {0xf85f83a5u, 0xf81c03a4u, 0xf84130a6u, 0x937f78c0u, 0xeb8004dfu, 0x54000060u, 0x941187bcu, 0xf8007006u, 0xf81c83a0u, 0xfc42b0a0u, 0xfc1883a0u, 0xd2800001u, 0xfc5903a1u, 0xf81d03a2u};
     constexpr uint32_t words2[] = {0xf85b03a2u, 0x97c6e9ecu, 0xaa0003e3u, 0xf85b03a2u, 0xb840f040u, 0x8b1c8000u, 0xb8407001u, 0x8b1c8021u, 0xf8437024u, 0x937f7880u, 0xeb80049fu, 0x54000060u, 0x94118778u, 0xf8007004u, 0xf85c83b0u};
     constexpr uint32_t words3[] = {0xfc1783a2u, 0xa9461340u, 0x91004000u, 0xeb00009fu, 0x54001529u};
     constexpr uint32_t words4[] = {0x97c6c09eu, 0xf85b03a2u, 0xb8413040u, 0x8b1c8000u, 0xfc407000u, 0xfc1803a0u, 0x9406fdaeu, 0xfc5803a0u, 0xf81983a0u, 0xfc007000u, 0xfc5783a0u, 0xfc00f000u, 0xf85f83a3u};
-    return matches(0x0, words0) && matches(0x218, words1) && matches(0x310, words2) && matches(0x43c, words3) && matches(0x54c, words4);
+    // Complete 7719 window set; only these five original BL words differ from
+    // 7722. The image and the unchanged frame/field code are documented with
+    // the folder variants. Each version must match as a whole, without masking.
+    constexpr home_layout::CallWordVariant calls0[] = {{0x18, 0x9411831cu}};
+    constexpr home_layout::CallWordVariant calls1[] = {{0x18, 0x9411875cu}};
+    constexpr home_layout::CallWordVariant calls2[] = {
+        {0x04, 0x97c6eb2cu}, {0x30, 0x94118718u}};
+    constexpr home_layout::CallWordVariant calls4[] = {{0x00, 0x97c6c1deu}};
+    // Complete 405 window set; six BL words differ from 7722: the same five
+    // call sites 7719 moves plus H4 word 6 (0x564), which 7719 leaves at the
+    // original. Each version must match as a whole, without masking.
+    constexpr home_layout::CallWordVariant calls0_405[] = {{0x18, 0x94118d15u}};
+    constexpr home_layout::CallWordVariant calls1_405[] = {{0x18, 0x94119155u}};
+    constexpr home_layout::CallWordVariant calls2_405[] = {
+        {0x04, 0x97c6e562u}, {0x30, 0x94119111u}};
+    constexpr home_layout::CallWordVariant calls4_405[] = {{0x00, 0x97c6bc14u}, {0x18, 0x9407008bu}};
+    // 402 window set at size 0x6a4: the entry chain, the middle window and the
+    // final store block differ from 7722 only in BL words, but the words2
+    // prologue gains one inserted word and the words3 Offset-store check
+    // shifts immediates, so pin those two windows whole instead. Each version
+    // must match as a whole, without masking.
+    constexpr home_layout::CallWordVariant calls0_402[] = {{0x18, 0x94196fc6u}};
+    constexpr home_layout::CallWordVariant calls1_402[] = {{0x18, 0x94197409u}};
+    constexpr home_layout::CallWordVariant calls4_402[] = {{0x00, 0x97cc0151u}, {0x18, 0x940e5269u}};
+    constexpr uint32_t words2_402[] = {0xf85b03a1u, 0xfc5883a0u, 0x97cc2b1bu, 0xaa0003e3u, 0xf85b03a2u, 0xb840f040u, 0x8b1c8000u, 0xb8407001u, 0x8b1c8021u, 0xf8437024u, 0x937f7880u, 0xeb80049fu, 0x54000060u, 0x941973c1u, 0xf8007004u, 0xf85c83b0u};
+    constexpr uint32_t words3_402[] = {0xfc1783a1u, 0xa9460740u, 0x91004000u, 0xeb00003fu, 0x54001569u};
+    // Device OS4.0.2.0 window set at size 0x680: the delegate is recompiled
+    // with a different register allocation through its middle, so only the
+    // entry chain, the Offset-store check and the final store block are pinned
+    // whole. The middle window keeps the same semantics but renames registers
+    // and re-encodes immediates; pinning arbitrary windows over it would add
+    // false confidence, so it stays documented, not matched.
+    constexpr uint32_t words0_device[] = {0xa9bf79fdu, 0xaa0f03fdu, 0xd10261efu, 0xf81f83a1u, 0xf81f03a2u, 0xd28000a1u, 0x941933b2u, 0xaa0003e1u};
+    constexpr uint32_t words3_device[] = {0xfc1703a1u, 0xa9460740u, 0x91004000u, 0xeb00003fu, 0x54001609u};
+    constexpr uint32_t words4_device[] = {0x97c4d09fu, 0xf85a83a2u, 0xb8413040u, 0x8b1c8000u, 0xfc407000u, 0xfc1783a0u, 0x940d44d2u, 0xfc5783a0u, 0xf81903a0u, 0xfc007000u, 0xfc5703a0u, 0xfc00f000u, 0xf85f83a3u};
+    return (matches(0x0, words0) && matches(0x218, words1) && matches(0x310, words2)
+            && matches(0x43c, words3) && matches(0x54c, words4))
+        || (matches(0x0, words0, calls0) && matches(0x218, words1, calls1)
+            && matches(0x310, words2, calls2) && matches(0x43c, words3)
+            && matches(0x54c, words4, calls4))
+        || (matches(0x0, words0, calls0_405) && matches(0x218, words1, calls1_405)
+            && matches(0x310, words2, calls2_405) && matches(0x43c, words3)
+            && matches(0x54c, words4, calls4_405))
+        || (size == 0x6a4 && matches(0x0, words0, calls0_402) && matches(0x20c, words1, calls1_402)
+            && matches(0x310, words2_402) && matches(0x3c4, words3_402)
+            && matches(0x4dc, words4, calls4_402))
+        || (size == 0x680 && matches(0x0, words0_device)
+            && matches(0x38c, words3_device) && matches(0x4a4, words4_device));
 }
 
 bool bind_target(const Library &library, uint64_t va, uintptr_t &address,
@@ -1233,44 +1359,83 @@ bool g_captures_armed = false;
 bool g_probe_primed = false;
 int g_device_object_offset = -1;
 
-/* Bind only verified interior control-flow sites, never a margin getter. */
-bool indicator_policy_compatible(uint32_t va, uint32_t size) {
+/* Bind only verified interior control-flow sites, never a margin getter.
+ * On success the optional outputs receive the interior anchors: the baseline
+ * and 402 images keep gate=0x3d8/result=0x3fc (402 drifts result[3] only),
+ * while the device image re-encodes a seven-word gate at 0x1e4, calls
+ * isInEditing at 0x200, and keeps the result bank at 0x204. */
+bool indicator_policy_compatible(uint32_t va, uint32_t size,
+    uint32_t *gate_out = nullptr, uint32_t *result_out = nullptr) {
     uint32_t editing_va = 0, editing_size = 0;
     if (size != 0x90 || !hometweaks::HomeTweaksFindSymbol("LauncherIndicatorState.isInEditing",
-        &editing_va, &editing_size) || editing_va != va + 0x4b4 || editing_size != 0xb8) return false;
-    constexpr uint32_t gate[] = {0xf100041fu, 0x540001ecu, 0xf85e83a3u, 0x362001a3u,
-        0xf85f83a1u, 0xb840f024u, 0x8b1c8084u, 0xaa0403e1u};
-    constexpr uint32_t result[] = {0x362000e0u, 0xf85e03a0u, 0x362000a0u,
-        0xf9712b60u, 0xaa1d03efu, 0xa8c179fdu, 0xd65f03c0u,
-        0xf85c83a2u, 0xf85c03a0u, 0xf85e83a1u};
+        &editing_va, &editing_size) || editing_size != 0xb8) return false;
     std::vector<uint32_t> code;
     uint32_t target = 0;
-    return dart_words(va + 0x3d8, std::size(gate), code)
-        && std::equal(std::begin(gate), std::end(gate), code.begin())
-        && dart_words(va + 0x3f8, 1, code)
-        && bl_target(code[0], va + 0x3f8, &target) && target == editing_va
-        && dart_words(va + 0x3fc, std::size(result), code)
-        && std::equal(std::begin(result), std::end(result), code.begin());
+    if (dart_words(va + 0x3f8, 1, code)
+        && bl_target(code[0], va + 0x3f8, &target) && target == editing_va) {
+        constexpr uint32_t gate[] = {0xf100041fu, 0x540001ecu, 0xf85e83a3u, 0x362001a3u,
+            0xf85f83a1u, 0xb840f024u, 0x8b1c8084u, 0xaa0403e1u};
+        constexpr uint32_t result[] = {0x362000e0u, 0xf85e03a0u, 0x362000a0u,
+            0xf9712b60u, 0xaa1d03efu, 0xa8c179fdu, 0xd65f03c0u,
+            0xf85c83a2u, 0xf85c03a0u, 0xf85e83a1u};
+        // 402 keeps the baseline interior; only the pool-load frame slot drifted.
+        constexpr uint32_t result_402[] = {0x362000e0u, 0xf85e03a0u, 0x362000a0u,
+            0xf971c360u, 0xaa1d03efu, 0xa8c179fdu, 0xd65f03c0u,
+            0xf85c83a2u, 0xf85c03a0u, 0xf85e83a1u};
+        if (editing_va != va + 0x4b4) return false;
+        if (!dart_words(va + 0x3d8, std::size(gate), code)
+            || !std::equal(std::begin(gate), std::end(gate), code.begin())) return false;
+        if (!dart_words(va + 0x3fc, std::size(result), code)) return false;
+        if (!std::equal(std::begin(result), std::end(result), code.begin())
+            && !std::equal(std::begin(result_402), std::end(result_402), code.begin())) return false;
+        if (gate_out != nullptr) *gate_out = 0x3d8;
+        if (result_out != nullptr) *result_out = 0x3fc;
+        return true;
+    }
+    // Device interior: the isInEditing derivation at va+0x4b4 is gone; the
+    // seven-word gate, the call and the result bank moved together.
+    constexpr uint32_t gate_device[] = {0xf100041fu, 0x540001ccu, 0xf85f03a3u, 0x36200183u,
+        0xf85f83a4u, 0xb840f081u, 0x8b1c8021u};
+    constexpr uint32_t result_device[] = {0x362000e0u, 0xf85e83a0u, 0x362000a0u,
+        0xf971f360u, 0xaa1d03efu, 0xa8c179fdu, 0xd65f03c0u,
+        0xf85f83a2u, 0xf85e03a3u, 0xf85d83a0u};
+    if (!dart_words(va + 0x1e4, std::size(gate_device), code)
+        || !std::equal(std::begin(gate_device), std::end(gate_device), code.begin())) return false;
+    if (!dart_words(va + 0x200, 1, code)
+        || !bl_target(code[0], va + 0x200, &target) || target != editing_va) return false;
+    if (!dart_words(va + 0x204, std::size(result_device), code)
+        || !std::equal(std::begin(result_device), std::end(result_device), code.begin())) return false;
+    if (gate_out != nullptr) *gate_out = 0x1e4;
+    if (result_out != nullptr) *result_out = 0x204;
+    return true;
 }
 
 void bind_indicator_dot_target() {
     if (hc_layout_dart_IndicatorDot_address != 0) return;
     uint32_t va = 0, size = 0;
+    uint32_t ind_gate = 0, ind_result = 0;
     if (!hometweaks::HomeTweaksFindSymbol("LauncherIndicatorState._buildScreenIndicator", &va,
-        &size) || !indicator_policy_compatible(va, size)) return;
+        &size) || !indicator_policy_compatible(va, size, &ind_gate, &ind_result)) return;
     uintptr_t address = 0;
-    if (!bind_dart_target(va + 0x3fc, address, hc_layout_dart_IndicatorDot_source,
+    if (!bind_dart_target(va + ind_result, address, hc_layout_dart_IndicatorDot_source,
         hc_layout_dart_IndicatorDot_words)) return;
     hc_layout_dart_IndicatorDot_address = address;
-    hc_layout_dart_IndicatorDot_getter = va + 0x3fc;
+    hc_layout_dart_IndicatorDot_getter = va + ind_result;
     hc_layout_dart_IndicatorDot_size = size;
-    hc_layout_indicator_edit_call = g_dart->load_base + va + 0x3e8;
-    // Empty-widget pool load at +0x408 is overwritten by the 16-byte bank.
-    // The assembly replays it and jumps to the untouched epilogue, not patch bytes.
-    hc_layout_indicator_build_empty = g_dart->load_base + va + 0x40c;
-    hc_layout_indicator_build_dots = g_dart->load_base + va + 0x418;
+    if (ind_gate == 0x3d8 && ind_result == 0x3fc) {
+        hc_layout_indicator_edit_call = g_dart->load_base + va + 0x3e8;
+        // Empty-widget pool load at +0x408 is overwritten by the 16-byte bank.
+        // The assembly replays it and jumps to the untouched epilogue, not patch bytes.
+        hc_layout_indicator_build_empty = g_dart->load_base + va + 0x40c;
+        hc_layout_indicator_build_dots = g_dart->load_base + va + 0x418;
+    } else {
+        // Device interior: all three offsets follow the verified device anchors.
+        hc_layout_indicator_edit_call = g_dart->load_base + va + ind_gate + 16;
+        hc_layout_indicator_build_empty = g_dart->load_base + va + ind_result + 16;
+        hc_layout_indicator_build_dots = g_dart->load_base + va + ind_result + 28;
+    }
     __android_log_print(ANDROID_LOG_INFO, kTag,
-        "layout indicator visibility interior va=%#x", va + 0x3fc);
+        "layout indicator visibility interior va=%#x", va + ind_result);
 }
 
 void bind_folder_geometry() {
@@ -1281,24 +1446,27 @@ void bind_folder_geometry() {
         reinterpret_cast<void *>(hc_layout_folder_3_entry), reinterpret_cast<void *>(hc_layout_folder_4_entry)};
     std::array<Slot, 5> candidates{};
     for (size_t i = 0; i < candidates.size(); ++i) {
-        const auto &spec = home_layout::kFolderGeometrySites[i];
+        const bool position = i < 2 || i == 4;
         uint32_t va = 0, size = 0;
+        if (!hometweaks::HomeTweaksFindSymbol(home_layout::kFolderGeometrySites[i].symbol,
+            &va, &size)) return;
+        // Resolve the site table by the image's function size. Unknown sizes
+        // fall through to the baseline entry, whose size check refuses them.
+        const auto &spec = home_layout::folder_site(i, size);
         std::vector<uint32_t> words;
-        if (!hometweaks::HomeTweaksFindSymbol(spec.symbol, &va, &size)
-            || size != spec.size || !dart_words(va + spec.offset, 4, words)
+        if (size != spec.size || !dart_words(va + spec.offset, 4, words)
             || !std::equal(std::begin(spec.words), std::end(spec.words), words.begin())) return;
         // The scalar carry crosses original Dart calls. Admit only the complete
         // known bodies, including the outgoing-argument writes and last screen read.
-        const auto full = i < 2 || i == 4
-            ? std::span<const uint32_t>(home_layout::kFolderPositionOriginal)
-            : std::span<const uint32_t>(home_layout::kFolderSizeOriginal);
+        const size_t full_words = home_layout::folder_body_word_count(position, size);
         std::vector<uint32_t> body;
-        if (!dart_words(va, full.size(), body)
-            || !std::equal(full.begin(), full.end(), body.begin())) return;
+        if (!dart_words(va, full_words, body)
+            || !home_layout::folder_original_body_matches(body, position)) return;
         // Validate the owning frame. The continuation is exactly patch+16.
+        // The frame word is identical on every known re-encoding.
         std::vector<uint32_t> frame;
         if (!dart_words(va, 3, frame) || frame[0] != kDartPrologue
-            || frame[1] != 0xaa0f03fd || frame[2] != full[2]) return;
+            || frame[1] != 0xaa0f03fd || frame[2] != body[2]) return;
         auto &slot = candidates[i];
         if (!bind_dart_target(va + spec.offset, slot.address, slot.source, slot.original_words)) return;
         slot.replacement = const_cast<void *>(entries[i]);
@@ -1391,7 +1559,7 @@ size_t bind_knobs() {
         const bool workspace_splice = workspace_cell || workspace_occupied || hotseat_horizontal
             || capsule_patch_va != 0 || indicator_policy || indicator_slide;
         const uint32_t patch_va = capsule_patch_va != 0 ? capsule_patch_va : va + (indicator_slide ? 0xe0 : indicator_policy ? 0x3d8 : workspace_cell ? 0xd8 : workspace_occupied ? 0x234
-            : hotseat_horizontal ? 0x568 : 0);
+            : hotseat_horizontal ? home_layout::hotseat_store_offset(size) : 0);
         if (!bind_dart_target(patch_va, knob.hook_address, knob.hook_source, knob.hook_words)) continue;
         if (!workspace_splice && knob.hook_words[0] != kDartPrologue) {
             knob.hook_address = 0;
@@ -1535,10 +1703,16 @@ bool sync_hotseat_capacity(bool enabled) {
     if (!g_capacity_bound) {
         home_layout::CapacityWord candidate[home_layout::kCapacitySiteCount]{};
         for (int i = 0; i < home_layout::kCapacitySiteCount; ++i) {
-            const auto &site = home_layout::kCapacitySites[i];
             uint32_t va = 0, size = 0;
+            if (!hometweaks::HomeTweaksFindSymbol(home_layout::kCapacitySites[i].symbol,
+                &va, &size)) return false;
+            // Resolve the variant table by exact (symbol, size); the index
+            // fallback keeps the two same-symbol _isSeatsFull entries apart.
+            // The size check below refuses any unrecognised re-encoding.
+            const auto &site = home_layout::capacity_site(home_layout::kCapacitySites[i].symbol,
+                size, static_cast<size_t>(i));
             std::vector<uint32_t> guard, prologue;
-            if (!hometweaks::HomeTweaksFindSymbol(site.symbol, &va, &size) || size != site.size
+            if (size != site.size
                 || site.offset < 12 || site.offset + 4 > size
                 || !dart_words(va, 4, prologue) || prologue[0] != kDartPrologue
                 || !dart_words(va + site.offset - 12, 4, guard)
@@ -2359,14 +2533,14 @@ void *worker(void *) {
 static thread_local home_layout::WorkspaceRenderSnapshot rendered_workspace;
 
 extern "C" void hc_layout_folder_body(uintptr_t frame, uint64_t heap, uintptr_t saved,
-    unsigned kind) {
+    unsigned kind, uintptr_t root) {
     const bool ready = __atomic_load_n(&hc_layout_folder_enabled, __ATOMIC_ACQUIRE) != 0;
     const int top = ready ? g_knobs[2].delta_dp.load(std::memory_order_relaxed) : 0;
     const int bottom = ready ? g_knobs[3].delta_dp.load(std::memory_order_relaxed) : 0;
     const int side = ready ? g_knobs[4].delta_dp.load(std::memory_order_relaxed) : 0;
     const uint64_t hits_before = rendered_workspace.hits;
     const bool valid = home_layout::folder_geometry_body(frame, heap, saved, kind, top, bottom, side,
-        &rendered_workspace);
+        &rendered_workspace, root);
     const bool render_hit = rendered_workspace.hits != hits_before;
     const uint64_t count = __atomic_fetch_add(&hc_layout_folder_hits[kind], uint64_t{1}, __ATOMIC_RELAXED);
     if (count < 4 || (render_hit && !(rendered_workspace.logged_hits & (1u << kind)))) {
@@ -2570,6 +2744,87 @@ bool adopt_layout_state() {
 void home_layout_prepare_for_launcher_child() {
     (void) adopt_layout_state();
 }
+
+#ifdef HYPERCEILER_HYOS_BACKEND
+// The dedicated Hyos owner never enters the legacy resolver/slot bank. This
+// bridge shares only the already-tested Dart ABI's original pointers and atomic
+// parameters; legacy ART startup and maintenance continue to use their old bank.
+extern "C" {
+#define HC_STARTUP_DECL(n) void hc_home_startup_##n();
+HC_STARTUP_DECL(0) HC_STARTUP_DECL(1) HC_STARTUP_DECL(2) HC_STARTUP_DECL(3)
+HC_STARTUP_DECL(4) HC_STARTUP_DECL(5) HC_STARTUP_DECL(6) HC_STARTUP_DECL(7)
+HC_STARTUP_DECL(8) HC_STARTUP_DECL(9) HC_STARTUP_DECL(10) HC_STARTUP_DECL(11)
+HC_STARTUP_DECL(12) HC_STARTUP_DECL(13) HC_STARTUP_DECL(14)
+#undef HC_STARTUP_DECL
+}
+namespace home_startup::detail {
+HookBinding binding(unsigned index) noexcept {
+    static const HookBinding bindings[] = {
+        {reinterpret_cast<void *>(hc_home_startup_0), &hc_layout_dart_HotseatMargin_original},
+        {reinterpret_cast<void *>(hc_home_startup_1), &hc_layout_dart_FolderRowSpacing_original},
+        {reinterpret_cast<void *>(hc_home_startup_2), &hc_layout_dart_WorkspaceTop_original},
+        {reinterpret_cast<void *>(hc_home_startup_3), &hc_layout_dart_WorkspaceBottom_original},
+        {reinterpret_cast<void *>(hc_home_startup_4), &hc_layout_dart_WorkspaceSide_original},
+        {reinterpret_cast<void *>(hc_home_startup_5), &hc_layout_dart_IndicatorMargin_original},
+        {reinterpret_cast<void *>(hc_home_startup_6), &hc_layout_dart_SearchBarMargin_original},
+        {reinterpret_cast<void *>(hc_home_startup_7), &hc_layout_dart_SearchBarWidth_original},
+        {reinterpret_cast<void *>(hc_home_startup_8), &hc_layout_dart_IndicatorDot_original},
+        {reinterpret_cast<void *>(hc_home_startup_9), &hc_layout_folder_original[0]},
+        {reinterpret_cast<void *>(hc_home_startup_10), &hc_layout_folder_original[1]},
+        {reinterpret_cast<void *>(hc_home_startup_11), &hc_layout_folder_original[2]},
+        {reinterpret_cast<void *>(hc_home_startup_12), &hc_layout_folder_original[3]},
+        {reinterpret_cast<void *>(hc_home_startup_13), &hc_layout_folder_original[4]},
+        {reinterpret_cast<void *>(hc_home_startup_14), &hc_layout_magic_original},
+    };
+    return index < std::size(bindings) ? bindings[index] : HookBinding{};
+}
+void initialize_consumers(uintptr_t base, uintptr_t edit, uintptr_t empty,
+    uintptr_t dots, uintptr_t idle, const uint32_t *resume) noexcept {
+    hc_layout_indicator_edit_call = base + edit;
+    hc_layout_indicator_build_empty = base + empty;
+    hc_layout_indicator_build_dots = base + dots;
+    hc_layout_indicator_idle_caller = base + idle;
+    for (size_t i = 0; i < 5; ++i) hc_layout_folder_resume[i] = base + resume[i];
+}
+void publish_consumers(const home_layout::Config &config, uint64_t applied) noexcept {
+    constexpr uint64_t groups[] = {HotseatMargin, FolderSpacing, Workspace, Workspace,
+        Workspace, CapsuleMargin, IndicatorPolicy, IndicatorPolicy};
+    for (size_t i = 0; i < g_knobs.size(); ++i) {
+        const int delta = (applied & groups[i]) && config.knobs[i].enabled
+            ? config.knobs[i].delta_dp : 0;
+        g_knobs[i].delta_dp.store(delta, std::memory_order_relaxed);
+        const double scaled = static_cast<double>(delta) * kKnobDeltaGain[i];
+        uint64_t bits = 0; std::memcpy(&bits, &scaled, sizeof(bits));
+        // Do not use init_knob_hooks or strings in the startup window.
+        uint64_t *deltas[] = {&hc_layout_dart_HotseatMargin_delta,
+            &hc_layout_dart_FolderRowSpacing_delta, &hc_layout_dart_WorkspaceTop_delta,
+            &hc_layout_dart_WorkspaceBottom_delta, &hc_layout_dart_WorkspaceSide_delta,
+            &hc_layout_dart_IndicatorMargin_delta, &hc_layout_dart_SearchBarMargin_delta,
+            &hc_layout_dart_SearchBarWidth_delta};
+        uint8_t *enabled[] = {&hc_layout_dart_HotseatMargin_enabled,
+            &hc_layout_dart_FolderRowSpacing_enabled, &hc_layout_dart_WorkspaceTop_enabled,
+            &hc_layout_dart_WorkspaceBottom_enabled, &hc_layout_dart_WorkspaceSide_enabled,
+            &hc_layout_dart_IndicatorMargin_enabled, &hc_layout_dart_SearchBarMargin_enabled,
+            &hc_layout_dart_SearchBarWidth_enabled};
+        __atomic_store_n(deltas[i], bits, __ATOMIC_RELAXED);
+        const bool workspace = (i == 2 || i == 3) && (applied & FolderGeometry);
+        __atomic_store_n(enabled[i], static_cast<uint8_t>(workspace || delta != 0), __ATOMIC_RELEASE);
+    }
+    const int mode = config.knobs[6].enabled ? config.knobs[6].delta_dp : 0;
+    __atomic_store_n(&hc_layout_indicator_mode,
+        static_cast<uint32_t>((applied & IndicatorPolicy) && mode >= 0 && mode <= 2 ? mode : 0),
+        __ATOMIC_RELEASE);
+    __atomic_store_n(&hc_layout_folder_enabled, (applied & FolderGeometry) ? 1u : 0u, __ATOMIC_RELEASE);
+    auto tweaks = config.tweaks;
+    tweaks.animation_recents_enabled = false; // Earlier Rust deadline is not established.
+    tweaks.animation_open_enabled = (applied & OpenAnimation) && tweaks.animation_open_enabled;
+    publish_animation_rate(tweaks);
+}
+void clear_consumers() noexcept {
+    publish_consumers(home_layout::Config{}, 0);
+}
+} // namespace home_startup::detail
+#endif
 
 /*
  * Bind and arm the geometry hooks inside the same callback window as the probe. The desktop computes

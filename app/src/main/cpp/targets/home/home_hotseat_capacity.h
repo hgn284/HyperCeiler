@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 #pragma once
 #include <cstdint>
+#include <cstring>
 
 namespace home_layout {
 // Original control flow, never a hotSeatMaxCount/getter override. Each aligned
@@ -24,6 +25,28 @@ inline constexpr CapacitySite kCapacitySites[] = {
     {"HotseatLayerGetxController._pushDragItem", 0x98c, 0xa0, {0xaa0003e1, 0xf85e83a0, 0xeb01001f, 0x540015e1}, 0x140000af},
 };
 inline constexpr int kCapacitySiteCount = sizeof(kCapacitySites) / sizeof(kCapacitySites[0]);
+
+// The 402/device re-encoding drifts three hotseat-capacity owners: the guard
+// window words and the replacement stay identical to the baseline, but the
+// function grows and the window shifts (calculatePositionX 0x290/0x144 ->
+// 0x2dc/0x190, setHotSeatItems 0x858/0x28c -> 0x854/0x288,
+// resetAnimationAndUpdateDatabase 0x35c/0x15c -> 0x360/0x160). Match a variant
+// by exact (symbol, size); otherwise fall back to the caller's baseline index
+// so the two same-symbol _isSeatsFull entries stay unambiguous. Callers still
+// verify site.size == found size, so an unknown re-encoding refuses the whole
+// feature instead of mispatching.
+inline constexpr CapacitySite kCapacitySiteVariants[] = {
+    {"HotseatLayerGetxController.calculatePositionX", 0x2dc, 0x190, {0xaa0003e1, 0xfc5c83a0, 0xfc5d83a1, 0x94000053}, 0xf85f03a0},
+    {"HotseatLayerGetxController.setHotSeatItems", 0x854, 0x288, {0xf85d83a0, 0x93417c02, 0xeb01005f, 0x5400084d}, 0x14000042},
+    {"HotseatLayerGetxController.resetAnimationAndUpdateDatabase", 0x360, 0x160, {0x93417c43, 0xf85e03a4, 0xeb04007f, 0x5400076d}, 0x1400003b},
+};
+inline const CapacitySite &capacity_site(const char *symbol, uint32_t size, size_t index) {
+    for (const auto &variant : kCapacitySiteVariants) {
+        if (std::strcmp(variant.symbol, symbol) == 0 && variant.size == size) return variant;
+    }
+    return kCapacitySites[index];
+}
+
 struct CapacityWord { uintptr_t address = 0; uint32_t original = 0, replacement = 0; };
 
 // Preflight the whole bank. A failed write/readback rolls every word back to

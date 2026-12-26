@@ -257,6 +257,7 @@ workspace_layout_splice hc_layout_hotseat_horizontal_entry, WorkspaceSide, 2
     stp x12, x13, [sp, #96]
     stp x14, x18, [sp, #112]
     stp x15, x30, [sp, #128]
+    str x16, [sp, #144]
     stp q0, q1, [sp, #160]
     stp q2, q3, [sp, #192]
     stp q4, q5, [sp, #224]
@@ -277,6 +278,7 @@ workspace_layout_splice hc_layout_hotseat_horizontal_entry, WorkspaceSide, 2
     mov x1, x28
     mov x2, sp
     mov x3, #\kind
+    mov x4, x27
     bl hc_layout_folder_body
     ldp q0, q1, [sp, #160]
     ldp q2, q3, [sp, #192]
@@ -303,12 +305,16 @@ workspace_layout_splice hc_layout_hotseat_horizontal_entry, WorkspaceSide, 2
     ldp x12, x13, [sp, #96]
     ldp x14, x18, [sp, #112]
     ldp x15, x30, [sp, #128]
+    ldr x16, [sp, #144]
     add sp, sp, #704
     dart_restore
-    adrp x16, hc_layout_folder_resume
-    add x16, x16, :lo12:hc_layout_folder_resume
-    ldr x16, [x16, #(\kind * 8)]
-    br x16
+    /* x17, not x16: the adrp sequence would clobber the body-restored x16
+     * that the re-encoded kind-2 resume (+1a4 cmp w0,w16) reads. x17 is
+     * caller-saved and already dead across the helper call. */
+    adrp x17, hc_layout_folder_resume
+    add x17, x17, :lo12:hc_layout_folder_resume
+    ldr x17, [x17, #(\kind * 8)]
+    br x17
 2:
     // Partial registration must use untouched original arithmetic, including
     // the screen-index local; never run a half-installed scalar carry path.

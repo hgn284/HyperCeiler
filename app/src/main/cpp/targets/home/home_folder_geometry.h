@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 #pragma once
 #include "home_workspace_geometry.h"
+#include "home_layout_code_variants.h"
 
 namespace home_layout {
 // Five original-body windows, after currentConfig returns and before any
@@ -21,6 +22,25 @@ inline constexpr FolderGeometrySite kFolderGeometrySites[] = {
         {0x9e620060, 0xfc5e03a1, 0x1e610802, 0xfc407020}},
     {"WidgetPositionUtil.getCellPosition", 0x204, 0x140,
         {0x1e620823, 0x1e632801, 0x4ea11c20, 0xf85e83a1}},
+};
+
+// OTA OS4.0.2.0.XNBCNXM device image and the 402 candidate re-encode the same
+// five site windows inside larger frames: getCellPosition 0x204 -> 0x270,
+// calOriginPreviewIconLoc 0x2a4 -> 0x310. Every window's four words are
+// identical across the two images; only sizes and offsets drift. Resolve a
+// site by the resolved function size; an unknown size falls through to the
+// baseline entry, whose size check then refuses the bind (graceful degrade).
+inline constexpr FolderGeometrySite kFolderGeometrySitesDevice[] = {
+    {"WidgetPositionUtil.getCellPosition", 0x270, 0x1a0,
+        {0xf85f83a0, 0x9e620001, 0xfc5e03a2, 0x1e620823}},
+    {"WidgetPositionUtil.getCellPosition", 0x270, 0x238,
+        {0x9e620000, 0xfc5d83a1, 0x1e610802, 0xfc407020}},
+    {"FolderIconGetxController.calOriginPreviewIconLoc", 0x310, 0x194,
+        {0xf85f83a1, 0xb8483020, 0x8b1c8000, 0xf9402370}},
+    {"FolderIconGetxController.calOriginPreviewIconLoc", 0x310, 0x240,
+        {0x9e620060, 0xfc5e03a1, 0x1e610802, 0xfc407020}},
+    {"WidgetPositionUtil.getCellPosition", 0x270, 0x1b0,
+        {0x1e632801, 0x4ea11c20, 0xf85e83a1, 0xf9403b64}},
 };
 
 // Whole bodies lock down frame-local lifetime and every original GC-call PC.
@@ -80,6 +100,292 @@ inline constexpr uint32_t kFolderSizeOriginal[] = {
     0x94437207,
 };
 
+
+// OTA OS4.0.0.44.XPBCNXM, launcher 8.01.02.7719; libapp.so SHA-256:
+// a37339e922e0dbebda37d0e10aba599bdec449a0bb8d170305b6cb7d5cfec992.
+// These two complete functions have the same size, frames, fields and non-call
+// instructions as 7722. Only the listed BL displacements changed. Accept either
+// complete known body, never arbitrary calls or a mixture of the two bodies.
+inline constexpr CallWordVariant kFolderPositionCalls7719[] = {
+    {0x48, 0x944484a8},
+    {0x5c, 0x9403abb7},
+    {0x6c, 0x940395e7},
+    {0xa0, 0x94448492},
+    {0xb4, 0x9403aba1},
+    {0xc4, 0x940395d1},
+    {0xf8, 0x9444847c},
+    {0x10c, 0x9403ab8b},
+    {0x124, 0x940395b9},
+    {0x184, 0x94448459},
+    {0x198, 0x9403ab68},
+    {0x1c0, 0x943670d9},
+    {0x1e4, 0x943a03b0},
+};
+inline constexpr CallWordVariant kFolderSizeCalls7719[] = {
+    {0x3c, 0x944366a7},
+    {0x50, 0x94028db6},
+    {0x60, 0x940277e6},
+    {0x94, 0x94436691},
+    {0xa8, 0x94028da0},
+    {0xb8, 0x940277d0},
+    {0xec, 0x9443667b},
+    {0x100, 0x94028d8a},
+    {0x118, 0x940277b8},
+    {0x180, 0x94436656},
+    {0x194, 0x94028d65},
+    {0x1bc, 0x943552d6},
+    {0x1f8, 0x97fee1ff},
+    {0x220, 0x97fa1d21},
+    {0x278, 0x9438e587},
+    {0x2a0, 0x94437056},
+};
+
+// OTA OS4.0.0.405 candidate launcher, libapp.so SHA-256:
+// 1b3b5425aa91db4d296ca021cf836749a2a2acf74f3b8bb636609a924f21ce01.
+// Same sizes, frames, fields and non-call code as the 7722 bodies. Every BL
+// displacement sits at exactly the call sites the 7719 variants move, but the
+// eight NON-BL words per body are a systematic +0x200 LDR-immediate
+// field-layout drift (f9538863/f9538800 -> f9538c63/f9538c00 and
+// f94e6800 -> f94e6c00), which BL-only exact_call_variant cannot express.
+// Pin each complete 405 body; never mix it with the other two versions.
+inline constexpr uint32_t kFolderPositionBody405[] = {
+    0xa9bf79fd, 0xaa0f03fd, 0xd100c1ef, 0xaa0103e0, 0xf81f83a1, 0xaa0303e1,
+    0xf81f03a2, 0xf81e83a3, 0xf9403f43, 0xf9538c63, 0x6b16007f, 0x540001e1,
+    0xf9403f40, 0xf94e6c00, 0xf9402370, 0x6b10001f, 0x54000061, 0xf97c0362,
+    0x944481ee, 0x91402370, 0xf947e210, 0xf90001f0, 0xf9402b64, 0x94039add,
+    0xaa0003e1, 0x14000002, 0xaa0303e1, 0x9403850d, 0xfc42b000, 0xfc1e03a0,
+    0xf9403f40, 0xf9538c00, 0x6b16001f, 0x540001e1, 0xf9403f40, 0xf94e6c00,
+    0xf9402370, 0x6b10001f, 0x54000061, 0xf97c0362, 0x944481d8, 0x91402370,
+    0xf947e210, 0xf90001f0, 0xf9402b64, 0x94039ac7, 0xaa0003e1, 0x14000002,
+    0xaa0003e1, 0x940384f7, 0xfc433000, 0xfc1d83a0, 0xf9403f40, 0xf9538c00,
+    0x6b16001f, 0x540001e1, 0xf9403f40, 0xf94e6c00, 0xf9402370, 0x6b10001f,
+    0x54000061, 0xf97c0362, 0x944481c2, 0x91402370, 0xf947e210, 0xf90001f0,
+    0xf9402b64, 0x94039ab1, 0xaa0003e1, 0x14000002, 0xaa0003e1, 0xf85f83a0,
+    0xfc5e03a0, 0x940384df, 0xb843b001, 0x8b1c8021, 0xfc407020, 0xf85f83a0,
+    0x9e620001, 0xfc5e03a2, 0x1e620823, 0x1e632801, 0x4ea11c20, 0xf85e83a1,
+    0xf9403b64, 0x9400002c, 0xfc1e03a0, 0xf9403f40, 0xf9538c00, 0x6b16001f,
+    0x540001e1, 0xf9403f40, 0xf94e6c00, 0xf9402370, 0x6b10001f, 0x54000061,
+    0xf97c0362, 0x9444819f, 0x91402370, 0xf947e210, 0xf90001f0, 0xf9402b64,
+    0x94039a8e, 0xaa0003e1, 0x14000002, 0xaa0003e1, 0xf85f03a0, 0xfc5e03a0,
+    0xfc5d83a1, 0xb84f3022, 0x8b1c8042, 0xaa0203e1, 0x943662bb, 0xaa0003e1,
+    0xf85f03a0, 0x9e620000, 0xfc5d83a1, 0x1e610802, 0xfc407020, 0x1e622801,
+    0xfc1d83a1, 0x9439f9da, 0xfc5e03a0, 0xfc007000, 0xfc5d83a0, 0xfc00f000,
+    0xaa1d03ef, 0xa8c179fd, 0xd65f03c0,
+};
+inline constexpr uint32_t kFolderSizeBody405[] = {
+    0xa9bf79fd, 0xaa0f03fd, 0xd100e1ef, 0xf81f83a1, 0xf81f03a2, 0xf9403f40,
+    0xf9538c00, 0x6b16001f, 0x540001e1, 0xf9403f40, 0xf94e6c00, 0xf9402370,
+    0x6b10001f, 0x54000061, 0xf97c0362, 0x944374e6, 0x91402370, 0xf947e210,
+    0xf90001f0, 0xf9402b64, 0x94028dd5, 0xaa0003e1, 0x14000002, 0xaa0003e1,
+    0x94027805, 0xfc42b000, 0xfc1e83a0, 0xf9403f40, 0xf9538c00, 0x6b16001f,
+    0x540001e1, 0xf9403f40, 0xf94e6c00, 0xf9402370, 0x6b10001f, 0x54000061,
+    0xf97c0362, 0x944374d0, 0x91402370, 0xf947e210, 0xf90001f0, 0xf9402b64,
+    0x94028dbf, 0xaa0003e1, 0x14000002, 0xaa0003e1, 0x940277ef, 0xfc433000,
+    0xfc1e03a0, 0xf9403f40, 0xf9538c00, 0x6b16001f, 0x540001e1, 0xf9403f40,
+    0xf94e6c00, 0xf9402370, 0x6b10001f, 0x54000061, 0xf97c0362, 0x944374ba,
+    0x91402370, 0xf947e210, 0xf90001f0, 0xf9402b64, 0x94028da9, 0xaa0003e1,
+    0x14000002, 0xaa0003e1, 0xf85f83a0, 0xfc5e83a0, 0x940277d7, 0xb843b001,
+    0x8b1c8021, 0xfc407020, 0xf85f83a1, 0xb8483020, 0x8b1c8000, 0xf9402370,
+    0x6b10001f, 0x54000ae0, 0xf8437002, 0x9e620041, 0xfc5e83a2, 0x1e620823,
+    0x1e632801, 0xfc1d83a1, 0xf9403f40, 0xf9538c00, 0x6b16001f, 0x540001e1,
+    0xf9403f40, 0xf94e6c00, 0xf9402370, 0x6b10001f, 0x54000061, 0xf97c0362,
+    0x94437495, 0x91402370, 0xf947e210, 0xf90001f0, 0xf9402b64, 0x94028d84,
+    0xaa0003e1, 0x14000002, 0xaa0003e1, 0xf85f83a0, 0xfc5e83a0, 0xfc5e03a1,
+    0xb84f3022, 0x8b1c8042, 0xaa0203e1, 0x943555b1, 0xaa0003e1, 0xf85f83a0,
+    0xb8483002, 0x8b1c8042, 0xf843f043, 0x9e620060, 0xfc5e03a1, 0x1e610802,
+    0xfc407020, 0x1e622801, 0xfc1e03a1, 0xf842f041, 0xfc5d83a0, 0xf9403b64,
+    0x97fef2f8, 0xf85f83a1, 0xfc1d03a0, 0xb8483020, 0x8b1c8000, 0xf841f002,
+    0x9e620041, 0xfc5e83a2, 0x1e610843, 0xfc1d83a3, 0x97f9a86b, 0x37200160,
+    0xf85f03a0, 0xfc5d03a0, 0xfc5d83a1, 0x1e612802, 0xfc417000, 0x1e603841,
+    0xfc407000, 0x1e603822, 0x4ea21c41, 0x14000006, 0xf85f03a0, 0xfc5d03a0,
+    0xfc417001, 0x1e612802, 0x4ea21c41, 0xfc5e03a0, 0xfc1d83a1, 0xfc41f002,
+    0x1e622803, 0xfc1e83a3, 0x9438ecaa, 0xfc5d83a0, 0xfc007000, 0xfc5e83a0,
+    0xfc00f000, 0xaa1d03ef, 0xa8c179fd, 0xd65f03c0, 0x91402769, 0xf9470d29,
+    0x94437e95,
+};
+// OTA OS4.0.2.0.XNBCNXM device image, libapp.so SHA-256
+// 83b9b818ca00f896edffee283e77cf2ec165e1e86b95b50922475a1f2235e3d0, and the
+// 402 candidate, libapp.so SHA-256
+// c68b62dd4cbceb89b26e21ba7eb030a4422392da45cf40c21fae0c6d1d72085a, re-encode
+// both folder functions into larger frames (156/196 words vs 133/163). Their
+// non-call immediates drifted as well (register-save and field-layout words),
+// so BL-only variants cannot express them: pin each complete body per image
+// and never mix the two families.
+inline constexpr uint32_t kFolderPositionBodyDevice[] = {
+    0xa9bf79fd, 0xaa0f03fd, 0xd100c1ef, 0xaa0103e0, 0xf81f83a1, 0xaa0303e1,
+    0xf81f03a2, 0xf81e83a3, 0xf9403f43, 0xf955f063, 0x6b16007f, 0x540001a1,
+    0xf9403f40, 0xf9508c00, 0xf9402370, 0x6b10001f, 0x54000061, 0xf97ceb62,
+    0x94513cf4, 0x91402770, 0xf9411e10, 0xf90001f0, 0xf9402b64, 0x9407c6fc,
+    0xf9403f40, 0xf955f000, 0x6b16001f, 0x540001a1, 0xf9403f40, 0xf9508c00,
+    0xf9402370, 0x6b10001f, 0x54000061, 0xf97ceb62, 0x94513ce4, 0x91402770,
+    0xf9411e10, 0xf90001f0, 0xf9402b64, 0x9407c6ec, 0xb842f001, 0x8b1c8021,
+    0x9441992c, 0xfc42b000, 0xfc1e03a0, 0xf9403f40, 0xf955f000, 0x6b16001f,
+    0x540001a1, 0xf9403f40, 0xf9508c00, 0xf9402370, 0x6b10001f, 0x54000061,
+    0xf97ceb62, 0x94513ccf, 0x91402770, 0xf9411e10, 0xf90001f0, 0xf9402b64,
+    0x9407c6d7, 0xf9403f40, 0xf955f000, 0x6b16001f, 0x540001a1, 0xf9403f40,
+    0xf9508c00, 0xf9402370, 0x6b10001f, 0x54000061, 0xf97ceb62, 0x94513cbf,
+    0x91402770, 0xf9411e10, 0xf90001f0, 0xf9402b64, 0x9407c6c7, 0xb842f001,
+    0x8b1c8021, 0x94419907, 0xfc433000, 0xfc1d83a0, 0xf9403f40, 0xf955f000,
+    0x6b16001f, 0x540001e1, 0xf9403f40, 0xf9508c00, 0xf9402370, 0x6b10001f,
+    0x54000061, 0xf97ceb62, 0x94513caa, 0x91402770, 0xf9411e10, 0xf90001f0,
+    0xf9402b64, 0x9407c6b2, 0xaa0003e1, 0x14000002, 0xaa0003e1, 0xf85f83a0,
+    0xfc5e03a0, 0x97fcd895, 0xf85f83a0, 0x9e620001, 0xfc5e03a2, 0x1e620823,
+    0x1e632801, 0x4ea11c20, 0xf85e83a1, 0xf9403b64, 0x9400002c, 0xfc1e03a0,
+    0xf9403f40, 0xf955f000, 0x6b16001f, 0x540001e1, 0xf9403f40, 0xf9508c00,
+    0xf9402370, 0x6b10001f, 0x54000061, 0xf97ceb62, 0x94513c8a, 0x91402770,
+    0xf9411e10, 0xf90001f0, 0xf9402b64, 0x9407c692, 0xaa0003e1, 0x14000002,
+    0xaa0003e1, 0xf85f03a0, 0xfc5e03a0, 0xfc5d83a1, 0xb84ef022, 0x8b1c8042,
+    0xaa0203e1, 0x944198cb, 0xaa0003e1, 0xf85f03a0, 0x9e620000, 0xfc5d83a1,
+    0x1e610802, 0xfc407020, 0x1e622801, 0xfc1d83a1, 0x94455245, 0xfc5e03a0,
+    0xfc007000, 0xfc5d83a0, 0xfc00f000, 0xaa1d03ef, 0xa8c179fd, 0xd65f03c0
+};
+
+inline constexpr uint32_t kFolderSizeBodyDevice[] = {
+    0xa9bf79fd, 0xaa0f03fd, 0xd100e1ef, 0xf81f83a1, 0xf81f03a2, 0xf9403f40,
+    0xf955f000, 0x6b16001f, 0x540001a1, 0xf9403f40, 0xf9508c00, 0xf9402370,
+    0x6b10001f, 0x54000061, 0xf97ceb62, 0x945133dc, 0x91402770, 0xf9411e10,
+    0xf90001f0, 0xf9402b64, 0x9407bde4, 0xf9403f40, 0xf955f000, 0x6b16001f,
+    0x540001a1, 0xf9403f40, 0xf9508c00, 0xf9402370, 0x6b10001f, 0x54000061,
+    0xf97ceb62, 0x945133cc, 0x91402770, 0xf9411e10, 0xf90001f0, 0xf9402b64,
+    0x9407bdd4, 0xb842f001, 0x8b1c8021, 0x94419014, 0xfc42b000, 0xfc1e83a0,
+    0xf9403f40, 0xf955f000, 0x6b16001f, 0x540001a1, 0xf9403f40, 0xf9508c00,
+    0xf9402370, 0x6b10001f, 0x54000061, 0xf97ceb62, 0x945133b7, 0x91402770,
+    0xf9411e10, 0xf90001f0, 0xf9402b64, 0x9407bdbf, 0xf9403f40, 0xf955f000,
+    0x6b16001f, 0x540001a1, 0xf9403f40, 0xf9508c00, 0xf9402370, 0x6b10001f,
+    0x54000061, 0xf97ceb62, 0x945133a7, 0x91402770, 0xf9411e10, 0xf90001f0,
+    0xf9402b64, 0x9407bdaf, 0xb842f001, 0x8b1c8021, 0x94418fef, 0xfc433000,
+    0xfc1e03a0, 0xf9403f40, 0xf955f000, 0x6b16001f, 0x540001e1, 0xf9403f40,
+    0xf9508c00, 0xf9402370, 0x6b10001f, 0x54000061, 0xf97ceb62, 0x94513392,
+    0x91402770, 0xf9411e10, 0xf90001f0, 0xf9402b64, 0x9407bd9a, 0xaa0003e1,
+    0x14000002, 0xaa0003e1, 0xf85f83a0, 0xfc5e83a0, 0x97fccf7d, 0xf85f83a1,
+    0xb8483020, 0x8b1c8000, 0xf9402370, 0x6b10001f, 0x54000ae0, 0xf8437002,
+    0x9e620041, 0xfc5e83a2, 0x1e620823, 0x1e632801, 0xfc1d83a1, 0xf9403f40,
+    0xf955f000, 0x6b16001f, 0x540001e1, 0xf9403f40, 0xf9508c00, 0xf9402370,
+    0x6b10001f, 0x54000061, 0xf97ceb62, 0x94513370, 0x91402770, 0xf9411e10,
+    0xf90001f0, 0xf9402b64, 0x9407bd78, 0xaa0003e1, 0x14000002, 0xaa0003e1,
+    0xf85f83a0, 0xfc5e83a0, 0xfc5e03a1, 0xb84ef022, 0x8b1c8042, 0xaa0203e1,
+    0x94418fb1, 0xaa0003e1, 0xf85f83a0, 0xb8483002, 0x8b1c8042, 0xf843f043,
+    0x9e620060, 0xfc5e03a1, 0x1e610802, 0xfc407020, 0x1e622801, 0xfc1e03a1,
+    0xf842f041, 0xfc5d83a0, 0xf9403b64, 0x97fff6e8, 0xf85f83a1, 0xfc1d03a0,
+    0xb8483020, 0x8b1c8000, 0xf841f002, 0x9e620041, 0xfc5e83a2, 0x1e610843,
+    0xfc1d83a3, 0x97fde30f, 0x37200160, 0xf85f03a0, 0xfc5d03a0, 0xfc5d83a1,
+    0x1e612802, 0xfc417000, 0x1e603841, 0xfc407000, 0x1e603822, 0x4ea21c41,
+    0x14000006, 0xf85f03a0, 0xfc5d03a0, 0xfc417001, 0x1e612802, 0x4ea21c41,
+    0xfc5e03a0, 0xfc1d83a1, 0xfc41f002, 0x1e622803, 0xfc1e83a3, 0x94454905,
+    0xfc5d83a0, 0xfc007000, 0xfc5e83a0, 0xfc00f000, 0xaa1d03ef, 0xa8c179fd,
+    0xd65f03c0, 0x91402f69, 0xf945e129, 0x94513d70
+};
+
+inline constexpr uint32_t kFolderPositionBody402[] = {
+    0xa9bf79fd, 0xaa0f03fd, 0xd100c1ef, 0xaa0103e0, 0xf81f83a1, 0xaa0303e1,
+    0xf81f03a2, 0xf81e83a3, 0xf9403f43, 0xf9541c63, 0x6b16007f, 0x540001a1,
+    0xf9403f40, 0xf94e9c00, 0xf9402370, 0x6b10001f, 0x54000061, 0xf97c8762,
+    0x9446ee67, 0x91402770, 0xf9407e10, 0xf90001f0, 0xf9402b64, 0x9403baea,
+    0xf9403f40, 0xf9541c00, 0x6b16001f, 0x540001a1, 0xf9403f40, 0xf94e9c00,
+    0xf9402370, 0x6b10001f, 0x54000061, 0xf97c8762, 0x9446ee57, 0x91402770,
+    0xf9407e10, 0xf90001f0, 0xf9402b64, 0x9403bada, 0xb842f001, 0x8b1c8021,
+    0x943825c9, 0xfc42b000, 0xfc1e03a0, 0xf9403f40, 0xf9541c00, 0x6b16001f,
+    0x540001a1, 0xf9403f40, 0xf94e9c00, 0xf9402370, 0x6b10001f, 0x54000061,
+    0xf97c8762, 0x9446ee42, 0x91402770, 0xf9407e10, 0xf90001f0, 0xf9402b64,
+    0x9403bac5, 0xf9403f40, 0xf9541c00, 0x6b16001f, 0x540001a1, 0xf9403f40,
+    0xf94e9c00, 0xf9402370, 0x6b10001f, 0x54000061, 0xf97c8762, 0x9446ee32,
+    0x91402770, 0xf9407e10, 0xf90001f0, 0xf9402b64, 0x9403bab5, 0xb842f001,
+    0x8b1c8021, 0x943825a4, 0xfc433000, 0xfc1d83a0, 0xf9403f40, 0xf9541c00,
+    0x6b16001f, 0x540001e1, 0xf9403f40, 0xf94e9c00, 0xf9402370, 0x6b10001f,
+    0x54000061, 0xf97c8762, 0x9446ee1d, 0x91402770, 0xf9407e10, 0xf90001f0,
+    0xf9402b64, 0x9403baa0, 0xaa0003e1, 0x14000002, 0xaa0003e1, 0xf85f83a0,
+    0xfc5e03a0, 0x97f97ec9, 0xf85f83a0, 0x9e620001, 0xfc5e03a2, 0x1e620823,
+    0x1e632801, 0x4ea11c20, 0xf85e83a1, 0xf9403b64, 0x9400002c, 0xfc1e03a0,
+    0xf9403f40, 0xf9541c00, 0x6b16001f, 0x540001e1, 0xf9403f40, 0xf94e9c00,
+    0xf9402370, 0x6b10001f, 0x54000061, 0xf97c8762, 0x9446edfd, 0x91402770,
+    0xf9407e10, 0xf90001f0, 0xf9402b64, 0x9403ba80, 0xaa0003e1, 0x14000002,
+    0xaa0003e1, 0xf85f03a0, 0xfc5e03a0, 0xfc5d83a1, 0xb84ef022, 0x8b1c8042,
+    0xaa0203e1, 0x94382568, 0xaa0003e1, 0xf85f03a0, 0x9e620000, 0xfc5d83a1,
+    0x1e610802, 0xfc407020, 0x1e622801, 0xfc1d83a1, 0x943bd549, 0xfc5e03a0,
+    0xfc007000, 0xfc5d83a0, 0xfc00f000, 0xaa1d03ef, 0xa8c179fd, 0xd65f03c0
+};
+
+inline constexpr uint32_t kFolderSizeBody402[] = {
+    0xa9bf79fd, 0xaa0f03fd, 0xd100e1ef, 0xf81f83a1, 0xf81f03a2, 0xf9403f40,
+    0xf9541c00, 0x6b16001f, 0x540001a1, 0xf9403f40, 0xf94e9c00, 0xf9402370,
+    0x6b10001f, 0x54000061, 0xf97c8762, 0x9445d3c9, 0x91402770, 0xf9407e10,
+    0xf90001f0, 0xf9402b64, 0x9402a04c, 0xf9403f40, 0xf9541c00, 0x6b16001f,
+    0x540001a1, 0xf9403f40, 0xf94e9c00, 0xf9402370, 0x6b10001f, 0x54000061,
+    0xf97c8762, 0x9445d3b9, 0x91402770, 0xf9407e10, 0xf90001f0, 0xf9402b64,
+    0x9402a03c, 0xb842f001, 0x8b1c8021, 0x94370b2b, 0xfc42b000, 0xfc1e83a0,
+    0xf9403f40, 0xf9541c00, 0x6b16001f, 0x540001a1, 0xf9403f40, 0xf94e9c00,
+    0xf9402370, 0x6b10001f, 0x54000061, 0xf97c8762, 0x9445d3a4, 0x91402770,
+    0xf9407e10, 0xf90001f0, 0xf9402b64, 0x9402a027, 0xf9403f40, 0xf9541c00,
+    0x6b16001f, 0x540001a1, 0xf9403f40, 0xf94e9c00, 0xf9402370, 0x6b10001f,
+    0x54000061, 0xf97c8762, 0x9445d394, 0x91402770, 0xf9407e10, 0xf90001f0,
+    0xf9402b64, 0x9402a017, 0xb842f001, 0x8b1c8021, 0x94370b06, 0xfc433000,
+    0xfc1e03a0, 0xf9403f40, 0xf9541c00, 0x6b16001f, 0x540001e1, 0xf9403f40,
+    0xf94e9c00, 0xf9402370, 0x6b10001f, 0x54000061, 0xf97c8762, 0x9445d37f,
+    0x91402770, 0xf9407e10, 0xf90001f0, 0xf9402b64, 0x9402a002, 0xaa0003e1,
+    0x14000002, 0xaa0003e1, 0xf85f83a0, 0xfc5e83a0, 0x97f8642b, 0xf85f83a1,
+    0xb8483020, 0x8b1c8000, 0xf9402370, 0x6b10001f, 0x54000ae0, 0xf8437002,
+    0x9e620041, 0xfc5e83a2, 0x1e620823, 0x1e632801, 0xfc1d83a1, 0xf9403f40,
+    0xf9541c00, 0x6b16001f, 0x540001e1, 0xf9403f40, 0xf94e9c00, 0xf9402370,
+    0x6b10001f, 0x54000061, 0xf97c8762, 0x9445d35d, 0x91402770, 0xf9407e10,
+    0xf90001f0, 0xf9402b64, 0x94029fe0, 0xaa0003e1, 0x14000002, 0xaa0003e1,
+    0xf85f83a0, 0xfc5e83a0, 0xfc5e03a1, 0xb84ef022, 0x8b1c8042, 0xaa0203e1,
+    0x94370ac8, 0xaa0003e1, 0xf85f83a0, 0xb8483002, 0x8b1c8042, 0xf843f043,
+    0x9e620060, 0xfc5e03a1, 0x1e610802, 0xfc407020, 0x1e622801, 0xfc1e03a1,
+    0xf842f041, 0xfc5d83a0, 0xf9403b64, 0x97fee562, 0xf85f83a1, 0xfc1d03a0,
+    0xb8483020, 0x8b1c8000, 0xf841f002, 0x9e620041, 0xfc5e83a2, 0x1e610843,
+    0xfc1d83a3, 0x97fa2c11, 0x37200160, 0xf85f03a0, 0xfc5d03a0, 0xfc5d83a1,
+    0x1e612802, 0xfc417000, 0x1e603841, 0xfc407000, 0x1e603822, 0x4ea21c41,
+    0x14000006, 0xf85f03a0, 0xfc5d03a0, 0xfc417001, 0x1e612802, 0x4ea21c41,
+    0xfc5e03a0, 0xfc1d83a1, 0xfc41f002, 0x1e622803, 0xfc1e83a3, 0x943aba83,
+    0xfc5d83a0, 0xfc007000, 0xfc5e83a0, 0xfc00f000, 0xaa1d03ef, 0xa8c179fd,
+    0xd65f03c0, 0x91402f69, 0xf9430529, 0x9445dd5d
+};
+
+// Resolve the site table for a resolved function size. Sites 0/1/4 are the
+// getCellPosition family (0x270 on the re-encoding), sites 2/3 the
+// calOriginPreviewIconLoc family (0x310); any other size keeps the baseline
+// entry and is refused by the caller's size check.
+inline const FolderGeometrySite &folder_site(size_t i, uint32_t fsize) {
+    const bool position = i < 2 || i == 4;
+    return fsize == (position ? 0x270 : 0x310) ? kFolderGeometrySitesDevice[i]
+                                               : kFolderGeometrySites[i];
+}
+
+// Complete body length for a resolved function size. The pinned bodies are
+// exactly the function extents: 0x204/0x2a4 -> 129/169 words on the baseline,
+// 0x270/0x310 -> 156/196 words on the 402/device re-encoding.
+inline size_t folder_body_word_count(bool position, uint32_t fsize) {
+    (void)position;
+    return fsize / 4;
+}
+
+inline bool folder_original_body_matches(std::span<const uint32_t> body, bool position) {
+    // The 402/device re-encoding grows both functions to 156/196 words; dispatch
+    // on the exact body length so the baseline call-variant paths stay untouched
+    // for 7719/405/7722 bodies. Each re-encoded image keeps its own pinned body
+    // because its non-call immediates drifted too; the size equality checks also
+    // reject a body compared against the wrong position/size family.
+    if (body.size() == 156 || body.size() == 196) {
+        const auto device = position ? std::span<const uint32_t>(kFolderPositionBodyDevice)
+                                     : std::span<const uint32_t>(kFolderSizeBodyDevice);
+        const auto body402 = position ? std::span<const uint32_t>(kFolderPositionBody402)
+                                      : std::span<const uint32_t>(kFolderSizeBody402);
+        return (body.size() == device.size()
+                && std::equal(std::begin(device), std::end(device), std::begin(body)))
+            || (body.size() == body402.size()
+                && std::equal(std::begin(body402), std::end(body402), std::begin(body)));
+    }
+    const auto original = position ? std::span<const uint32_t>(kFolderPositionOriginal)
+                                   : std::span<const uint32_t>(kFolderSizeOriginal);
+    const auto calls = position ? std::span<const CallWordVariant>(kFolderPositionCalls7719)
+                                : std::span<const CallWordVariant>(kFolderSizeCalls7719);
+    const auto body405 = position ? std::span<const uint32_t>(kFolderPositionBody405)
+                                  : std::span<const uint32_t>(kFolderSizeBody405);
+    return exact_call_variant(body, original, {}) || exact_call_variant(body, original, calls)
+        || (body.size() == body405.size()
+            && std::equal(std::begin(body405), std::end(body405), std::begin(body)));
+}
+
 inline bool folder_grid_geometry(uintptr_t grid, double top, double bottom,
     double side, double *g, const WorkspaceRenderSnapshot *rendered = nullptr) {
     const int64_t columns = workspace_read<int64_t>(grid, 0x1b);
@@ -93,12 +399,15 @@ inline bool folder_grid_geometry(uintptr_t grid, double top, double bottom,
 }
 
 // The native save block has x0..x14 at 0..112, x18 at 120,
-// x15/LR at 128/136, and q0..q31 at 160..671. Change only the
+// x15/LR at 128/136, x16 at 144 (trampoline-spilled for resumes that read
+// x16 without reloading it), and q0..q31 at 160..671. Change only the
 // outputs of the five strictly verified displaced instructions. Upper SIMD
 // lanes retain their original contents (LDUR D clears the upper 64 bits).
+// `root` is the x27 this-pointer parked by the trampoline; 0 keeps the
+// host unit tests on the pure replay path.
 inline bool folder_geometry_body(uintptr_t fp, uint64_t heap,
     uintptr_t saved, unsigned kind, double top, double bottom, double side,
-    WorkspaceRenderSnapshot *rendered = nullptr) {
+    WorkspaceRenderSnapshot *rendered = nullptr, uintptr_t root = 0) {
     const uintptr_t x0 = workspace_read<uintptr_t>(saved, 0);
     const auto d = [saved](int n, double v, bool clear = true) {
         workspace_write(saved, 160 + n * 16, v);
@@ -117,6 +426,14 @@ inline bool folder_geometry_body(uintptr_t fp, uint64_t heap,
             workspace_write(fp, -0x20, g[2]);
             workspace_write(fp, -0x28, g[3]);
         }
+        // Re-arm the displaced column*stride pair. On the baseline the live
+        // resume instructions at +138 overwrite D1/D2 before the +140 hook,
+        // so these writes are inert there. On the re-encoded image the resume
+        // IS the +1b0 hook with no live arithmetic between, so kind 4 would
+        // otherwise multiply caller-residue lanes. clear=false keeps the
+        // upper halves byte-identical to the saved entry state.
+        d(1, workspace_read<double>(fp, -0x20), false);
+        d(2, static_cast<double>(static_cast<int64_t>(workspace_read<uintptr_t>(fp, -8))), false);
         // The outgoing-argument slot is temporary ONLY until +140, with
         // no intervening Dart call. Kind 4 moves this scalar into the dead
         // screen-index local AFTER its last read, before transformPointX.
@@ -141,6 +458,12 @@ inline bool folder_geometry_body(uintptr_t fp, uint64_t heap,
             reinterpret_cast<const void *>(saved + 176), 16);
         workspace_write(saved, 8, workspace_read<uintptr_t>(fp, -0x18));
         workspace_write(fp, -0x18, workspace_read<double>(fp, -0x30));
+        if (root != 0) {
+            // The re-encoded +1b0 window loads x4 = [x27+0x70] itself; the
+            // bl at its resume consumes it. The baseline resume[4] self-loads
+            // the same value, so this write is identical there (zero regression).
+            workspace_write(saved, 32, workspace_read<uintptr_t>(root, 0x70));
+        }
         valid = true;
     } else if (kind == 2) {
         // calOriginPreviewIconLoc +11c, not the rendered folder widget size.
@@ -152,6 +475,14 @@ inline bool folder_geometry_body(uintptr_t fp, uint64_t heap,
         if (valid) {
             workspace_write(fp, -0x18, g[2]);
             workspace_write(fp, -0x20, g[3]);
+        }
+        if (root != 0) {
+            // The re-encoded window consumed x0 and x16 itself (+194..+1a0);
+            // its resume reads both without reloading. Reproduce them here;
+            // the baseline resume self-loads, so this is redundant there.
+            const uintptr_t preview = workspace_read<uintptr_t>(fp, -8);
+            workspace_write(saved, 0, workspace_read<uint32_t>(preview, 0x83) + (heap << 32));
+            workspace_write(saved, 144, workspace_read<uintptr_t>(root, 0x40));
         }
     } else if (kind == 3) {
         // +1d4: row conversion/stride/product/original margin Rx double.
