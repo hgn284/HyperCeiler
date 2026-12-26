@@ -27,6 +27,7 @@ extern "C" void hc_home_diagnostic_sample();
 #include "home_native_context.h"
 #include "home_native_provider.h"
 #include "home_local_config_channel.h"
+#include "home_image_identity.h"
 #include "home_prestart_feature_resolver.h"
 #include "home_prestart_policy.h"
 #include "home_drawer_feature_resolver.h"
@@ -1795,6 +1796,12 @@ bool ensure_dart_library() {
             have_apk ? static_cast<unsigned long long>(apk.st_size) : 0ULL,
             have_apk ? static_cast<long long>(apk.st_mtime) : 0LL);
     }
+    // WP2 step 1 (2026-12-27): runtime image identity for the canary build.
+    // libapp.so is a stored zip entry of the launcher APK here, so the
+    // named-mapping lookup in report() cannot apply; hash the entry range.
+    // Once per process: this function returns early while g_dart is retained.
+    home_startup::image_identity::report_stored(
+        path->c_str(), stored->first, stored->second);
     return true;
 }
 

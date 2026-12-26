@@ -1,10 +1,17 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 // WP2 step 1 (2026-12-27): runtime image identity detection.
 //
-// Resolves the Dart image file backing the current libapp.so mapping, hashes
-// it once, and reports which pinned plan variant (if any) the hash matches.
+// Resolves the Dart image backing the current libapp.so mapping, hashes it
+// once, and reports which pinned plan variant (if any) the hash matches.
 // Detection only: the single compiled plan, its A-gate and every write path
 // are untouched by this header. A later WP2 step dispatches on the label.
+//
+// Two call sites, one per build configuration:
+//   - report(bias) from execute() in the HYOS backend companion, where the
+//     image is a named libapp.so mapping;
+//   - report_stored(entry) from ensure_dart_library() in the canary build,
+//     where libapp.so is a stored zip entry of the launcher APK and therefore
+//     never appears as a standalone named mapping.
 #pragma once
 #include "targets/systemui/ambient_sha256.h"
 
@@ -71,19 +78,14 @@ bool find_image_path(uintptr_t bias, char *out, size_t capacity) {
     return found;
 }
 
-// One-shot whole-file SHA-256. Pinned images are 29-33 MB; the buffer is
-// transient and released before returning.
-const char *hash_file(const char *path, char out_sha[65], long long *out_size) {
-    FILE *file = std::fopen(path, "rb");
-    if (file == nullptr) return "open-failed";
-    std::fseek(file, 0, SEEK_END);
-    const long long size = std::ftell(file);
-    std::fseek(file, 0, SEEK_SET);
-    if (size <= 0 || size > (128LL * 1024 * 1024)) { std::fclose(file); return "bad-size"; }
+// Hash one raw byte range of an open file; the caller owns the FILE*.
+// Pinned images are 29-33 MB; the buffer is transient and released.
+const char *hash_range(FILE *file, long long offset, long long size, char out_sha[65], long long *out_size) {
+    if (size <= 0 || size > (128LL * 1024 * 1024)) return "bad-size";
+    if (std::fseek(file, static_cast<long>(offset), SEEK_SET) != 0) return "seek-failed";
     uint8_t *buffer = static_cast<uint8_t *>(std::malloc(static_cast<size_t>(size)));
-    if (buffer == nullptr) { std::fclose(file); return "oom"; }
+    if (buffer == nullptr) return "oom";
     const size_t read = std::fread(buffer, 1, static_cast<size_t>(size), file);
-    std::fclose(file);
     if (read != static_cast<size_t>(size)) { std::free(buffer); return "short-read"; }
     const auto digest = ambient_os4::sha256(buffer, static_cast<size_t>(size));
     std::free(buffer);
@@ -96,6 +98,17 @@ const char *hash_file(const char *path, char out_sha[65], long long *out_size) {
     out_sha[64] = '\0';
     *out_size = size;
     return nullptr;
+}
+
+// One-shot whole-file SHA-256.
+const char *hash_file(const char *path, char out_sha[65], long long *out_size) {
+    FILE *file = std::fopen(path, "rb");
+    if (file == nullptr) return "open-failed";
+    std::fseek(file, 0, SEEK_END);
+    const long long size = std::ftell(file);
+    const char *failure = hash_range(file, 0, size, out_sha, out_size);
+    std::fclose(file);
+    return failure;
 }
 
 const char *match_label(const char sha[65]) {
@@ -122,6 +135,32 @@ void report(uintptr_t bias) noexcept {
     }
     HOME_IMAGE_LOG("image identity sha256=%s size=%lld match=%s path=%s",
         sha, size, match_label(sha), path);
+}
+
+// Canary counterpart of report(): the launcher maps libapp.so out of a stored
+// zip entry inside the launcher APK, so no mapping path ends in "libapp.so"
+// and find_image_path() cannot apply. Hash the entry byte range directly;
+// for a stored entry those bytes are the image file itself (verified against
+// the device pin on 2026-12-27: entry 0x1890000+0x1f379f0 of base.apk ==
+// libapp_device.so == the "device" row of kKnown).
+void report_stored(const char *path, uint64_t entry_offset, uint64_t entry_size) noexcept {
+    FILE *file = std::fopen(path, "rb");
+    if (file == nullptr) {
+        HOME_IMAGE_LOG("image identity stage=open reason=open-failed path=%s", path);
+        return;
+    }
+    char sha[65] = {0};
+    long long size = 0;
+    const char *failure = hash_range(file, static_cast<long long>(entry_offset),
+        static_cast<long long>(entry_size), sha, &size);
+    std::fclose(file);
+    if (failure != nullptr) {
+        HOME_IMAGE_LOG("image identity stage=hash reason=%s path=%s entry=0x%llx",
+            failure, path, static_cast<unsigned long long>(entry_offset));
+        return;
+    }
+    HOME_IMAGE_LOG("image identity sha256=%s size=%lld match=%s path=%s entry=0x%llx source=zip-stored-entry",
+        sha, size, match_label(sha), path, static_cast<unsigned long long>(entry_offset));
 }
 
 } // namespace
