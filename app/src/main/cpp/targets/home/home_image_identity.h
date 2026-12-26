@@ -48,7 +48,9 @@ constexpr KnownImage kKnown[] = {
 
 // The Dart load bias is the libapp.so load base, so the mapping containing it
 // is the image's first file-backed segment. Return that segment's file path.
-bool find_image_path(uintptr_t bias, char *out, size_t capacity) {
+// Two call sites, one per build configuration; each TU uses exactly one of
+// report()/report_stored(), hence [[maybe_unused]] under -Werror.
+[[maybe_unused]] bool find_image_path(uintptr_t bias, char *out, size_t capacity) {
     FILE *maps = std::fopen("/proc/self/maps", "re");
     if (maps == nullptr) return false;
     bool found = false;
@@ -80,7 +82,7 @@ bool find_image_path(uintptr_t bias, char *out, size_t capacity) {
 
 // Hash one raw byte range of an open file; the caller owns the FILE*.
 // Pinned images are 29-33 MB; the buffer is transient and released.
-const char *hash_range(FILE *file, long long offset, long long size, char out_sha[65], long long *out_size) {
+[[maybe_unused]] const char *hash_range(FILE *file, long long offset, long long size, char out_sha[65], long long *out_size) {
     if (size <= 0 || size > (128LL * 1024 * 1024)) return "bad-size";
     if (std::fseek(file, static_cast<long>(offset), SEEK_SET) != 0) return "seek-failed";
     uint8_t *buffer = static_cast<uint8_t *>(std::malloc(static_cast<size_t>(size)));
@@ -101,7 +103,7 @@ const char *hash_range(FILE *file, long long offset, long long size, char out_sh
 }
 
 // One-shot whole-file SHA-256.
-const char *hash_file(const char *path, char out_sha[65], long long *out_size) {
+[[maybe_unused]] const char *hash_file(const char *path, char out_sha[65], long long *out_size) {
     FILE *file = std::fopen(path, "rb");
     if (file == nullptr) return "open-failed";
     std::fseek(file, 0, SEEK_END);
@@ -111,7 +113,7 @@ const char *hash_file(const char *path, char out_sha[65], long long *out_size) {
     return failure;
 }
 
-const char *match_label(const char sha[65]) {
+[[maybe_unused]] const char *match_label(const char sha[65]) {
     for (const auto &known : kKnown)
         if (std::strcmp(known.sha, sha) == 0) return known.label;
     return "unknown";
@@ -119,7 +121,7 @@ const char *match_label(const char sha[65]) {
 
 // Called at most once per process from execute() after the load bias is
 // bound. Logs the runtime identity; never changes plan selection or outcome.
-void report(uintptr_t bias) noexcept {
+[[maybe_unused]] void report(uintptr_t bias) noexcept {
     char path[768] = {0};
     if (!find_image_path(bias, path, sizeof(path))) {
         HOME_IMAGE_LOG("image identity stage=lookup reason=no-named-libapp-mapping bias=0x%llx",
@@ -143,7 +145,7 @@ void report(uintptr_t bias) noexcept {
 // for a stored entry those bytes are the image file itself (verified against
 // the device pin on 2026-12-27: entry 0x1890000+0x1f379f0 of base.apk ==
 // libapp_device.so == the "device" row of kKnown).
-void report_stored(const char *path, uint64_t entry_offset, uint64_t entry_size) noexcept {
+[[maybe_unused]] void report_stored(const char *path, uint64_t entry_offset, uint64_t entry_size) noexcept {
     FILE *file = std::fopen(path, "rb");
     if (file == nullptr) {
         HOME_IMAGE_LOG("image identity stage=open reason=open-failed path=%s", path);
