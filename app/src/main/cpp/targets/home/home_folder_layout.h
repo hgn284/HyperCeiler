@@ -84,23 +84,44 @@ inline bool folder_return_site(std::span<const uint32_t> body, unsigned rn,
 // Select CENTER_HORIZONTAL (gravity masked to 1), not RIGHT (5).
 // Check the branch's common join and independently resolve View.TEXT_ALIGNMENT_CENTER (4).
 // The two named functions must agree on the root; no persistent Dart object pointer.
+//
+// 2026-12-26 (WP1) device-image adaptation. Launcher 8.01.03.343 recodes the same
+// CENTER diamond with different register allocation and join codegen:
+//   402/405/S44 (shape A): cmp w1,#1 / b.ne+12 / ldr x0,[x27,#P] / b join;
+//     join = cmp w0,w22 / b.ne+8 / ldr x0,[x27,#P'] / mov x15,x29.
+//   device (shape B): cmp w2,#1 / b.ne+12 / ldr x1,[x27,#P] / b join;
+//     join = cmp w1,w22 / b.ne+12 / ldr x0,[x27,#P'] / b+8 / mov x0,x1 / mov x15,x29.
+// The 405 image also holds a second B-shaped diamond (its convert-side mirror at
+// +0xfc) resolving to the SAME pool, so one exact word set can no longer keep a
+// single hit. Only the register fields that demonstrably vary are relaxed (cmp Rn,
+// ldr Rt, join cmp Rn, the mov copy's Rd/Rm); every structural word stays exact.
+// All accepted hits must agree on one pool offset; a conflict refuses the bank.
 inline bool folder_center_pool(std::span<const uint32_t> body, uint32_t &pool) {
     unsigned hits = 0; uint32_t found = 0;
     for (size_t i = 0; i + 3 < body.size(); ++i) {
-        if (body[i] != 0x7100043f || body[i + 1] != 0x54000061
-            || (body[i + 2] & 0xffc003ff) != 0xf9400360
+        if ((body[i] & 0xfffffc1f) != 0x7100041f || body[i + 1] != 0x54000061
+            || (body[i + 2] & 0xffc003e0) != 0xf9400360
             || (body[i + 3] & 0xfc000000) != 0x14000000) continue;
         int32_t jump = int32_t(body[i + 3] & 0x03ffffff);
         if (jump & 0x02000000) jump -= 0x04000000;
         const int64_t join = int64_t(i + 3) + jump;
-        if (join <= int64_t(i + 3) || join + 3 >= int64_t(body.size())
-            || body[size_t(join)] != 0x6b16001f
-            || body[size_t(join + 1)] != 0x54000041
-            || (body[size_t(join + 2)] & 0xffc003ff) != 0xf9400360
-            || body[size_t(join + 3)] != 0xaa1d03ef) continue;
-        found = ((body[i + 2] >> 10) & 4095) * 8; ++hits;
+        if (join <= int64_t(i + 3) || join + 5 >= int64_t(body.size())) continue;
+        const size_t j = size_t(join);
+        const bool null_test = (body[j] & 0xfffffc1f) == 0x6b16001f;
+        const bool default_x0 = (body[j + 2] & 0xffc003ff) == 0xf9400360;
+        bool join_ok = false;
+        if (null_test && default_x0 && body[j + 1] == 0x54000041
+            && body[j + 3] == 0xaa1d03ef) join_ok = true;
+        else if (null_test && default_x0 && body[j + 1] == 0x54000061
+            && body[j + 3] == 0x14000002
+            && (body[j + 4] & 0xffe003e0) == 0xaa0003e0
+            && body[j + 5] == 0xaa1d03ef) join_ok = true;
+        if (!join_ok) continue;
+        const uint32_t p = ((body[i + 2] >> 10) & 4095) * 8;
+        if (hits != 0 && p != found) return false;
+        found = p; ++hits;
     }
-    if (hits != 1 || !found) return false;
+    if (hits < 1 || !found) return false;
     pool = found; return true;
 }
 inline bool folder_text_alignment_center_pool(std::span<const uint32_t> body, uint32_t &pool) {
