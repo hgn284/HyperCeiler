@@ -109,7 +109,6 @@ object BatteryDetailIndicator : BaseHook() {
     private const val PROP_POWER_SUPPLY_STATUS = "POWER_SUPPLY_STATUS"
     private const val BATTERY_UEVENT_PATH = "/sys/class/power_supply/battery/uevent"
     private const val BATTERY_TEMP_PATH = "/sys/class/power_supply/battery/temp"
-    private const val BOARD_SENSOR_TEMP_PATH = "/sys/class/thermal/thermal_message/board_sensor_temp"
     private const val ID_CLOCK = "clock"
     private const val STYLE_NETWORK_SPEED_NUMBER = "TextAppearance.StatusBar.NetWorkSpeedNumber"
     private const val STYLE_CLOCK = "TextAppearance.StatusBar.Clock"
@@ -134,7 +133,8 @@ object BatteryDetailIndicator : BaseHook() {
         BatteryDetailStyle.read(
             { PrefsBridge.getBoolean(it) },
             { key, default -> PrefsBridge.getInt(key, default) },
-            { key, default -> PrefsBridge.getStringAsInt(key, default) }
+            { key, default -> PrefsBridge.getStringAsInt(key, default) },
+            { key, default -> PrefsBridge.getString(key, if (liveFormatting) default else "") }
         )
     }
     @Volatile private var liveStyle: BatteryDetailStyle? = null
@@ -145,15 +145,6 @@ object BatteryDetailIndicator : BaseHook() {
     private val isBatteryAtRight by lazy {
         PrefsBridge.getBoolean("system_ui_statusbar_battery_detail_at_right", true)
     }
-    @Volatile
-    private var tempSource: Int = 0
-    @Volatile
-    private var customTempPath: String = ""
-    @Volatile
-    private var positive: Boolean = false
-    @Volatile
-    private var wattPositive: Boolean = false
-
     private val textIconTagId = getFakeResId("battery_text_icon_tag")
     private val pendingClearBlurTagId = getFakeResId("battery_pending_clear_blur_tag")
     private val nonZeroBlurTagId = getFakeResId("battery_nonzero_blur_tag")
@@ -388,11 +379,16 @@ object BatteryDetailIndicator : BaseHook() {
     // and modify attached views on the main looper, never in that callback.
     private val refreshStyle = Runnable {
         val source = observedPrefs ?: return@Runnable
-        val next = runCatching {
-            if (source !== PrefsBridge.getSharedPreferences()) return@Runnable
-            BatteryDetailStyle.fromSnapshot(source.all)
-        }.getOrNull() ?: return@Runnable
         val previous = style
+        val next = runCatching {
+            if (liveFormatting) {
+                if (source !== PrefsBridge.getSharedPreferences()) return@Runnable
+                BatteryDetailStyle.fromSnapshot(source.all)
+            } else {
+                // Earlier systems only support live changes to these four readings.
+                previous.withLegacyReadings()
+            }
+        }.getOrNull() ?: return@Runnable
         if (next == previous || source !== observedPrefs) return@Runnable
         liveStyle = next
         pendingSample.set(null)
@@ -416,31 +412,27 @@ object BatteryDetailIndicator : BaseHook() {
         }
     }
 
+    private fun BatteryDetailStyle.withLegacyReadings() = copy(
+        tempSource = PrefsBridge.getStringAsInt(KEY_TEMP_SOURCE, 0),
+        customTempPath = PrefsBridge.getString(KEY_CUSTOM_TEMP_PATH, ""),
+        positive = PrefsBridge.getBoolean(KEY_POSITIVE),
+        wattPositive = PrefsBridge.getBoolean(KEY_WATT_POSITIVE)
+    )
+
+    // Pin the sensor, path and both signs to the same revision as the layout.
+    // A worker finishing an older sample is rejected by updateStatusbarViews.
     private val prefChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (liveFormatting && BatteryDetailStyle.observes(key)) {
-            mainHandler?.let {
-                it.removeCallbacks(refreshStyle)
-                it.post(refreshStyle)
+        if (liveFormatting) {
+            if (!BatteryDetailStyle.observes(key)) return@OnSharedPreferenceChangeListener
+        } else {
+            when (key?.removePrefix("prefs_key_")) {
+                KEY_TEMP_SOURCE, KEY_CUSTOM_TEMP_PATH, KEY_POSITIVE, KEY_WATT_POSITIVE -> Unit
+                else -> return@OnSharedPreferenceChangeListener
             }
-            return@OnSharedPreferenceChangeListener
         }
-        when (key?.removePrefix("prefs_key_")) {
-            KEY_TEMP_SOURCE -> {
-                tempSource = PrefsBridge.getStringAsInt(KEY_TEMP_SOURCE, 0)
-                workerHandler?.sendEmptyMessage(MSG_WORKER_IMMEDIATE)
-            }
-            KEY_CUSTOM_TEMP_PATH -> {
-                customTempPath = PrefsBridge.getString(KEY_CUSTOM_TEMP_PATH, "")
-                workerHandler?.sendEmptyMessage(MSG_WORKER_IMMEDIATE)
-            }
-            KEY_POSITIVE -> {
-                positive = PrefsBridge.getBoolean(KEY_POSITIVE)
-                workerHandler?.sendEmptyMessage(MSG_WORKER_IMMEDIATE)
-            }
-            KEY_WATT_POSITIVE -> {
-                wattPositive = PrefsBridge.getBoolean(KEY_WATT_POSITIVE)
-                workerHandler?.sendEmptyMessage(MSG_WORKER_IMMEDIATE)
-            }
+        mainHandler?.let {
+            it.removeCallbacks(refreshStyle)
+            it.post(refreshStyle)
         }
     }
 
@@ -689,10 +681,7 @@ object BatteryDetailIndicator : BaseHook() {
     }
 
     private fun startDataCollection() {
-        tempSource = PrefsBridge.getStringAsInt(KEY_TEMP_SOURCE, 0)
-        customTempPath = PrefsBridge.getString(KEY_CUSTOM_TEMP_PATH, "")
-        positive = PrefsBridge.getBoolean(KEY_POSITIVE)
-        wattPositive = PrefsBridge.getBoolean(KEY_WATT_POSITIVE)
+        if (!liveFormatting) liveStyle = initialStyle.withLegacyReadings()
         mainHandler = object : Handler(Looper.getMainLooper()) {
             override fun handleMessage(msg: Message) {
                 if (msg.what == MSG_DATA_UPDATE) {
@@ -1548,11 +1537,11 @@ object BatteryDetailIndicator : BaseHook() {
         }
 
         private fun readShellTemperature(): Float? {
-            return readSingleTempFile(BOARD_SENSOR_TEMP_PATH)
+            return readSingleTempFile(BatteryDetailStyle.BOARD_SENSOR_TEMP_PATH)
                 ?: readMaxTempFromPaths(skinThermalZonePaths)
         }
 
-        private fun readCustomTemperature(): Float? {
+        private fun readCustomTemperature(customTempPath: String): Float? {
             val path = customTempPath.trim()
             if (path.isEmpty()) return null
             return readSingleTempFile(path)
@@ -1571,23 +1560,23 @@ object BatteryDetailIndicator : BaseHook() {
             }
         }
 
-        private fun computeTemperature(props: Properties, tempDecimal: Boolean): String {
-            val tempC = when (tempSource) {
+        private fun computeTemperature(props: Properties, format: BatteryDetailStyle): String {
+            val tempC = when (format.tempSource) {
                 1 -> readMaxTempFromPaths(cpuThermalZonePaths)
                 2 -> readMaxTempFromPaths(gpuThermalZonePaths)
                 3 -> readShellTemperature()
-                4 -> readCustomTemperature()
+                4 -> readCustomTemperature(format.customTempPath)
                 else -> null
             } ?: readBatteryTemperature(props)
 
-            return formatTemperature(tempC, tempDecimal)
+            return formatTemperature(tempC, format.tempDecimal)
         }
 
         private fun computeCurrent(props: Properties, format: BatteryDetailStyle): Pair<String, Int> {
             val curProp = props.getProperty(PROP_POWER_SUPPLY_CURRENT_NOW)
             val curReadVal = if (!TextUtils.isEmpty(curProp)) curProp.toIntOrNull() ?: 0 else 0
             val signedRawCurr = format.currentMilliAmps(curReadVal)
-            val displayCurr = if (positive) Math.abs(signedRawCurr) else signedRawCurr
+            val displayCurr = if (format.positive) Math.abs(signedRawCurr) else signedRawCurr
             val currVal = if (Math.abs(displayCurr) > 999) {
                 String.format(Locale.getDefault(), "%.2f", displayCurr / 1000f)
             } else {
@@ -1596,7 +1585,7 @@ object BatteryDetailIndicator : BaseHook() {
             return Pair(currVal, signedRawCurr)
         }
 
-        private fun computeWattage(props: Properties, signedRawCurr: Int): String {
+        private fun computeWattage(props: Properties, signedRawCurr: Int, wattPositive: Boolean): String {
             val voltProp = props.getProperty(PROP_POWER_SUPPLY_VOLTAGE_NOW)
             val voltVal = if (!TextUtils.isEmpty(voltProp)) (voltProp.toFloatOrNull() ?: 0f) / 1000000f else 0f
             var watt = (voltVal * signedRawCurr) / 1000f
@@ -1610,11 +1599,11 @@ object BatteryDetailIndicator : BaseHook() {
         }
 
         fun buildBatteryInfoText(props: Properties, format: BatteryDetailStyle): String {
-            val tempStr = computeTemperature(props, format.tempDecimal) + if (format.hideUnit == 1 || format.hideUnit == 2) "" else UNIT_CELSIUS
+            val tempStr = computeTemperature(props, format) + if (format.hideUnit == 1 || format.hideUnit == 2) "" else UNIT_CELSIUS
             val (currValue, rawCurr) = computeCurrent(props, format)
             val preferred = if (Math.abs(rawCurr) > 999) UNIT_A else UNIT_MA
             val currStr = currValue + if (format.hideUnit == 1 || format.hideUnit == 3) "" else preferred
-            val wattStr = computeWattage(props, rawCurr) + if (format.hideUnit == 1 || format.hideUnit == 3) "" else UNIT_WATT
+            val wattStr = computeWattage(props, rawCurr, format.wattPositive) + if (format.hideUnit == 1 || format.hideUnit == 3) "" else UNIT_WATT
             val splitChar = if (format.singleRow) " " else "\n"
 
             return when (format.content) {

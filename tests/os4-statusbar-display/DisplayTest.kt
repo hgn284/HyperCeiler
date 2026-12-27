@@ -124,7 +124,8 @@ private fun testDetailStyle() {
     fun snapshot(vararg entries: Pair<String, Any>) =
         BatteryDetailStyle.fromSnapshot(entries.associate { (name, value) -> prefix + name to value })
     val defaults = checkNotNull(snapshot())
-    check(defaults == BatteryDetailStyle(1, 0, false, false, false, 13, 16, false, 1, 10, 0, 0, 40, false, false, false, 2))
+    check(defaults == BatteryDetailStyle(1, 0, false, false, false, 13, 16, false, 1, 10, 0, 0, 40, false, false, false, 2,
+        0, BatteryDetailStyle.BOARD_SENSOR_TEMP_PATH, false, false))
     check(BatteryDetailStyle.observes(null))
     for (name in listOf("at_right", "enable", "content_backup", "foo", "update_spacing_backup")) {
         check(!BatteryDetailStyle.observes(prefix + name))
@@ -134,7 +135,8 @@ private fun testDetailStyle() {
         "font_size_enable" to true, "font_size" to 18, "spacing_margin" to 22, "bold" to true,
         "align" to "4", "fixed_width" to 36, "left_margin" to 1, "right_margin" to 16,
         "vertical_offset_v2" to 70, "temp_decimal" to true, "fix_current_ratio" to true,
-        "in_charge" to true, "update_spacing" to 1
+        "in_charge" to true, "update_spacing" to 1,
+        "temp_source" to "4", "custom_temp_path" to "custom", "positive" to true, "watt_positive" to true
     )
     for ((key, value) in options) {
         check(BatteryDetailStyle.observes(prefix + key))
@@ -142,12 +144,14 @@ private fun testDetailStyle() {
         val changed = checkNotNull(snapshot(key to value))
         check(changed != defaults)
         check(changed.needsLayout(defaults) == (key !in listOf(
-            "reverse_order", "hide_unit", "temp_decimal", "fix_current_ratio", "in_charge", "update_spacing"
+            "reverse_order", "hide_unit", "temp_decimal", "fix_current_ratio", "in_charge", "update_spacing",
+            "temp_source", "custom_temp_path", "positive", "watt_positive"
         )))
         check(changed.needsLayout(defaults) == defaults.needsLayout(changed))
     }
     val all = checkNotNull(snapshot(*options))
-    check(all == BatteryDetailStyle(4, 2, true, true, true, 18, 22, true, 4, 36, 1, 16, 70, true, true, true, 1))
+    check(all == BatteryDetailStyle(4, 2, true, true, true, 18, 22, true, 4, 36, 1, 16, 70, true, true, true, 1,
+        4, "custom", true, true))
     check(defaults.intervalMs == 2000L && all.intervalMs == 1000L)
     check(checkNotNull(snapshot("update_spacing" to 10)).intervalMs == 10000L)
     for (mA in listOf(-2500, -999, 0, 999, 2500)) {
@@ -159,25 +163,28 @@ private fun testDetailStyle() {
     check(all == BatteryDetailStyle.read(
         { stored.getValue(it.removePrefix(prefix.removePrefix("prefs_key_"))) as Boolean },
         { k, _ -> stored.getValue(k.substringAfter("battery_detail_")) as Int },
-        { k, _ -> (stored.getValue(k.substringAfter("battery_detail_")) as String).toInt() }
+        { k, _ -> (stored.getValue(k.substringAfter("battery_detail_")) as String).toInt() },
+        { k, _ -> stored.getValue(k.substringAfter("battery_detail_")) as String }
     ))
     for (bad in listOf(
         "fixed_width" to 9, "fixed_width" to 151, "content" to 4, "content" to "6",
         "hide_unit" to "bad", "font_size" to 41, "align" to "0", "left_margin" to -1,
         "right_margin" to 17, "vertical_offset_v2" to 81, "spacing_margin" to 13,
-        "bold" to "true", "single_row" to 1,
+        "bold" to "true", "single_row" to 1, "temp_source" to "-1", "temp_source" to "5",
+        "temp_source" to 3, "custom_temp_path" to false, "positive" to 1, "watt_positive" to "false",
         "temp_decimal" to "false", "fix_current_ratio" to 1, "in_charge" to "1",
         "update_spacing" to "2", "update_spacing" to 0, "update_spacing" to 11
     )) check(snapshot("reverse_order" to true, bad) == null)
     // A -> B -> A must produce a new revision even if the fields match again.
     val restored = checkNotNull(snapshot())
     check(defaults == restored && defaults !== restored)
-    println("PASS battery detail defaults, 17 live keys, sampling intervals, current units, layout changes, invalid snapshots and reset")
+    println("PASS battery detail defaults, 21 live keys, sampling intervals, current units, layout changes, invalid snapshots and reset")
 }
 
 fun main() {
     lifecycle.checkDetailLifecycle()
     typography.checkTypography()
+    readings.checkReadings()
     testDetailStyle()
     testStyleRefresh()
     testExternalText()

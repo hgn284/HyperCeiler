@@ -12,6 +12,33 @@
 using namespace home_startup;
 
 static void check_first_render_safety() {
+    // Never reuse another entry from the same container or an incomplete read.
+    {
+        struct Entry {
+            std::string path;
+            uint64_t view_begin, view_end, load_base;
+            std::vector<std::byte> bytes;
+        };
+        using home_layout::same_first_render_image;
+        const Entry image{"home.apk", 128, 160, 4096, std::vector<std::byte>(32)};
+        auto other = image;
+        assert(same_first_render_image(other, image));
+        other.path = "split.apk";
+        assert(!same_first_render_image(other, image));
+        for (auto member : {&Entry::view_begin, &Entry::view_end, &Entry::load_base}) {
+            other = image;
+            ++(other.*member);
+            assert(!same_first_render_image(other, image));
+        }
+        for (auto size : {0, 31, 33}) {
+            other = image;
+            other.bytes.resize(size);
+            assert(!same_first_render_image(other, image));
+        }
+        other.view_end = other.view_begin;
+        other.bytes.clear();
+        assert(!same_first_render_image(other, other));
+    }
     // Present icon dimensions, then cached widgets, then progress overlays.
     // Failures stop the sequence. Incomplete or mixed orders stay unsplit.
     for (size_t builders : {1u, 23u, 25u, 64u}) {

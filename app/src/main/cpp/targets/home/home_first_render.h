@@ -6,6 +6,15 @@
 #include <span>
 
 namespace home_layout {
+// Only borrow the exact entry opened by this first-render attempt. Runtime
+// discovery after that attempt must read its own container as before.
+template<class Entry, class Image>
+bool same_first_render_image(const Entry& entry, const Image& image) {
+    return entry.view_end > entry.view_begin && entry.view_begin == image.view_begin
+        && entry.view_end == image.view_end && entry.load_base == image.load_base
+        && entry.path == image.path && entry.bytes.size() == entry.view_end - entry.view_begin;
+}
+
 struct FirstRenderInsets {
     bool workspace = false;
     bool dock_horizontal = false;

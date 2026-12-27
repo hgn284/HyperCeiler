@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package readings
+
+import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.battery.BatteryDetailStyle
+import java.util.Locale
+import java.util.Properties
+
+private object TextUtils {
+    fun isEmpty(text: String?) = text.isNullOrEmpty()
+}
+
+private object Metrics {
+    // PRODUCTION_CONSTANTS
+    private val cpuThermalZonePaths = listOf(42f, 45f)
+    private val gpuThermalZonePaths = listOf(40f)
+    private fun readBatteryTemperature(props: Properties) = props.getProperty(PROP_POWER_SUPPLY_TEMP).toFloat() / 10
+    private fun readMaxTempFromPaths(paths: List<Float>) = paths.maxOrNull()
+    private fun readShellTemperature() = 37f
+    private fun readSingleTempFile(path: String) = when (path) {
+        BatteryDetailStyle.BOARD_SENSOR_TEMP_PATH -> 37f
+        "custom" -> 35.5f
+        else -> null
+    }
+    // PRODUCTION_READINGS
+}
+
+fun checkReadings() {
+    val locale = Locale.getDefault()
+    try {
+        Locale.setDefault(Locale.US)
+        val props = Properties().apply {
+            setProperty("POWER_SUPPLY_TEMP", "330")
+            setProperty("POWER_SUPPLY_CURRENT_NOW", "1500000")
+            setProperty("POWER_SUPPLY_VOLTAGE_NOW", "4200000")
+        }
+        val prefix = "prefs_key_system_ui_statusbar_battery_detail_"
+        fun snapshot(vararg entries: Pair<String, Any>) =
+            checkNotNull(BatteryDetailStyle.fromSnapshot(entries.associate { prefix + it.first to it.second }))
+        fun format(style: BatteryDetailStyle) = Metrics.buildBatteryInfoText(props, style)
+        val initial = snapshot()
+        val old = snapshot("temp_source" to "4", "custom_temp_path" to " custom ", "positive" to true)
+        val next = snapshot("temp_source" to "4", "watt_positive" to true)
+        check(format(old) == "35.5℃\n1.50A")
+        check(format(next) == "37℃\n-1.50A")
+        check(format(old.copy(content = 5)) == "1.50A\n-6.30W")
+        check(format(next.copy(content = 5)) == "-1.50A\n6.30W")
+        check(format(old.copy(customTempPath = " ")) == "33℃\n1.50A")
+        check(format(old.copy(customTempPath = "missing")) == "33℃\n1.50A")
+        for ((id, value) in listOf(33, 45, 40, 37, 37).withIndex()) {
+            val current = snapshot("temp_source" to id.toString(), "temp_decimal" to true)
+            check(format(current) == "$value.0℃\n-1.50A")
+            check(!current.needsLayout(initial))
+        }
+        check(format(old) == "35.5℃\n1.50A")
+        check(format(snapshot()) == "33℃\n-1.50A")
+    } finally {
+        Locale.setDefault(locale)
+    }
+    println("PASS sensor sources, absent and cleared custom path, independent current and watt signs, old revision")
+}

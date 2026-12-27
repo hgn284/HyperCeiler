@@ -56,6 +56,7 @@ public final class WeatherNativeEndpointOS4 {
     private int refreshPid;
     private int lastRefreshPid;
     private boolean usedEarlyRetry;
+    private boolean lastSuperseded;
     private long lastRefreshNs;
     private long retryDelayNs = ACTIVE_REFRESH_NS;
     private final AtomicInteger traceCount = new AtomicInteger();
@@ -72,6 +73,7 @@ public final class WeatherNativeEndpointOS4 {
     private record Values(int level, int card, int blur, boolean allow, boolean frameworkAllow,
         String reason, FrameworkHookGate.Fingerprint framework) { }
     private record Published(int pid, Values values, long epoch, long revision, long deadline) { }
+    private enum Refresh { PUBLISHED, SUPERSEDED, FAILED }
     public record Snapshot(int available, int flags, long epoch, long revision, long deadline,
         int deviceLevel, int cardType, int blur) { }
 
@@ -168,23 +170,31 @@ public final class WeatherNativeEndpointOS4 {
                     }
                 }
                 final long started = SystemClock.elapsedRealtimeNanos();
-                boolean refreshed = false;
+                Refresh outcome = Refresh.FAILED;
                 try {
-                    refreshed = current.refreshFromProvider(pid);
-                    current.trace(refreshed ? "published" : "refresh failed");
+                    outcome = current.refreshOnce(pid);
+                    current.trace(outcome == Refresh.PUBLISHED ? "published" : "refresh failed");
                 } finally {
                     synchronized (WORKER_LOCK) {
-                        current.lastRefreshPid = pid;
+                        boolean refreshed = outcome == Refresh.PUBLISHED;
+                        boolean superseded = outcome == Refresh.SUPERSEDED;
                         current.lastRefreshNs = refreshed ? started : SystemClock.elapsedRealtimeNanos();
                         if (refreshed) {
                             current.usedEarlyRetry = false;
                             current.retryDelayNs = ACTIVE_REFRESH_NS;
                         } else if (current.retryDelayNs == ACTIVE_REFRESH_NS) {
                             current.retryDelayNs = QUICK_RETRY_NS;
+                        } else if (current.retryDelayNs == QUICK_RETRY_NS && superseded
+                                && current.lastSuperseded && current.lastRefreshPid == pid) {
+                            // Two valid rows invalidated by edits during the reads. Allow a
+                            // single third poll at ~750 ms, then resume normal backoff.
+                            current.retryDelayNs = 2 * QUICK_RETRY_NS;
                         } else {
                             current.retryDelayNs = Math.min(Math.max(current.retryDelayNs, ACTIVE_REFRESH_NS) * 2,
                                 MAX_REFRESH_DELAY_NS);
                         }
+                        current.lastRefreshPid = pid;
+                        current.lastSuperseded = superseded;
                         current.refreshPid = 0;
                     }
                 }
@@ -272,12 +282,16 @@ public final class WeatherNativeEndpointOS4 {
     }
 
     boolean refreshFromProvider(int pid) {
+        return refreshOnce(pid) == Refresh.PUBLISHED;
+    }
+
+    private Refresh refreshOnce(int pid) {
         final long attempt;
         synchronized (lock) {
-            if (retired) return false;
+            if (retired) return Refresh.FAILED;
             if (ticket == Long.MAX_VALUE || revision == Long.MAX_VALUE) {
                 invalidateLocked();
-                return false;
+                return Refresh.FAILED;
             }
             // Consume only changes seen before this query. A later notification
             // increments ticket, so this query cannot publish its stale row.
@@ -285,29 +299,31 @@ public final class WeatherNativeEndpointOS4 {
             attempt = ++ticket;
         }
         final long started = SystemClock.elapsedRealtimeNanos();
-        boolean success;
-        try { success = refresh(pid, attempt, started); }
-        catch (RuntimeException | Error unavailable) { success = false; }
+        Refresh outcome;
+        try { outcome = refresh(pid, attempt, started); }
+        catch (RuntimeException | Error unavailable) { outcome = Refresh.FAILED; }
         synchronized (lock) {
-            if (!success && ticket == attempt && !retired) invalidateLocked();
+            if (outcome != Refresh.PUBLISHED && ticket == attempt && !retired) invalidateLocked();
         }
-        return success;
+        return outcome;
     }
 
-    private boolean refresh(int pid, long attempt, long started) {
-        if (started <= 0 || started > Long.MAX_VALUE - LEASE_NS) return false;
+    private Refresh refresh(int pid, long attempt, long started) {
+        if (started <= 0 || started > Long.MAX_VALUE - LEASE_NS) return Refresh.FAILED;
         Values values = queryProviderValues();
-        if (values == null) return false;
+        if (values == null) return Refresh.FAILED;
         long nonce = UUID.randomUUID().getMostSignificantBits() & Long.MAX_VALUE;
         if (nonce == 0) nonce = 1;
         synchronized (lock) {
             long now = SystemClock.elapsedRealtimeNanos();
-            if (retired || dirty || ticket != attempt || revision == Long.MAX_VALUE
-                || now < started || now >= started + LEASE_NS) return false;
+            if (retired || revision == Long.MAX_VALUE
+                || now < started || now >= started + LEASE_NS) return Refresh.FAILED;
+            if (dirty && ticket != attempt) return Refresh.SUPERSEDED;
+            if (dirty || ticket != attempt) return Refresh.FAILED;
             if (epoch == 0) epoch = nonce;
             published = new Published(pid, values, epoch, ++revision, started + LEASE_NS);
         }
-        return true;
+        return Refresh.PUBLISHED;
     }
 
     private static Values queryProviderValues() {

@@ -33,6 +33,12 @@ def settings():
         shift = {"vertical_offset": "12", "vertical_offset_mark": "13"}.get(key, "0")
         if row.get(app + "dividerValue") != "2" or row.get(app + "negativeShift", "0") != shift:
             raise ValueError(f"{key} is no longer expressed in half-dp with shift {shift}")
+    path, = [element for element in ET.parse(xml / "system_ui_status_bar_battery_detail.xml").iter()
+             if element.get("{http://schemas.android.com/apk/res/android}key")
+             == "prefs_key_system_ui_statusbar_battery_detail_custom_temp_path"]
+    value = path.get("{http://schemas.android.com/apk/res/android}defaultValue")
+    if f'const val BOARD_SENSOR_TEMP_PATH = "{value}"' not in (RULE / "battery/BatteryDetailStyle.kt").read_text(encoding="utf-8"):
+        raise ValueError("Battery detail custom temperature default differs from the settings page")
     print("PASS notification count and all six battery slider defaults, units and shifts")
     detail_font, = [element for element in ET.parse(xml / "system_ui_status_bar_battery_detail.xml").iter()
                     if element.get("{http://schemas.android.com/apk/res/android}key")
@@ -117,6 +123,13 @@ def lifecycle_fixture(tmp):
     body = body.replace("// PRODUCTION_VIEW_CLEANUP", "\n".join(
         line for line in cleanup.splitlines() if "mStatusbarTextIcons." in line))
     (tmp / "DetailLifecycle.kt").write_text(body, encoding="utf-8")
+
+    readings = (HERE / "DetailReadings.kt.in").read_text(encoding="utf-8")
+    readings = readings.replace("// PRODUCTION_CONSTANTS", "\n".join(
+        line for line in detail.splitlines() if "const val UNIT_" in line or "const val PROP_POWER_SUPPLY_" in line))
+    readings = readings.replace("// PRODUCTION_READINGS",
+                                section(detail, "private fun readCustomTemperature(", "\n    }\n\n    private object ViewHelper"))
+    (tmp / "DetailReadings.kt").write_text(readings, encoding="utf-8")
 
     typography = (HERE / "DetailTypography.kt.in").read_text(encoding="utf-8")
     typography = typography.replace("// STYLE_CONSTANTS", "\n".join(

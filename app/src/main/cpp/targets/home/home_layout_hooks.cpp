@@ -1449,7 +1449,10 @@ struct Library {
     uint64_t view_begin = 0;
     uint64_t view_end = 0;
     uint64_t load_base = 0;
-    std::vector<std::byte> bytes;
+    // The owned allocation survives moves into the returned optional.
+    // Expose a read-only view only after an exact read.
+    std::unique_ptr<std::byte[]> storage;
+    std::span<const std::byte> bytes;
     std::vector<nhk::elf::ProgramSegment> segments;
     std::vector<nhk::ExecutableMapping> owned;
 
@@ -1490,11 +1493,12 @@ std::optional<Library> open_library(const std::string &apk_path, std::string_vie
     library.path = apk_path;
     library.view_begin = stored->first;
     library.view_end = stored->first + stored->second;
-    library.bytes.resize(static_cast<size_t>(stored->second));
+    const auto length = static_cast<size_t>(stored->second);
+    library.storage = std::make_unique_for_overwrite<std::byte[]>(length);
     apk.seekg(static_cast<std::streamoff>(stored->first));
-    apk.read(reinterpret_cast<char *>(library.bytes.data()),
-        static_cast<std::streamsize>(library.bytes.size()));
-    if (static_cast<size_t>(apk.gcount()) != library.bytes.size()) return fail("container-read");
+    apk.read(reinterpret_cast<char *>(library.storage.get()), static_cast<std::streamsize>(length));
+    if (static_cast<size_t>(apk.gcount()) != length) return fail("container-read");
+    library.bytes = {library.storage.get(), length};
     const auto segments = nhk::elf::parse_program_segments(library.bytes);
     if (!segments) return fail("container-program-headers");
     library.segments = *segments;
@@ -1725,7 +1729,7 @@ std::optional<std::string> launcher_apk(const std::vector<nhk::FileMapping> &all
 
 uint64_t monotonic_ms();
 
-bool ensure_dart_library() {
+bool ensure_dart_library(std::optional<Library>* opened = nullptr) {
     if (g_dart) return true;
     if (!g_first_render_discovery && !home_layout_engine::InLoaderCallback()
             && !g_dart_discovery_retry.due(monotonic_ms())) {
@@ -1778,7 +1782,7 @@ bool ensure_dart_library() {
         return false;
     }
     const char *reason = "container-unresolved";
-    const auto dart = open_library(*path, "libapp.so", all, &reason);
+    auto dart = open_library(*path, "libapp.so", all, &reason);
     if (!dart) { report_layout_image_failure(reason); return false; }
     DartLibrary retained;
     retained.path = dart->path;
@@ -1810,29 +1814,45 @@ bool ensure_dart_library() {
             have_apk ? static_cast<unsigned long long>(apk.st_size) : 0ULL,
             have_apk ? static_cast<long long>(apk.st_mtime) : 0LL);
     }
+    if (opened) *opened = std::move(dart);
     return true;
 }
 
 bool ensure_runtime_features(home_layout::FirstRenderInsets insets={},
-        home_layout::EarlyScale scale=home_layout::EarlyScale::none) {
+        home_layout::EarlyScale scale=home_layout::EarlyScale::none,
+        std::optional<Library> opened=std::nullopt) {
     // General discovery belongs to the worker. Only the first-render geometry
     // dependency subset may run before it under the same setup lease; this
     // executable-only pass does not decode symbols or enter Binder/dlsym.
     if(!g_dart||(home_layout_engine::InLoaderCallback()&&!g_first_render_discovery))return false;
     if(g_runtime_features_scanned)return true;
     if(g_first_render_discovery&&g_first_render_features_scanned)return true;
+    const bool time_widgets=g_first_render_discovery &&
+        (home_layout::early_widgets(scale)||scale==home_layout::EarlyScale::with_folders);
+    const auto before_read=time_widgets ? monotonic_ms() : 0;
     const uint64_t length=g_dart->view_end-g_dart->view_begin;
     if(!length||length>kMaxLauncherImageBytes)return false;
-    std::ifstream input(g_dart->path,std::ios::binary);
-    if(!input){report_layout_image_failure("feature-container-open");return false;}
-    // A short read returns below before the parser can see any unfilled byte.
-    auto storage=std::make_unique_for_overwrite<std::byte[]>(static_cast<size_t>(length));
-    const std::span<std::byte> image(storage.get(),static_cast<size_t>(length));
-    input.seekg(static_cast<std::streamoff>(g_dart->view_begin));
-    input.read(reinterpret_cast<char*>(image.data()),static_cast<std::streamsize>(image.size()));
-    if(input.gcount()!=static_cast<std::streamsize>(image.size())){
-        report_layout_image_failure("feature-container-read");return false;
+    std::unique_ptr<std::byte[]> storage;
+    std::span<const std::byte> image;
+    if (opened) {
+        // Reuse the same validated bytes while holding the setup lease. Ownership
+        // ends with this scan, including early returns, before installation.
+        if (!g_first_render_discovery || !home_layout::same_first_render_image(*opened, *g_dart)) {
+            report_layout_image_failure("feature-container-changed");return false;
+        }
+        image = opened->bytes;
+    } else {
+        std::ifstream input(g_dart->path,std::ios::binary);
+        if(!input){report_layout_image_failure("feature-container-open");return false;}
+        storage=std::make_unique_for_overwrite<std::byte[]>(static_cast<size_t>(length));
+        input.seekg(static_cast<std::streamoff>(g_dart->view_begin));
+        input.read(reinterpret_cast<char*>(storage.get()),static_cast<std::streamsize>(length));
+        if(input.gcount()!=static_cast<std::streamsize>(length)){
+            report_layout_image_failure("feature-container-read");return false;
+        }
+        image = {storage.get(),static_cast<size_t>(length)};
     }
+    const auto before_parse=time_widgets ? monotonic_ms() : 0;
     auto code=home_layout::features::Code::parse(image);
     if(!code){
         // A structurally unsupported, identity-checked image is immutable. Do
@@ -1844,9 +1864,23 @@ bool ensure_runtime_features(home_layout::FirstRenderInsets insets={},
     // symbol/XZ lookup, Binder call or waiting on another worker. Delaying these
     // until the general bank is ready caches stock icon widgets and Dock offsets.
     if(g_first_render_discovery) {
+        const auto parsed=time_widgets ? monotonic_ms() : 0;
+        auto resolve_widgets=[&] {
+            const auto begin=time_widgets ? monotonic_ms() : 0;
+            g_runtime_features.widget=home_layout::features::widget_scale_feature(*code);
+            const auto end=time_widgets ? monotonic_ms() : 0;
+            if(before_read && before_read<=before_parse && before_parse<=parsed && parsed<=begin && begin<=end)
+                __android_log_print(ANDROID_LOG_INFO,kTag,
+                    "first-render widget scan reused=%d read=%llu parse=%llu prior=%llu widget=%llu ms",
+                    int(opened.has_value()),
+                    static_cast<unsigned long long>(before_parse-before_read),
+                    static_cast<unsigned long long>(parsed-before_parse),
+                    static_cast<unsigned long long>(begin-parsed),
+                    static_cast<unsigned long long>(end-begin));
+        };
         if(home_layout::early_widgets(scale)) {
             // Same complete dispatch/closure/allocation proof as the general bank.
-            g_runtime_features.widget=home_layout::features::widget_scale_feature(*code);
+            resolve_widgets();
             __android_log_print(ANDROID_LOG_INFO,kTag,"first-render widget builders=%zu",
                 g_runtime_features.widget ? g_runtime_features.widget->builders.size() : size_t{0});
             if(!home_layout::early_icons(scale)) {
@@ -1904,7 +1938,7 @@ bool ensure_runtime_features(home_layout::FirstRenderInsets insets={},
         // Folder dimension objects and Observer widgets are cached during the
         // same first layout as ordinary icons. A worker-only hook can install
         // successfully while every already-created object keeps stock sizes.
-        g_runtime_features.widget=home_layout::features::widget_scale_feature(*code);
+        resolve_widgets();
         if(g_drawer_search_requested.load(std::memory_order_acquire))
             g_runtime_features.drawer=home_layout::features::drawer::resolve(*code);
         if(__atomic_load_n(&hc_native_columns_request,__ATOMIC_ACQUIRE)&1u){
@@ -8489,7 +8523,8 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
         }
     } discovery_scope;
     init_knob_hooks();
-    if(!ensure_dart_library())return;
+    std::optional<Library> opened;
+    if(!ensure_dart_library(&opened))return;
     home_layout::Config config;
     const bool have_config=home_layout::query_bootstrap_config(config);
     // A busy/missing bootstrap publication is not a disabled configuration.
@@ -8514,7 +8549,7 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
 #ifdef HYPERCEILER_DOCK_NATIVE_MOTION
     const auto scan_started=monotonic_ms();
 #endif
-    if(!ensure_runtime_features(insets,scale))return;
+    if(!ensure_runtime_features(insets,scale,std::move(opened)))return;
 #ifdef HYPERCEILER_DOCK_NATIVE_MOTION
     const auto scan_finished=monotonic_ms();
 #endif

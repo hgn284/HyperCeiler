@@ -63,6 +63,7 @@ public final class WeatherTest {
         check(!endpoint.refreshFromProvider(81));
         System.out.println("PASS: weather observer, interleaved provider read, invalidation, recovery and retirement");
         checkColdPidRecovery();
+        checkSupersededReads();
     }
 
     // Wait for the real worker to finish its attempt before advancing simulated time.
@@ -131,6 +132,71 @@ public final class WeatherTest {
             Binder.pid = 81;
         }
         System.out.println("PASS: weather cold PID retry, global throttle, authorization and recovery");
+    }
+
+    private enum RefreshCase { TWO_EDITS, ONGOING_EDITS, FIRST_FAILED, SECOND_FAILED, EXPIRED, NEW_PROCESS }
+
+    private static void checkSupersededReads() throws Exception {
+        String card = "prefs_key_weather_card_display_type";
+        String blur = "prefs_key_weather_unlock_blur";
+        String prefix = "content://com.sevtinge.hyperceiler.provider.sharedprefs/pref/";
+        for (var scenario : RefreshCase.values()) {
+            int secondPid = scenario == RefreshCase.NEW_PROCESS ? 82 : 81;
+            var endpoint = new WeatherNativeEndpointOS4((uid, pid) -> uid == 10123 && (pid == 81 || pid == 82));
+            ContentResolver.queries = 0;
+            ContentResolver.allow = true;
+            ContentResolver.weather.clear();
+            endpoint.activate();
+            try {
+                // The fixture builds the cursor before this callback runs. Both reads
+                // are already obsolete by the time the worker can publish them.
+                ContentResolver.duringQuery = () -> {
+                    int count = ContentResolver.queries;
+                    if ((scenario == RefreshCase.FIRST_FAILED && count == 1)
+                            || (scenario == RefreshCase.SECOND_FAILED && count == 2))
+                        throw new IllegalStateException("provider unavailable");
+                    if (count == 1) {
+                        ContentResolver.weather.put(card, "2");
+                        ContentResolver.observer.onChange(false, Uri.parse(prefix + "string/" + card));
+                    } else if (count == 2 || scenario == RefreshCase.ONGOING_EDITS) {
+                        ContentResolver.weather.put(blur, true);
+                        ContentResolver.observer.onChange(false, Uri.parse(prefix + "boolean/" + blur));
+                        if (scenario == RefreshCase.EXPIRED) SystemClock.now += 5_000_000_000L;
+                    }
+                };
+                poll(endpoint, 81, 0, 1);
+                check(endpoint.readSnapshot(81).available() == 0);
+                poll(endpoint, secondPid, 250, 2);
+                check(endpoint.readSnapshot(secondPid).available() == 0);
+                check(poll(endpoint, secondPid, 499, 2).available() == 0);
+                if (scenario == RefreshCase.TWO_EDITS) {
+                    poll(endpoint, 81, 1, 3);
+                    var result = poll(endpoint, 81, 50, 3);
+                    check(result.available() == 1 && result.flags() == 1);
+                    check(result.cardType() == 2 && result.blur() == 1);
+                    check(endpoint.readSnapshot(82).available() == 0);
+                } else if (scenario == RefreshCase.ONGOING_EDITS) {
+                    poll(endpoint, 81, 1, 3);
+                    check(poll(endpoint, 81, 2999, 3).available() == 0);
+                    ContentResolver.duringQuery = null;
+                    poll(endpoint, 81, 1, 4);
+                    check(endpoint.readSnapshot(81).available() == 1);
+                } else {
+                    // Outages, expired reads and different processes keep the 3s backoff.
+                    check(poll(endpoint, secondPid, 2500, 2).available() == 0);
+                    ContentResolver.duringQuery = null;
+                    poll(endpoint, secondPid, 1, 3);
+                    check(endpoint.readSnapshot(secondPid).available() == 1);
+                    if (secondPid != 81) check(endpoint.readSnapshot(81).available() == 0);
+                }
+            } finally {
+                endpoint.retire();
+                ContentResolver.duringQuery = null;
+                ContentResolver.weather.clear();
+                Binder.pid = 81;
+            }
+        }
+        System.out.println("PASS: weather superseded reads, bounded third attempt and unchanged failure backoff");
     }
 
     private static void checkVisualOptions() {

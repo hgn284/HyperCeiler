@@ -19,14 +19,20 @@ internal data class BatteryDetailStyle(
     val tempDecimal: Boolean,
     val fixCurrentRatio: Boolean,
     val onlyInCharge: Boolean,
-    val updateSpacing: Int
+    val updateSpacing: Int,
+    val tempSource: Int,
+    val customTempPath: String,
+    val positive: Boolean,
+    val wattPositive: Boolean
 ) {
     // Keep typography and layout intact when only the reading or cadence changes.
     fun needsLayout(previous: BatteryDetailStyle): Boolean =
         copy(
             reverseOrder = previous.reverseOrder, hideUnit = previous.hideUnit,
             tempDecimal = previous.tempDecimal, fixCurrentRatio = previous.fixCurrentRatio,
-            onlyInCharge = previous.onlyInCharge, updateSpacing = previous.updateSpacing
+            onlyInCharge = previous.onlyInCharge, updateSpacing = previous.updateSpacing,
+            tempSource = previous.tempSource, customTempPath = previous.customTempPath,
+            positive = previous.positive, wattPositive = previous.wattPositive
         ) != previous
 
     // The kernel usually reports microamps. Some devices already report milliamps.
@@ -35,12 +41,14 @@ internal data class BatteryDetailStyle(
     val intervalMs: Long get() = updateSpacing.coerceIn(1, 10) * 1000L
 
     companion object {
+        const val BOARD_SENSOR_TEMP_PATH = "/sys/class/thermal/thermal_message/board_sensor_temp"
         private const val PREFIX = "system_ui_statusbar_battery_detail_"
         private val fields = setOf(
             "content", "hide_unit", "reverse_order", "single_row", "font_size_enable",
             "font_size", "spacing_margin", "bold", "align", "fixed_width",
             "left_margin", "right_margin", "vertical_offset_v2",
-            "temp_decimal", "fix_current_ratio", "in_charge", "update_spacing"
+            "temp_decimal", "fix_current_ratio", "in_charge", "update_spacing",
+            "temp_source", "custom_temp_path", "positive", "watt_positive"
         )
 
         fun observes(key: String?): Boolean {
@@ -52,7 +60,8 @@ internal data class BatteryDetailStyle(
         fun read(
             flag: (String) -> Boolean,
             integer: (String, Int) -> Int,
-            choice: (String, Int) -> Int
+            choice: (String, Int) -> Int,
+            text: (String, String) -> String
         ) = BatteryDetailStyle(
             choice(PREFIX + "content", 1),
             choice(PREFIX + "hide_unit", 0),
@@ -70,7 +79,11 @@ internal data class BatteryDetailStyle(
             flag(PREFIX + "temp_decimal"),
             flag(PREFIX + "fix_current_ratio"),
             flag(PREFIX + "in_charge"),
-            integer(PREFIX + "update_spacing", 2)
+            integer(PREFIX + "update_spacing", 2),
+            choice(PREFIX + "temp_source", 0),
+            text(PREFIX + "custom_temp_path", BOARD_SENSOR_TEMP_PATH),
+            flag(PREFIX + "positive"),
+            flag(PREFIX + "watt_positive")
         )
 
         // Decode one remote snapshot. Missing keys revert to their XML defaults.
@@ -93,10 +106,14 @@ internal data class BatteryDetailStyle(
                 choice = { key, default ->
                     val value = values["prefs_key_" + key]
                     if (value == null) default else checked((value as? String)?.toIntOrNull(), default)
+                },
+                text = { key, default ->
+                    val value = values["prefs_key_" + key]
+                    if (value == null) default else checked(value as? String, default)
                 }
             )
             return next.takeIf {
-                valid && it.updateSpacing in 1..10 && it.content in 1..5 && it.hideUnit in 0..3 && it.align in 1..4 &&
+                valid && it.tempSource in 0..4 && it.updateSpacing in 1..10 && it.content in 1..5 && it.hideUnit in 0..3 && it.align in 1..4 &&
                     it.fontSize in 8..40 && it.lineSpacing in 14..22 && it.fixedWidth in 10..150 &&
                     it.leftMargin in 0..16 && it.rightMargin in 0..16 && it.verticalOffset in 0..80
             }
