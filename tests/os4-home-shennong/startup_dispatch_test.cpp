@@ -19,7 +19,7 @@ static void check_first_render_safety() {
         for (size_t i=0; i<builders; ++i) slots.push_back(20+i);
         for (int fail : {0,1,2,3}) {
             std::vector<int> events;
-            const bool result=home_layout::install_scale_order(slots,2,11,20,builders,{},{},
+            const bool result=home_layout::install_scale_order(slots,true,2,11,20,builders,{},{},
                 [&](auto group) {
                     const int phase=group.front()==2 ? 1 : group.front()==20 ? 2 : 3;
                     assert(group.data()==slots.data()+(phase==1 ? 0 : phase==2 ? 10 : 6));
@@ -33,7 +33,7 @@ static void check_first_render_safety() {
         }
         auto unsplit=[&](const auto& input,size_t count) {
             int calls=0;
-            assert(home_layout::install_scale_order(input,2,11,20,count,{},{},
+            assert(home_layout::install_scale_order(input,true,2,11,20,count,{},{},
                 [&](auto part){++calls;return part.size()==input.size();},
                 []{assert(false);},[]{assert(false);},[]{assert(false);}));
             assert(calls==1);
@@ -53,22 +53,27 @@ static void check_first_render_safety() {
     }
     // Fold the two legacy folder scales into the schedule only for a fully
     // recognized plan. Missing, extra or shuffled entries keep the original order.
-    {
-        constexpr size_t folders[]={50,51,60,70,71,72,73,74,75,80,81};
-        constexpr size_t tail[]={91,92,100};
+    for (size_t builders : {1u, 23u, 25u, 64u}) {
+        constexpr size_t folders[]={90,91,95,100,101,102,103,104,105,110,111};
+        constexpr size_t tail[]={120,121,130};
         std::vector<size_t> slots{2,3,4,5,6,7,11,12,13,14};
         slots.insert(slots.end(),std::begin(folders),std::end(folders));
-        for(size_t i=20;i<45;++i)slots.push_back(i);
+        for(size_t i=20;i<20+builders;++i)slots.push_back(i);
         slots.insert(slots.end(),std::begin(tail),std::end(tail));
-        for(size_t fail=0;fail<=5;++fail) {
+        const size_t starts[]={0,10,21,14,6,21+builders};
+        const size_t lengths[]={6,4,builders,7,4,3};
+        for(size_t fail=0;fail<=std::size(starts);++fail) {
             std::vector<size_t> installed,published;
             size_t step=0;
-            const bool ok=home_layout::install_scale_order(slots,2,11,20,25,folders,tail,
+            const bool ok=home_layout::install_scale_order(slots,true,2,11,20,builders,folders,tail,
                 [&](auto part){
+                    assert(step<std::size(starts) && part.data()==slots.data()+starts[step]);
+                    assert(part.size()==lengths[step]);
+                    assert(published.size()==std::min<size_t>(step,3));
                     installed.insert(installed.end(),part.begin(),part.end());
                     return ++step!=fail;
                 },[&]{published.push_back(1);},[&]{published.push_back(3);},[&]{published.push_back(2);});
-            assert(ok==(fail==0) && step==(fail ? fail : 5));
+            assert(ok==(fail==0) && step==(fail ? fail : std::size(starts)));
             assert(published.size()==(fail && fail<=3 ? fail-1 : 3));
             for(size_t i=0;i<published.size();++i)assert(published[i]==i+1);
             if(!fail)assert(std::is_permutation(slots.begin(),slots.end(),installed.begin(),installed.end()));
@@ -76,7 +81,7 @@ static void check_first_render_safety() {
         auto unsplit=[&](auto input){
             int calls=0;
             auto refuse=[]{assert(false);};
-            assert(home_layout::install_scale_order(input,2,11,20,25,folders,tail,
+            assert(home_layout::install_scale_order(input,true,2,11,20,builders,folders,tail,
                 [&](auto group){++calls;return group.size()==input.size();},refuse,refuse,refuse));
             assert(calls==1);
         };
@@ -86,6 +91,42 @@ static void check_first_render_safety() {
             unsplit(changed);
             changed.erase(changed.begin()+i);
             unsplit(changed);
+        }
+        auto shuffled=slots;
+        std::swap(shuffled[13],shuffled[14]);
+        unsplit(shuffled);
+        // A future folder plan cannot be split based on its length alone.
+        auto shorter=slots;
+        shorter.erase(shorter.begin()+20);
+        auto refuse=[]{assert(false);};
+        assert(home_layout::install_scale_order(shorter,true,2,11,20,builders,
+            std::span(folders).first(10),tail,
+            [&](auto part){return part.size()==shorter.size();},refuse,refuse,refuse));
+        // Stock icons must neither delay dimensions nor publish an empty bank.
+        auto stock=[&](const auto& input, auto ensure, auto widgets, auto dims) {
+            return home_layout::install_scale_order(input,false,2,11,20,builders,
+                folders,tail,ensure,refuse,widgets,dims);
+        };
+        assert(stock(slots,[&](auto part){return part.size()==slots.size();},refuse,refuse));
+        std::vector<size_t> plain(slots.begin()+10,slots.end());
+        const size_t offsets[]={0,11,4,11+builders};
+        const size_t sizes[]={4,builders,7,3};
+        for(size_t fail=0;fail<=std::size(sizes);++fail){
+            size_t step=0,live=0;
+            const bool ok=stock(plain,[&](auto part){
+                assert(step<std::size(offsets) && part.data()==plain.data()+offsets[step]);
+                assert(part.size()==sizes[step] && live==std::min<size_t>(step,2));
+                return ++step!=fail;
+            },[&]{assert(live==1);live=2;},[&]{assert(!live);live=1;});
+            assert(ok==(fail==0) && step==(fail ? fail : std::size(sizes)));
+            assert(live==(fail && fail<=2 ? fail-1 : 2));
+        }
+        for(size_t i=0;i<plain.size();++i){
+            auto changed=plain;
+            changed[i]=200;
+            size_t calls=0;
+            assert(stock(changed,[&](auto part){++calls;return part.size()==changed.size();},refuse,refuse));
+            assert(calls==1);
         }
         slots.push_back(101);
         unsplit(slots);
@@ -139,7 +180,7 @@ static void check_first_render_safety() {
             if (i==2) continue;
             c.object_scales[i].enabled=true;
             const auto plan=first_render_scale(c);
-            assert(plan==(icon && widget && i<2 ? EarlyScale::with_folders : EarlyScale::none));
+            assert(plan==(widget && i<2 ? EarlyScale::with_folders : EarlyScale::none));
             assert(!home_layout::early_icons(plan) && !home_layout::early_widgets(plan));
             c.object_scales[i].enabled=false;
         }
@@ -164,9 +205,9 @@ static void check_first_render_safety() {
         c.title_custom_labels.emplace_back();
         assert(first_render_scale(c)==EarlyScale::none);
     }
-    {
+    for (bool icon : {false,true}) {
         home_layout::Config c{};
-        c.tweaks.icon_scale_enabled=true;
+        c.tweaks.icon_scale_enabled=icon;
         for (size_t i=0;i<3;++i)c.object_scales[i]={true,80};
         assert(home_layout::first_render_scale(c)==home_layout::EarlyScale::with_folders);
         int order=0;

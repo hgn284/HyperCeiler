@@ -189,10 +189,13 @@ inline std::optional<FolderCloseFeature> folder_close_feature(const Code& code,c
         return b;
     };
     std::optional<FolderCloseFeature> out;
-    // Both contracts require the boxed-double allocation sequence. observed()
-    // rewrites only direct BLs, so it cannot introduce this non-call word.
+    // Both validators require an ADD at i+2 and the boxed-double load at
+    // i+4. observed() only rewrites BLs, so neither word can be introduced.
     const auto possible=[](const auto& b){
-        return frame_size(b)&&std::find(b.begin(),b.end(),0xa9460740u)!=b.end();
+        if(!frame_size(b))return false;
+        for(size_t i=0;i+7<b.size();++i)
+            if(b[i+4]==0xa9460740u&&b[i+2]==0x8b1c8021u)return true;
+        return false;
     };
     for(const auto& f:code.functions()) {
         std::array<uint32_t,3> sites{};

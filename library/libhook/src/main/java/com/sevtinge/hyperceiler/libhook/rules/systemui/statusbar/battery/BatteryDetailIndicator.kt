@@ -1796,9 +1796,13 @@ object BatteryDetailIndicator : BaseHook() {
             clearBlurEffect(iconView, iconTextView)
 
             val format = style
-            val isMultiLine = isMultiLineContent(format.content) && !format.singleRow
+            val hasPair = isMultiLineContent(format.content)
+            val isMultiLine = hasPair && !format.singleRow
+            // Keep the small default when joining two readings. The OS4 right
+            // icon container can hide a clock-sized pair for lack of space.
+            val compactPair = liveFormatting && fromController && hasPair && !format.fontSizeEnable
             val res = mContext.resources
-            val styleId = if (isMultiLine) {
+            val styleId = if (isMultiLine || compactPair) {
                 res.getIdentifier(STYLE_NETWORK_SPEED_NUMBER, "style", PKG_SYSTEMUI)
                     .takeIf { it != 0 }
                     ?: res.getIdentifier(STYLE_CLOCK, "style", PKG_SYSTEMUI)
@@ -1826,7 +1830,8 @@ object BatteryDetailIndicator : BaseHook() {
             }
 
             if (format.fontSizeEnable) {
-                val setSize = if (isMultiLine) format.fontSize * 0.5f else format.fontSize.toFloat()
+                // OS4 uses the same half-dp slider for every content and row mode.
+                val setSize = if (liveFormatting || isMultiLine) format.fontSize * 0.5f else format.fontSize.toFloat()
                 iconTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, setSize)
             }
 

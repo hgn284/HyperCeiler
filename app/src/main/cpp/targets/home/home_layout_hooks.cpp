@@ -8631,7 +8631,8 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
                 kFolderAnimScaleSlotBase+4,kFolderReturnScaleSlotBase,kFolderReturnScaleSlotBase+1};
             constexpr size_t tail[]={kDockPositionSlotBase,kDockPositionSlotBase+1,kKnobHookSlotBase};
             using Slots=std::span<const size_t>;
-            return home_layout::install_scale_order(order,kIconRenderSlotBase,kProgressIconSlotBase,
+            return home_layout::install_scale_order(order,config.tweaks.icon_scale_enabled,
+                kIconRenderSlotBase,kProgressIconSlotBase,
                 kWidgetScaleSlot,g_runtime_features.widget->builders.size(),
                 combined ? Slots(folders) : Slots{},combined ? Slots(tail) : Slots{},ensure,[]{
                     publish_icon_dimensions();

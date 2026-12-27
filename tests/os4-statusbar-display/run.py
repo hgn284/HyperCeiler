@@ -34,6 +34,11 @@ def settings():
         if row.get(app + "dividerValue") != "2" or row.get(app + "negativeShift", "0") != shift:
             raise ValueError(f"{key} is no longer expressed in half-dp with shift {shift}")
     print("PASS notification count and all six battery slider defaults, units and shifts")
+    detail_font, = [element for element in ET.parse(xml / "system_ui_status_bar_battery_detail.xml").iter()
+                    if element.get("{http://schemas.android.com/apk/res/android}key")
+                    == "prefs_key_system_ui_statusbar_battery_detail_font_size"]
+    if (detail_font.get(app + "dividerValue"), detail_font.get(app + "defaultValue")) != ("2", "13"):
+        raise ValueError("Battery detail font size must agree with the half-dp slider and its 6.5dp default")
 
 
 def verify(index):
@@ -112,6 +117,16 @@ def lifecycle_fixture(tmp):
     body = body.replace("// PRODUCTION_VIEW_CLEANUP", "\n".join(
         line for line in cleanup.splitlines() if "mStatusbarTextIcons." in line))
     (tmp / "DetailLifecycle.kt").write_text(body, encoding="utf-8")
+
+    typography = (HERE / "DetailTypography.kt.in").read_text(encoding="utf-8")
+    typography = typography.replace("// STYLE_CONSTANTS", "\n".join(
+        line for line in detail.splitlines()
+        if any("const val " + s + " =" in line for s in ("PKG_SYSTEMUI", "STYLE_NETWORK_SPEED_NUMBER", "STYLE_CLOCK"))))
+    typography = typography.replace("// CONTENT_MODES",
+                                    section(detail, "private fun isMultiLineContent", "private fun buildVariationTypeface"))
+    init = section(detail, "fun initStatusbarTextIcon(", "val leftMarginPx =")
+    typography = typography.replace("// PRODUCTION_STYLE", init[init.index("val format = style"):])
+    (tmp / "DetailTypography.kt").write_text(typography, encoding="utf-8")
 
 
 def main():

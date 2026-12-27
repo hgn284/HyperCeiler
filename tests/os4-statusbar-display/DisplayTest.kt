@@ -177,6 +177,7 @@ private fun testDetailStyle() {
 
 fun main() {
     lifecycle.checkDetailLifecycle()
+    typography.checkTypography()
     testDetailStyle()
     testStyleRefresh()
     testExternalText()

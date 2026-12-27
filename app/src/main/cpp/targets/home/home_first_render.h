@@ -74,9 +74,9 @@ inline EarlyScale first_render_scale(const Config& config) {
     for (std::size_t i = 3; i < config.object_scales.size(); ++i)
         if (config.object_scales[i].enabled) return EarlyScale::none;
     // Small/large folders require the general discovery pass. When combined
-    // with icons and widgets, schedule it on the same early worker as a pair.
+    // with widgets, schedule it early even when icons retain the stock size.
     if (config.object_scales[0].enabled || config.object_scales[1].enabled)
-        return widget && t.icon_scale_enabled ? EarlyScale::with_folders : EarlyScale::none;
+        return widget ? EarlyScale::with_folders : EarlyScale::none;
     if (!t.icon_scale_enabled) return EarlyScale::widget;
     return widget ? EarlyScale::icon_and_widget : EarlyScale::icon;
 }
@@ -143,11 +143,13 @@ bool prepare_layout_slot(Slot& slot, const Slot& wanted, bool pending) {
 // keeps the original single batch, including its ordering.
 template<class Ensure, class PublishIcons, class PublishWidgets, class PublishFolders>
 bool install_scale_order(std::span<const std::size_t> order,
-                         std::size_t icon, std::size_t progress, std::size_t widget,
+                         bool with_icons, std::size_t icon, std::size_t progress, std::size_t widget,
                          std::size_t builders, std::span<const std::size_t> folders,
                          std::span<const std::size_t> tail, Ensure ensure, PublishIcons publish_icons,
                          PublishWidgets publish_widgets, PublishFolders publish_folders) {
-    constexpr std::size_t icons = 6, overlays = 4, prefix = icons + overlays;
+    if (!with_icons && folders.empty()) return ensure(order);
+    const std::size_t icons = with_icons ? 6 : 0, overlays = with_icons ? 4 : 0;
+    const auto prefix = icons + overlays;
     const auto fixed = prefix + folders.size() + tail.size();
     if (!builders || order.size() <= fixed || order.size() - fixed != builders)
         return ensure(order);
@@ -163,15 +165,24 @@ bool install_scale_order(std::span<const std::size_t> order,
         !std::equal(tail.begin(), tail.end(), order.begin() + widget_start + builders))
         return ensure(order);
 
-    if (!ensure(order.first(icons))) return false;
-    publish_icons();
+    // The recognized folder plan has two span entries, closed size and
+    // icon dimensions. Animation (5) and app return (2) are published only
+    // by the final pass. Validate every segment before any early publication.
+    constexpr std::size_t dimensions = 4, actions = 5 + 2;
+    if ((!folders.empty() || !tail.empty()) &&
+        (folders.size() != dimensions + actions || tail.size() != 3)) return ensure(order);
+    if (with_icons) {
+        if (!ensure(order.first(icons))) return false;
+        publish_icons();
+    }
     if (!folders.empty()) {
-        if (!ensure(order.subspan(prefix, folders.size()))) return false;
+        if (!ensure(order.subspan(prefix, dimensions))) return false;
         publish_folders();
     }
     if (!ensure(order.subspan(widget_start, builders))) return false;
     publish_widgets();
-    if (!ensure(order.subspan(icons, overlays))) return false;
+    if (!folders.empty() && !ensure(order.subspan(prefix + dimensions, actions))) return false;
+    if (with_icons && !ensure(order.subspan(icons, overlays))) return false;
     return tail.empty() || ensure(order.last(tail.size()));
 }
 
