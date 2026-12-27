@@ -110,6 +110,8 @@ fun Method.createHook(block: Hook.() -> Unit): Unit = error("legacy hook on OS4"
 }
 
 JAVA = {
+    'com.sevtinge.hyperceiler.libhook.BuildConfig': 'public static final boolean DEBUG = false;',
+    'android.util.Log': 'public static int d(String tag, String event) { return 0; }',
     'android.os.Bundle': '''private final java.util.Map<String, String> data = new java.util.HashMap<>();
         public Bundle() {}
         public Bundle(Bundle source) { data.putAll(source.data); }
@@ -128,9 +130,11 @@ JAVA = {
         public static java.util.Map<String, Object> prefs = new java.util.HashMap<>();
         public static java.util.Map<String, ?> getAll() { return prefs; }''',
     'android.os.PowerManager': 'public boolean isInteractive() { return true; }',
-    'android.os.SystemClock': 'public static long elapsedRealtimeNanos() { return 2000000000L; }',
+    'android.os.SystemClock': '''public static volatile long now = 2000000000L;
+        public static long elapsedRealtimeNanos() { return now; }''',
     'android.os.Binder': '''public static int getCallingUid() { return 10123; }
-        public static int getCallingPid() { return 81; }''',
+        public static int pid = 81;
+        public static int getCallingPid() { return pid; }''',
     'android.os.IBinder': 'public static final int FLAG_ONEWAY = 1;',
     'android.os.Parcel': '''public void enforceInterface(String name) {}
         public int dataAvail() { return 0; }
@@ -151,6 +155,7 @@ JAVA = {
         public ContentResolver getContentResolver() { return new ContentResolver(); }''',
     'android.content.SharedPreferences': 'public java.util.Map<String, ?> getAll() { return null; }',
     'android.content.ContentResolver': '''public static Runnable duringQuery;
+        public static int queries;
         public static int level = 2;
         public static boolean allow = true;
         public static final java.util.Map<String, Object> weather = new java.util.HashMap<>();
@@ -160,6 +165,7 @@ JAVA = {
         }
         public void unregisterContentObserver(android.database.ContentObserver o) { observer = null; }
         public android.database.Cursor query(android.net.Uri uri, Object a, Object b, Object c, Object d) {
+            queries++;
             var prefs = new SharedPreferences() {
                 public java.util.Map<String, ?> getAll() {
                     var values = new java.util.HashMap<String, Object>();

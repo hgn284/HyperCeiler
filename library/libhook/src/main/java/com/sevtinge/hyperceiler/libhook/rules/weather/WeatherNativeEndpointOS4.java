@@ -8,6 +8,8 @@ import android.os.Binder;
 import android.os.IBinder;
 import android.os.Parcel;
 import android.os.SystemClock;
+import android.util.Log;
+import com.sevtinge.hyperceiler.libhook.BuildConfig;
 import com.sevtinge.hyperceiler.libhook.base.BaseLoad;
 import com.sevtinge.hyperceiler.libhook.base.FrameworkHookGate;
 import com.sevtinge.hyperceiler.libhook.provider.WeatherPrefsSnapshot;
@@ -16,6 +18,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** HWS1 configuration transport; transporting a setting does not implement its native consumer. */
 public final class WeatherNativeEndpointOS4 {
@@ -51,8 +54,19 @@ public final class WeatherNativeEndpointOS4 {
     private long ticket;
     // Guarded by WORKER_LOCK. The queued PID remains set until the query finishes.
     private int refreshPid;
+    private int lastRefreshPid;
+    private boolean usedEarlyRetry;
     private long lastRefreshNs;
     private long retryDelayNs = ACTIVE_REFRESH_NS;
+    private final AtomicInteger traceCount = new AtomicInteger();
+
+    // Correlate native startup and worker timings in debug builds without logging
+    // identities, provider data or preferences. Bound output even for a broken peer.
+    void trace(String event) {
+        if (BuildConfig.DEBUG && traceCount.get() < 80 && traceCount.getAndIncrement() < 80) {
+            Log.d("HCWeather", event);
+        }
+    }
 
     @FunctionalInterface interface CallerVerifier { boolean isWeather(int uid, int pid); }
     private record Values(int level, int card, int blur, boolean allow, boolean frameworkAllow,
@@ -61,7 +75,7 @@ public final class WeatherNativeEndpointOS4 {
     public record Snapshot(int available, int flags, long epoch, long revision, long deadline,
         int deviceLevel, int cardType, int blur) { }
 
-    public WeatherNativeEndpointOS4() { this(WeatherNativeEndpointOS4::verifyWeatherProcess); }
+    public WeatherNativeEndpointOS4() { verifier = this::verifyWeatherProcess; }
     WeatherNativeEndpointOS4(CallerVerifier verifier) { this.verifier = verifier; }
 
     @SuppressWarnings("PMD.CompareObjectsWithEquals")
@@ -93,10 +107,15 @@ public final class WeatherNativeEndpointOS4 {
             if (!cold && observerActive && !dirty) return;
             boolean changed = dirty;
             long delay = interactive || cold || changed ? retryDelayNs : MAX_REFRESH_DELAY_NS;
-            // A new PID or observed preference change can bypass periodic throttling, not failure backoff.
+            // A newly verified process has a one-second startup window. Give it one
+            // attempt during a previous process's long backoff. Even PID churn must
+            // respect the global minimum interval and cannot reset repeated failures.
             if ((cold || changed) && delay == ACTIVE_REFRESH_NS) delay = QUICK_RETRY_NS;
-            if (lastRefreshNs > 0 && now - lastRefreshNs < delay) return;
+            boolean early = lastRefreshNs > 0 && now - lastRefreshNs < delay;
+            if (early && (pid == lastRefreshPid || usedEarlyRetry
+                    || now - lastRefreshNs < QUICK_RETRY_NS)) return;
             startWorkerLocked();
+            usedEarlyRetry = early;
             refreshPid = pid;
             WORKER_LOCK.notifyAll();
         }
@@ -152,10 +171,13 @@ public final class WeatherNativeEndpointOS4 {
                 boolean refreshed = false;
                 try {
                     refreshed = current.refreshFromProvider(pid);
+                    current.trace(refreshed ? "published" : "refresh failed");
                 } finally {
                     synchronized (WORKER_LOCK) {
+                        current.lastRefreshPid = pid;
                         current.lastRefreshNs = refreshed ? started : SystemClock.elapsedRealtimeNanos();
                         if (refreshed) {
+                            current.usedEarlyRetry = false;
                             current.retryDelayNs = ACTIVE_REFRESH_NS;
                         } else if (current.retryDelayNs == ACTIVE_REFRESH_NS) {
                             current.retryDelayNs = QUICK_RETRY_NS;
@@ -445,12 +467,20 @@ public final class WeatherNativeEndpointOS4 {
 
     public Snapshot receive(Parcel data, int flags) {
         data.enforceInterface("android.view.IWindowManager");
-        if ((flags & IBinder.FLAG_ONEWAY) != 0 || data.dataAvail() != 0) return unavailable(null);
+        if ((flags & IBinder.FLAG_ONEWAY) != 0 || data.dataAvail() != 0) {
+            trace("invalid frame");
+            return unavailable(null);
+        }
         int uid = Binder.getCallingUid();
         int pid = Binder.getCallingPid();
-        if (!verifiedWeatherCaller(uid, pid)) return unavailable(null);
+        if (!verifiedWeatherCaller(uid, pid)) {
+            trace("unverified caller");
+            return unavailable(null);
+        }
         requestRefresh(pid);
-        return readSnapshot(pid);
+        Snapshot reply = readSnapshot(pid);
+        trace(reply.available() == 0 ? "pending" : "available");
+        return reply;
     }
 
     /** Fixed wire, neutral default level=3 (level=0 would incorrectly force low). */
@@ -476,19 +506,30 @@ public final class WeatherNativeEndpointOS4 {
         reply.writeInt(value.blur());
     }
 
-    private static boolean verifyWeatherProcess(int uid, int pid) {
+    private boolean verifyWeatherProcess(int uid, int pid) {
         try {
             Context context = ContextUtils.getContextNoError(ContextUtils.FlAG_ONLY_ANDROID);
-            if (context == null || context.getPackageManager() == null) return false;
+            if (context == null || context.getPackageManager() == null) {
+                trace("no system context");
+                return false;
+            }
             String[] packages = context.getPackageManager().getPackagesForUid(uid);
             boolean owned = false;
             if (packages != null) for (String name : packages) if (PACKAGE.equals(name)) owned = true;
-            if (!owned) return false;
+            if (!owned) {
+                trace("package mismatch");
+                return false;
+            }
             byte[] bytes = new byte[64];
             try (FileInputStream input = new FileInputStream("/proc/" + pid + "/cmdline")) {
-                return exactProcess(bytes, input.read(bytes));
+                boolean matches = exactProcess(bytes, input.read(bytes));
+                if (!matches) trace("process mismatch");
+                return matches;
             }
-        } catch (IOException | RuntimeException unavailable) { return false; }
+        } catch (IOException | RuntimeException unavailable) {
+            trace("identity unavailable");
+            return false;
+        }
     }
 
     static boolean exactProcess(byte[] bytes, int count) {

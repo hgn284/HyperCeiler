@@ -5,7 +5,10 @@ import android.content.ContentResolver;
 import android.content.AttributionSource;
 import android.content.pm.PackageInfo;
 import android.net.Uri;
+import android.os.Binder;
 import android.os.Bundle;
+import android.os.Parcel;
+import android.os.SystemClock;
 import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
 import java.lang.reflect.Method;
 
@@ -59,6 +62,75 @@ public final class WeatherTest {
         endpoint.retire();
         check(!endpoint.refreshFromProvider(81));
         System.out.println("PASS: weather observer, interleaved provider read, invalidation, recovery and retirement");
+        checkColdPidRecovery();
+    }
+
+    // Wait for the real worker to finish its attempt before advancing simulated time.
+    private static WeatherNativeEndpointOS4.Snapshot poll(WeatherNativeEndpointOS4 endpoint,
+            int pid, int elapsedMs, int queries) throws Exception {
+        Binder.pid = pid;
+        SystemClock.now += elapsedMs * 1_000_000L;
+        var reply = endpoint.receive(new Parcel(), 0);
+        var monitor = WeatherNativeEndpointOS4.class.getDeclaredField("WORKER_LOCK");
+        var pending = WeatherNativeEndpointOS4.class.getDeclaredField("refreshPid");
+        monitor.setAccessible(true);
+        pending.setAccessible(true);
+        long limit = System.nanoTime() + 3_000_000_000L;
+        while (true) {
+            synchronized (monitor.get(null)) {
+                if (pending.getInt(endpoint) == 0) break;
+            }
+            if (System.nanoTime() >= limit) throw new AssertionError("weather query timeout");
+            Thread.sleep(1);
+        }
+        if (ContentResolver.queries != queries) throw new AssertionError(
+            "PID " + pid + ": expected " + queries + " queries, got " + ContentResolver.queries);
+        return reply;
+    }
+
+    private static void checkColdPidRecovery() throws Exception {
+        var endpoint = new WeatherNativeEndpointOS4((uid, pid) -> uid == 10123 && pid >= 81 && pid <= 83);
+        Runnable fail = () -> { throw new IllegalStateException("provider unavailable"); };
+        ContentResolver.queries = 0;
+        ContentResolver.allow = true;
+        endpoint.activate();
+        try {
+            ContentResolver.duringQuery = fail;
+            poll(endpoint, 81, 0, 1);
+            poll(endpoint, 81, 250, 2);
+            ContentResolver.duringQuery = null;
+            check(poll(endpoint, 82, 249, 2).available() == 0);
+            check(poll(endpoint, 84, 1, 2).available() == 0); // Unverified PID cannot consume the retry.
+            poll(endpoint, 82, 0, 3);
+            check(poll(endpoint, 82, 50, 3).flags() == 1);
+
+            // A different caller must not inherit the previous PID's authorized snapshot.
+            ContentResolver.allow = false;
+            check(poll(endpoint, 83, 0, 3).available() == 0);
+            poll(endpoint, 83, 250, 4);
+            var denied = endpoint.readSnapshot(83);
+            check(denied.available() == 1 && denied.flags() == 0 && denied.deviceLevel() == 3);
+            check(endpoint.readSnapshot(82).available() == 0);
+
+            // Another outage. Only one early attempt across all process changes.
+            ContentResolver.duringQuery = fail;
+            ContentResolver.observer.onChange(false, null);
+            poll(endpoint, 83, 250, 5);
+            poll(endpoint, 83, 250, 6);
+            poll(endpoint, 83, 250, 6);
+            poll(endpoint, 82, 0, 7);
+            poll(endpoint, 82, 250, 7);
+            poll(endpoint, 81, 2749, 7);
+            ContentResolver.duringQuery = null;
+            ContentResolver.allow = true;
+            poll(endpoint, 81, 30_000, 8);
+            check(endpoint.readSnapshot(81).flags() == 1);
+        } finally {
+            endpoint.retire();
+            ContentResolver.duringQuery = null;
+            Binder.pid = 81;
+        }
+        System.out.println("PASS: weather cold PID retry, global throttle, authorization and recovery");
     }
 
     private static void checkVisualOptions() {

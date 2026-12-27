@@ -15,7 +15,7 @@ public final class WeatherNativeBridgeOS4 extends BaseHook {
     public WeatherNativeBridgeOS4() { this(new WeatherNativeEndpointOS4()); }
     WeatherNativeBridgeOS4(WeatherNativeEndpointOS4 endpoint) { this.endpoint = endpoint; }
     @Override public void init() {
-        findAndHookMethod("android.view.IWindowManager$Stub", "onTransact",
+        var route = findAndHookMethod("android.view.IWindowManager$Stub", "onTransact",
             int.class, Parcel.class, Parcel.class, int.class, new IMethodHook() {
                 @Override public void before(HookParam param) {
                     if ((int) param.getArgs()[0] != WeatherNativeEndpointOS4.TRANSACTION_CODE) return;
@@ -30,7 +30,7 @@ public final class WeatherNativeBridgeOS4 extends BaseHook {
                     int position = data.dataPosition();
                     WeatherNativeEndpointOS4.Snapshot result = null;
                     try { result = endpoint.receive(data, (int) param.getArgs()[3]); }
-                    catch (RuntimeException unavailable) { }
+                    catch (RuntimeException unavailable) { endpoint.trace("transaction failed"); }
                     finally { data.setDataPosition(position); }
                     WeatherNativeEndpointOS4.writeReply(reply, result);
                     param.setResult(true);
@@ -38,6 +38,7 @@ public final class WeatherNativeBridgeOS4 extends BaseHook {
             });
         registerHotReloadCleanup(endpoint::retire);
         endpoint.activate();
+        endpoint.trace(route == null ? "route unavailable" : "route registered");
         try {
             if (WeatherDisplayLevelOS4.selected(PrefsBridge.getAll()) == 3) return;
             findAndHookMethod("android.content.ContentProvider$Transport", "call",
