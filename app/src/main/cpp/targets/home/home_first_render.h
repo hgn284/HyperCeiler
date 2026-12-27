@@ -22,30 +22,33 @@ inline FirstRenderInsets requested_insets(const Config& config) {
             config.dock_horizontal != 0, k[0].enabled};
 }
 
-// Both narrow paths defer the same optional icon, folder and grid scans.
+// Narrow first-render paths defer the optional folder and grid scans.
 template<class Config>
 inline bool needs_general_layout(const Config& config) {
     const auto& t = config.tweaks;
-    return config.grid_enabled || t.hotseat_unlimited || t.icon_scale_enabled
+    return config.grid_enabled || t.hotseat_unlimited
         || t.folder_enabled || t.pad_enabled || t.fold_enabled
         || config.drawer_hide_search || config.dock_show_title || !config.title_custom_labels.empty()
         || config.folder_auto_close || config.folder.full_width || config.folder.title_center
         || config.folder.padding_enabled;
 }
 
-// Widget observers can cache stock children before the general worker runs.
+enum class EarlyScale { none, widget, icon };
+
+// Both icon dimensions and widget observers can cache stock children.
 // A mixed request must still pass through its original discovery path.
 template<class Config>
-inline bool widget_only_first_render(const Config& config) {
+inline EarlyScale first_render_scale(const Config& config) {
     const auto& t = config.tweaks;
-    if (!config.object_scales[2].enabled || config.dock_horizontal || config.widget_allow_move
+    if (config.object_scales[2].enabled == t.icon_scale_enabled
+        || config.dock_horizontal || config.widget_allow_move
         || needs_general_layout(config) || t.recents_hide_clear || t.recents_no_clear
-        || t.animation_open_enabled || t.animation_recents_enabled) return false;
+        || t.animation_open_enabled || t.animation_recents_enabled) return EarlyScale::none;
     for (const auto& knob : config.knobs)
-        if (knob.enabled) return false;
+        if (knob.enabled) return EarlyScale::none;
     for (std::size_t i = 0; i < config.object_scales.size(); ++i)
-        if (i != 2 && config.object_scales[i].enabled) return false;
-    return true;
+        if (i != 2 && config.object_scales[i].enabled) return EarlyScale::none;
+    return t.icon_scale_enabled ? EarlyScale::icon : EarlyScale::widget;
 }
 
 // Workspace delegates and the hotseat cache their first layout independently.
@@ -54,7 +57,7 @@ inline bool widget_only_first_render(const Config& config) {
 template<class Config>
 inline FirstRenderInsets inset_only_first_render(const Config& config) {
     const auto plan = requested_insets(config);
-    if (!plan || needs_general_layout(config)) return {};
+    if (!plan || config.tweaks.icon_scale_enabled || needs_general_layout(config)) return {};
     for (std::size_t i = 1; i < config.knobs.size(); ++i)
         if ((i == 1 || i > 4) && config.knobs[i].enabled) return {};
     for (const auto& scale : config.object_scales)
@@ -68,7 +71,7 @@ inline FirstRenderInsets inset_only_first_render(const Config& config) {
 template<class Config, class Push, class Retry>
 inline void publish_during_discovery(const Config& config, Push push, Retry retry) {
     const auto& tweaks = config.tweaks;
-    const bool retry_first = (inset_only_first_render(config) || widget_only_first_render(config))
+    const bool retry_first = (inset_only_first_render(config) || first_render_scale(config) != EarlyScale::none)
         && !tweaks.recents_hide_clear && !tweaks.recents_no_clear
         && !tweaks.animation_open_enabled && !tweaks.animation_recents_enabled;
     if (retry_first) retry();

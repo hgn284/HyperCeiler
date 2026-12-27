@@ -1811,7 +1811,8 @@ bool ensure_dart_library() {
     return true;
 }
 
-bool ensure_runtime_features(home_layout::FirstRenderInsets insets={}, bool widget_only=false) {
+bool ensure_runtime_features(home_layout::FirstRenderInsets insets={},
+        home_layout::EarlyScale scale=home_layout::EarlyScale::none) {
     // General discovery belongs to the worker. Only the first-render geometry
     // dependency subset may run before it under the same setup lease; this
     // executable-only pass does not decode symbols or enter Binder/dlsym.
@@ -1839,7 +1840,7 @@ bool ensure_runtime_features(home_layout::FirstRenderInsets insets={}, bool widg
     // symbol/XZ lookup, Binder call or waiting on another worker. Delaying these
     // until the general bank is ready caches stock icon widgets and Dock offsets.
     if(g_first_render_discovery) {
-        if(widget_only) {
+        if(scale==home_layout::EarlyScale::widget) {
             // Same complete dispatch/closure/allocation proof as the general bank.
             g_runtime_features.widget=home_layout::features::widget_scale_feature(*code);
             g_first_render_features_scanned=true;
@@ -1855,7 +1856,7 @@ bool ensure_runtime_features(home_layout::FirstRenderInsets insets={}, bool widg
         }
         if(!insets || insets.dock_bottom || insets.dock_horizontal)
             g_runtime_features.icon=home_layout::features::icon_feature(*code);
-        if(g_runtime_features.icon && (!insets || insets.dock_bottom))
+        if(g_runtime_features.icon && scale!=home_layout::EarlyScale::icon && (!insets || insets.dock_bottom))
             g_runtime_features.dock_margin=home_layout::features::layout_scalar_feature(
                 *code,g_runtime_features.icon->current,true);
         if(insets) {
@@ -1873,6 +1874,14 @@ bool ensure_runtime_features(home_layout::FirstRenderInsets insets={}, bool widg
             const auto& icon=*g_runtime_features.icon;
             g_runtime_features.desktop=home_layout::features::desktop_icon_feature(*code,icon);
             if(g_runtime_features.desktop)g_runtime_features.progress=home_layout::features::progress_icon_feature(*code,icon,*g_runtime_features.desktop);
+            if(scale==home_layout::EarlyScale::icon) {
+                // Keep the full AppIcon, desktop, hotseat and progress checks.
+                // No folder, widget or grid consumer needs to block them.
+                g_first_render_features_scanned=true;
+                __android_log_print(ANDROID_LOG_INFO,kTag,"first-render icons desktop=%d progress=%d",
+                    bool(g_runtime_features.desktop),bool(g_runtime_features.progress));
+                return true;
+            }
             g_runtime_features.dock_position=home_layout::features::dock_position_feature(*code,icon.current);
             g_runtime_features.medium_folders=home_layout::features::medium_folder_feature(*code,icon.current);
             g_runtime_features.closed_size=home_layout::features::folder_closed_size(*code);
@@ -6189,7 +6198,7 @@ void *worker(void *) {
     // read. Keep the one-shot primary bank and its normal cleanup policy.
     home_layout::publish_during_discovery(config,[&]{push_tweaks(config);},[&]{
         home_layout::retry_first_mapping(bool(home_layout::requested_insets(config))
-            ||home_layout::widget_only_first_render(config),[]{
+            ||home_layout::first_render_scale(config)!=home_layout::EarlyScale::none,[]{
             return !g_dart&&!g_first_render_finished.load(std::memory_order_acquire);
         },[]{
             wait_layout_pass(50);
@@ -8469,9 +8478,9 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
     discovery_scope.attempted=true;
     g_first_render_discovery=true;
     const auto insets=home_layout::inset_only_first_render(config);
-    const bool widget_only=!g_runtime_features_scanned&&!g_first_render_features_scanned
-        &&home_layout::widget_only_first_render(config);
-    if(!ensure_runtime_features(insets,widget_only))return;
+    const auto scale=!g_runtime_features_scanned&&!g_first_render_features_scanned
+        ?home_layout::first_render_scale(config):home_layout::EarlyScale::none;
+    if(!ensure_runtime_features(insets,scale))return;
     // List restoration truncates to the stock maximum before the worker bank
     // exists. Publish the COMPLETE load/reset/drag/spacing bank in this loader
     // window, with page protection, before any Hotseat controller consumes it.
@@ -8484,10 +8493,12 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
     const bool workspace_requested=home_layout::requested_insets(config).workspace;
     if(workspace_requested)bind_workspace_geometry_first_render();
     if(insets.dock_horizontal)(void)bind_dock_position();
-    if(widget_only) {
+    if(scale==home_layout::EarlyScale::widget) {
         (void)bind_widget_scale();
     } else if(!insets) {
         (void)bind_icon_render();(void)bind_desktop_icon_render();(void)bind_progress_icon_render();
+    }
+    if(!insets&&scale==home_layout::EarlyScale::none) {
         (void)bind_folder_icon_scale();(void)bind_folder_animation_scale();
         (void)bind_folder_app_return_scale();(void)bind_widget_scale();
         (void)bind_dock_position();
@@ -8597,7 +8608,8 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
     };
 #ifdef HYPERCEILER_DOCK_NATIVE_MOTION
     const bool guard_ready=order.empty()||home_madvise_prepare_first_render(
-        worker&&(workspace_requested||dock_end||margin_end||widget_only)&&!home_layout_engine::InLoaderCallback());
+        worker&&(workspace_requested||dock_end||margin_end||scale!=home_layout::EarlyScale::none)
+            &&!home_layout_engine::InLoaderCallback());
     const bool installed=guard_ready&&!order.empty()&&install_first_render();
     __android_log_print(ANDROID_LOG_INFO,kTag,"first-render bank slots=%zu valid=%d guard=%d installed=%d",order.size(),order_valid,guard_ready,installed);
 #else

@@ -12,26 +12,28 @@
 using namespace home_startup;
 
 static void check_first_render_safety() {
-    // Only the widget may own the narrow pass, even when another knob
-    // has a neutral value. Keep all mixed first-use dependencies intact.
-    {
-        using home_layout::widget_only_first_render;
+    // Exactly one independent render family may own the narrow pass.
+    // A neutral value on any enabled knob still counts as a request.
+    for (bool icon : {false,true}) {
+        using home_layout::first_render_scale;
+        using home_layout::EarlyScale;
         home_layout::Config c{};
-        assert(!widget_only_first_render(c));
-        c.object_scales[2]={true,70};
-        assert(widget_only_first_render(c));
+        assert(first_render_scale(c)==EarlyScale::none);
+        c.object_scales[2]={!icon,70};
+        c.tweaks.icon_scale_enabled=icon;
+        assert(first_render_scale(c)==(icon ? EarlyScale::icon : EarlyScale::widget));
         int order=0;
         home_layout::publish_during_discovery(c,[&]{order=order*10+1;},[&]{order=order*10+2;});
         assert(order==21);
         for (auto& knob : c.knobs) {
             knob.enabled=true;
-            assert(!widget_only_first_render(c));
+            assert(first_render_scale(c)==EarlyScale::none);
             knob.enabled=false;
         }
         for (size_t i=0; i<c.object_scales.size(); ++i) {
-            if (i==2) continue;
+            if (i==2 && !icon) continue;
             c.object_scales[i].enabled=true;
-            assert(!widget_only_first_render(c));
+            assert(first_render_scale(c)==EarlyScale::none);
             c.object_scales[i].enabled=false;
         }
         for (auto* flag : {&c.grid_enabled,&c.tweaks.hotseat_unlimited,&c.tweaks.icon_scale_enabled,
@@ -39,15 +41,16 @@ static void check_first_render_safety() {
                 &c.drawer_hide_search,&c.dock_show_title,&c.folder_auto_close,&c.widget_allow_move,
                 &c.tweaks.recents_hide_clear,&c.tweaks.recents_no_clear,
                 &c.tweaks.animation_open_enabled,&c.tweaks.animation_recents_enabled}) {
+            if (*flag) continue;
             *flag=true;
-            assert(!widget_only_first_render(c));
+            assert(first_render_scale(c)==EarlyScale::none);
             *flag=false;
         }
         c.dock_horizontal=8;
-        assert(!widget_only_first_render(c) && !home_layout::inset_only_first_render(c));
+        assert(first_render_scale(c)==EarlyScale::none && !home_layout::inset_only_first_render(c));
         c.dock_horizontal=0;
         c.title_custom_labels.emplace_back();
-        assert(!widget_only_first_render(c));
+        assert(first_render_scale(c)==EarlyScale::none);
     }
     using home_layout::inset_only_first_render;
     home_layout::Config cfg{};
