@@ -101,6 +101,9 @@ inline bool drop_geometry_body(uintptr_t fp, uint64_t heap, uintptr_t saved,
         workspace_write(saved, 168 + n * 16, uint64_t{0});
     };
     if (kind == 0) {
+        // A cancelled drag may never reach the second site. A later drag
+        // can reuse its frame even if the new X calculation is rejected.
+        if (rendered) (void)rendered->finish_drop(fp, 0);
         const uintptr_t grid = workspace_read<uintptr_t>(saved, 0);
         if (field == nullptr || !field->usable()) return false;
         const uintptr_t origin = workspace_read<uint32_t>(grid, field->origin)

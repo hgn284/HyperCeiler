@@ -1077,9 +1077,17 @@ public final class HomeLayoutNativeEndpointOS4 {
         reply.writeInt(layout.cellX());
         reply.writeInt(layout.cellY());
         reply.writeInt(KNOB_ROWS.length);
+        // Only the HCS1..HCS4 companion replies use this writer. Their
+        // startup plan has neither the current workspace frame contracts
+        // nor the dock getter's scoped callers. Older companions can still
+        // claim these sites before the APK has bound them. Leave those
+        // controls to the APK's normal full layout reply, including the
+        // explicitly enabled 70 dp dock margin whose wire delta is zero.
+        // Preserve the fixed parcel shape, lease and unrelated features.
         for (int i = 0; i < KNOB_ROWS.length; ++i) {
-            reply.writeInt(layout.knobEnabled()[i]);
-            reply.writeInt(layout.knobDeltaDp()[i]);
+            final boolean apkLayout = i == 0 || (i >= 2 && i <= 4);
+            reply.writeInt(apkLayout ? 0 : layout.knobEnabled()[i]);
+            reply.writeInt(apkLayout ? 0 : layout.knobDeltaDp()[i]);
         }
         reply.writeInt(TWEAK_COUNT);
         for (int valuePart : layout.tweaks()) reply.writeInt(valuePart);

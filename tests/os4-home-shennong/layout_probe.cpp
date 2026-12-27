@@ -26,6 +26,7 @@
 #include "big_folder_probe.h"
 #include "folder_geometry_probe.h"
 #include "first_render_probe.h"
+#include "workspace_reflow_probe.h"
 
 using namespace home_layout::features;
 
@@ -310,6 +311,7 @@ static void check_dock_position(const GridGeometryFeature& geometry,const DockPo
 
 int main(int argc, char** argv) {
     check_center_guards();
+    check_workspace_reflow();
     if (argc != 2) return 2;
     std::ifstream input(argv[1], std::ios::binary | std::ios::ate);
     if (!input || input.tellg() <= 0 || input.tellg() > 128 * 1024 * 1024) return 2;
@@ -366,7 +368,10 @@ int main(int argc, char** argv) {
     const auto grid = geometry ? geometry->current : icon ? icon->current : 0;
     if (grid && (!icon || grid == icon->current)) {
         check("columns", bool(columns_feature(code, grid)));
-        check("dock_margin", bool(layout_scalar_feature(code, grid, true)));
+        const auto margin=layout_scalar_feature(code, grid, true);
+        check("dock_margin", margin && margin->total_margin_caller
+            && std::count(margin->margin_callers.begin(),margin->margin_callers.end(),
+                margin->total_margin_caller)==1);
         check("dock_position", bool(dock_position_feature(code, grid)));
         check("folder_row", bool(layout_scalar_feature(code, grid, false)));
     }

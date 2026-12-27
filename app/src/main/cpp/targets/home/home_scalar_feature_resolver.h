@@ -8,6 +8,7 @@ struct LayoutScalarFeature {
     uint32_t consumer=0,screen=0,size=0;
     runtime_contract::ScalarSource source{};
     std::vector<uint32_t> margin_callers; // Verified Dock return PCs, never shared workspace/config producers.
+    uint32_t total_margin_caller=0; // The one consumer combining the title and bottom margin.
 };
 // The AOT compiler may inline the configuration producer. Match its complete
 // executable body, resolving BL destinations rather than comparing relative
@@ -195,7 +196,8 @@ inline std::optional<LayoutScalarFeature> layout_scalar_feature(const Code& code
         for(const auto& f:code.functions())for(size_t i=0;i<f.words.size();++i) {
             uint32_t to=0;
             if(target(f.words[i],f.va+uint32_t(i*4),to)&&to==result->source.target&&dock_total_consumer(f,i)) {
-                result->margin_callers.push_back(f.va+uint32_t((i+1)*4));++totals;
+                result->total_margin_caller=f.va+uint32_t((i+1)*4);
+                result->margin_callers.push_back(result->total_margin_caller);++totals;
             }
         }
         if(totals!=1)return {};

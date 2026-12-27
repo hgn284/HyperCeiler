@@ -138,7 +138,7 @@ static void check_workspace_mapping_retry() {
                 [&]{return attempts<available;},[&]{++attempts;});
             // Once the image exists its contract is final, even if the
             // first-render binder refused a malformed or unknown image.
-            assert(attempts==((mask&0x1c)?std::min(4u,available):0u));
+            assert(attempts==((mask&0x1d)?std::min(4u,available):0u));
         }
     }
     std::cout<<"workspace_mapping_retry_cases=1280\n";

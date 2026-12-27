@@ -257,6 +257,8 @@ HC_LAYOUT_KNOBS(HC_DECLARE_KNOB)
 uintptr_t hc_hotseat_margin_callers[32]{};
 uint32_t hc_hotseat_margin_caller_count=0;
 uint64_t hc_hotseat_margin_applied=0,hc_hotseat_margin_shared=0;
+uintptr_t hc_hotseat_total_caller=0;
+uint64_t hc_hotseat_total_hits=0;
 /* Objects captured by the trampolines, and the heap base a compressed pointer is relative to. */
 uint64_t hc_layout_config_object = 0;
 uint64_t hc_layout_dock_object = 0;
@@ -3658,6 +3660,7 @@ size_t bind_knobs() {
             if(index==0) {
                 for(size_t i=0;i<feature->margin_callers.size();++i)
                     hc_hotseat_margin_callers[i]=g_dart->load_base+feature->margin_callers[i];
+                __atomic_store_n(&hc_hotseat_total_caller,g_dart->load_base+feature->total_margin_caller,__ATOMIC_RELEASE);
                 __atomic_store_n(&hc_hotseat_margin_caller_count,uint32_t(feature->margin_callers.size()),__ATOMIC_RELEASE);
             }
             __android_log_print(ANDROID_LOG_INFO,kTag,"layout scalar feature=%s source=%#x consumer=%#x field=%d payload=%d; executable linkage",
@@ -6895,10 +6898,11 @@ void *worker(void *) {
             }
             if (!hits.empty()) {
                 __android_log_print(ANDROID_LOG_INFO,kTag,
-                    "dock margin scope callers=%u applied=%llu shared_passthrough=%llu",
+                    "dock margin scope callers=%u applied=%llu shared_passthrough=%llu total_hits=%llu",
                     __atomic_load_n(&hc_hotseat_margin_caller_count,__ATOMIC_ACQUIRE),
                     static_cast<unsigned long long>(hc_hotseat_margin_applied),
-                    static_cast<unsigned long long>(hc_hotseat_margin_shared));
+                    static_cast<unsigned long long>(hc_hotseat_margin_shared),
+                    static_cast<unsigned long long>(__atomic_load_n(&hc_hotseat_total_hits,__ATOMIC_RELAXED)));
                 __android_log_print(ANDROID_LOG_INFO, kTag, "layout hook hits%s", hits.c_str());
             }
             // Caller histogram, as image VAs so the offline symbol table can name them.
@@ -7799,32 +7803,14 @@ extern "C" void hc_layout_workspace_layout(uintptr_t frame, uint64_t heap, int o
     const bool hotseat = occupied == 2;
     const int side = hotseat ? g_dock_horizontal_delta.load(std::memory_order_acquire)
         : g_knobs[4].delta_dp.load(std::memory_order_relaxed);
-    /*
-     * Baseline height for the resting workspace. A width change means the box really changed
-     * shape (rotation), so both terms are adopted; a height-only shrink is the long-press sheet
-     * taking the bottom of the screen and must not be treated as a new baseline.
-     */
-    static std::atomic<double> base_width{0};
-    static std::atomic<double> base_height{0};
+    // Resolve the baseline on the same Dart thread and from the same grid
+    // shape that will be used by the occupied cells, folders and drop target.
     double height_baseline = 0;
-    if (!hotseat && occupied == 0 && g_geometry_frame[0].usable()) {
-        const double width = home_layout::workspace_read<double>(frame, g_geometry_frame[0].width);
-        const double height = home_layout::workspace_read<double>(frame, g_geometry_frame[0].height);
-        if (std::isfinite(width) && std::isfinite(height) && width > 1 && height > 1) {
-            const double known_width = base_width.load(std::memory_order_relaxed);
-            if (std::abs(width - known_width) > 1.0) {
-                base_width.store(width, std::memory_order_relaxed);
-                base_height.store(height, std::memory_order_relaxed);
-            } else {
-                height_baseline = base_height.load(std::memory_order_relaxed);
-            }
-        }
-    }
     double geometry[4] = {};
     const bool valid = hotseat ? home_layout::inset_hotseat_frame(frame, heap, side, geometry, &g_grid_field, &g_geometry_frame[2])
         : home_layout::inset_workspace_frame(frame, heap, occupied != 0,
             &g_grid_field, top, bottom, side, geometry, &rendered_workspace, &g_geometry_frame[occupied?1:0],
-            height_baseline);
+            &height_baseline);
     if(hotseat) {
         g_dock_horizontal_hits.fetch_add(1,std::memory_order_relaxed);
         if(valid)g_dock_horizontal_applied.fetch_add(1,std::memory_order_relaxed);
@@ -8480,6 +8466,7 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
         const auto& feature=*g_runtime_features.dock_margin;
         for(size_t i=0;i<feature.margin_callers.size();++i)
             hc_hotseat_margin_callers[i]=g_dart->load_base+feature.margin_callers[i];
+        __atomic_store_n(&hc_hotseat_total_caller,g_dart->load_base+feature.total_margin_caller,__ATOMIC_RELEASE);
         __atomic_store_n(&hc_hotseat_margin_caller_count,uint32_t(feature.margin_callers.size()),__ATOMIC_RELEASE);
         if(bind_dart_target(feature.source.target,knob.hook_address,knob.hook_source,knob.hook_words)) {
             knob.symbol=kKnobHookSymbols[0];knob.hook_mode=true;

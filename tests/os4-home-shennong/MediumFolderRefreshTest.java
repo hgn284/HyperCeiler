@@ -2,6 +2,7 @@
 package com.sevtinge.hyperceiler.libhook.rules.home.dock;
 
 import android.net.Uri;
+import android.os.Parcel;
 import com.sevtinge.hyperceiler.libhook.provider.HomeLayoutPrefsSnapshot;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -59,7 +60,45 @@ public final class MediumFolderRefreshTest {
         System.out.println("PASS 12 workspace observer routes, 24 default, adjusted and invalid workspace snapshots");
     }
 
+    private static void checkCompanionRoutes() {
+        int[] enabled = {1, 1, 1, 1, 1, 1, 1, 1};
+        int[] tweaks = new int[HomeLayoutNativeEndpointOS4.TWEAK_COUNT];
+        tweaks[0] = 1;
+        for (int version = 1; version <= 4; ++version) for (int bottom : new int[]{0, 40}) {
+            int[] deltas = {bottom, 4, 12, 18, 8, 2, 1, 1};
+            var layout = new HomeLayoutNativeEndpointOS4.Snapshot(
+                HomeLayoutNativeEndpointOS4.ACK, 0, 4, 6, enabled, deltas, tweaks);
+            var value = new HomeLayoutNativeEndpointOS4.CombinedSnapshot(1, 1, 21L, 45L, 71L, layout);
+            var reply = Parcel.obtain();
+            try {
+                HomeLayoutNativeEndpointOS4.writeCombinedReply(reply, value,
+                    version == 2, version == 3, version == 4);
+                reply.setDataPosition(0);
+                if (reply.dataSize() != (version == 1 ? 188 : 196)
+                    || reply.readInt() != 0x48435330 + version || reply.readInt() != 1 || reply.readInt() != 1
+                    || reply.readLong() != 21L || reply.readLong() != 45L || reply.readLong() != 71L
+                    || reply.readInt() != 0 || reply.readInt() != 4 || reply.readInt() != 6 || reply.readInt() != 8)
+                    throw new AssertionError("Changed HCS" + version + " header or size");
+                for (int i = 0; i < enabled.length; i++) {
+                    boolean forwarded = i == 1 || i >= 5;
+                    if (reply.readInt() != (forwarded ? 1 : 0) || reply.readInt() != (forwarded ? deltas[i] : 0))
+                        throw new AssertionError("Unexpected companion control " + i);
+                }
+                if (reply.readInt() != tweaks.length) throw new AssertionError("Missing tweak count");
+                for (int t : tweaks) if (reply.readInt() != t) throw new AssertionError("Changed tweak");
+                if (reply.dataAvail() != (version == 1 ? 0 : 8)
+                    || !Arrays.equals(value.layout().knobEnabled(), enabled)
+                    || !Arrays.equals(value.layout().knobDeltaDp(), deltas))
+                    throw new AssertionError("Changed trailer or local snapshot");
+            } finally {
+                reply.recycle();
+            }
+        }
+        System.out.println("PASS HCS1..4 companion layout routing including enabled zero-delta dock");
+    }
+
     public static void main(String[] args) throws Exception {
+        checkCompanionRoutes();
         checkWorkspace();
         String dock = HomeLayoutPrefsSnapshot.DOCK_HORIZONTAL_KEY;
         String workspace = "home_layout_workspace_padding_horizontal";

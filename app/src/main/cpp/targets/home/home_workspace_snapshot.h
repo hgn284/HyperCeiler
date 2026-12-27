@@ -10,6 +10,12 @@ namespace home_layout {
 // Match that geometry, not a GC-movable Dart identity: otherwise a setting
 // update can send the close animation to an unrendered grid and snap back.
 struct WorkspaceRenderSnapshot {
+    // Like the rendered grid, the resting size belongs to one Dart thread.
+    // Changing row count can change cell height without changing cell width.
+    struct RestingGrid {
+        int64_t columns = 0, rows = 0;
+        double width = 0, height = 0;
+    } resting{};
     struct Layout {
         uintptr_t grid = 0;
         int64_t columns = 0, rows = 0;

@@ -811,6 +811,19 @@ hc_title_light_entry:
     ldr x10, [x9]
     add x10, x10, #1
     str x10, [x9]
+    /* Calls for icon bounds alone do not establish that the layer's
+     * bottom spacing was calculated. Count the total-margin path separately. */
+    adrp x9, hc_hotseat_total_caller
+    add x9, x9, :lo12:hc_hotseat_total_caller
+    ldar x10, [x9]
+    cmp x30, x10
+    b.ne 4f
+    adrp x9, hc_hotseat_total_hits
+    add x9, x9, :lo12:hc_hotseat_total_hits
+    ldr x10, [x9]
+    add x10, x10, #1
+    str x10, [x9]
+4:
     fmov d0, d1
     .else
     fadd d0, d0, d1
