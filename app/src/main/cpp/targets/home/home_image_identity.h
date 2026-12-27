@@ -1,19 +1,19 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
-// WP2 step 1 (2026-12-27): runtime image identity detection.
+// WP2 step 2 (2026-12-27): runtime image identity resolution for plan dispatch.
 //
-// Resolves the Dart image backing the current libapp.so mapping, hashes it
-// once, and reports which pinned plan variant (if any) the hash matches.
-// Detection only: the single compiled plan, its A-gate and every write path
-// are untouched by this header. A later WP2 step dispatches on the label.
+// Resolves the Dart image backing the current load bias, hashes it once and
+// returns which pinned plan variant (if any) the hash matches. Step 1 only
+// reported this identity to logcat; step 2 lets execute() dispatch on it.
 //
-// Two call sites, one per build configuration:
-//   - report(bias) from execute() in the HYOS backend companion, where the
-//     image is a named libapp.so mapping;
-//   - report_stored(entry) from ensure_dart_library() in the canary build,
-//     where libapp.so is a stored zip entry of the launcher APK and therefore
-//     never appears as a standalone named mapping.
+// Two lookup stages, one per build configuration:
+//   1. a named libapp.so mapping (extracted-library installation);
+//   2. any file-backed mapping - typically the launcher APK, where libapp.so
+//      is a stored zip entry and therefore never appears as a standalone
+//      named mapping - resolved through the container's central directory.
+// The canary build keeps its direct report_stored(entry) path unchanged.
 #pragma once
 #include "targets/systemui/ambient_sha256.h"
+#include "nativehook/native_image.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -38,7 +38,8 @@ struct KnownImage {
 };
 
 // Pinned variants observed to date. Extend when a new launcher image is
-// pinned; an unmatched hash logs match=unknown and changes no behavior.
+// pinned; an unmatched hash resolves to "unknown" and the caller falls back
+// to the device plan without changing any behaviour.
 constexpr KnownImage kKnown[] = {
     {"device", "83b9b818ca00f896edffee283e77cf2ec165e1e86b95b50922475a1f2235e3d0"},
     {"s44", "a37339e922e0dbebda37d0e10aba599bdec449a0bb8d170305b6cb7d5cfec992"},
@@ -46,11 +47,19 @@ constexpr KnownImage kKnown[] = {
     {"405", "1b3b5425aa91db4d296ca021cf836749a2a2acf74f3b8bb636609a924f21ce01"},
 };
 
-// The Dart load bias is the libapp.so load base, so the mapping containing it
-// is the image's first file-backed segment. Return that segment's file path.
-// Two call sites, one per build configuration; each TU uses exactly one of
-// report()/report_stored(), hence [[maybe_unused]] under -Werror.
-[[maybe_unused]] bool find_image_path(uintptr_t bias, char *out, size_t capacity) {
+// Resolved runtime identity of the image backing `bias`. `resolved` is false
+// when no inspectable file mapping (and no stored libapp.so entry inside one)
+// could be found; `label` then stays "unknown" and callers must fall back.
+struct Identity {
+    bool resolved = false;
+    char sha[65] = {0};
+    long long size = 0;
+    const char *label = "unknown";
+};
+
+// The file-backed mapping containing `bias`, or nothing when the mapping is
+// anonymous. Returns that segment's file path.
+[[maybe_unused]] bool find_mapping_path(uintptr_t bias, char *out, size_t capacity) {
     FILE *maps = std::fopen("/proc/self/maps", "re");
     if (maps == nullptr) return false;
     bool found = false;
@@ -71,13 +80,22 @@ constexpr KnownImage kKnown[] = {
         if (*path == '\0') continue;  // anonymous mapping
         if (bias < begin || bias >= end) continue;
         const size_t length = std::strlen(path);
-        if (length < 10 || std::strcmp(path + length - 10, "libapp.so") != 0) continue;
         if (length + 1 > capacity) break;
         std::memcpy(out, path, length + 1);
         found = true;
     }
     std::fclose(maps);
     return found;
+}
+
+// The Dart load bias is the libapp.so load base, so the mapping containing it
+// is the image's first file-backed segment. Return that segment's path only
+// when it names a standalone libapp.so file; a container path (APK) is not a
+// named mapping and is handled by resolve()'s second stage.
+[[maybe_unused]] bool find_image_path(uintptr_t bias, char *out, size_t capacity) {
+    if (!find_mapping_path(bias, out, capacity)) return false;
+    const size_t length = std::strlen(out);
+    return length >= 9 && std::strcmp(out + length - 9, "libapp.so") == 0;
 }
 
 // Hash one raw byte range of an open file; the caller owns the FILE*.
@@ -119,27 +137,74 @@ constexpr KnownImage kKnown[] = {
     return "unknown";
 }
 
-// Called at most once per process from execute() after the load bias is
-// bound. Logs the runtime identity; never changes plan selection or outcome.
-[[maybe_unused]] void report(uintptr_t bias) noexcept {
+// Called at most once per execute() from the HYOS backend companion after the
+// load bias is bound. Logs the runtime identity in the step-1 report() format
+// (stage-1) or the report_stored() format (stage-2 container) so existing
+// logcat audits remain comparable, and returns the resolved identity for plan
+// dispatch. Never fabricates a label: any lookup or hash failure yields
+// resolved=false / "unknown" and the caller falls back to the device plan.
+[[maybe_unused]] Identity resolve(uintptr_t bias) noexcept {
+    Identity identity{};
     char path[768] = {0};
-    if (!find_image_path(bias, path, sizeof(path))) {
+    bool stored = false;
+    uint64_t entry_offset = 0, entry_size = 0;
+    if (find_image_path(bias, path, sizeof(path))) {
+        // Stage 1: a standalone libapp.so mapping.
+    } else if (find_mapping_path(bias, path, sizeof(path))) {
+        // Stage 2: a container mapping (launcher APK) with exactly one stored
+        // libapp.so entry; for a stored entry those bytes are the image.
+        if (const auto entry = nhk::zip_stored_entry(path, "libapp.so")) {
+            stored = true;
+            entry_offset = entry->first;
+            entry_size = entry->second;
+        } else {
+            HOME_IMAGE_LOG("image identity stage=lookup reason=no-stored-libapp-entry bias=0x%llx path=%s",
+                static_cast<unsigned long long>(bias), path);
+            return identity;
+        }
+    } else {
         HOME_IMAGE_LOG("image identity stage=lookup reason=no-named-libapp-mapping bias=0x%llx",
             static_cast<unsigned long long>(bias));
-        return;
+        return identity;
     }
+
     char sha[65] = {0};
     long long size = 0;
-    const char *failure = hash_file(path, sha, &size);
-    if (failure != nullptr) {
-        HOME_IMAGE_LOG("image identity stage=hash reason=%s path=%s", failure, path);
-        return;
+    const char *failure = nullptr;
+    if (stored) {
+        FILE *file = std::fopen(path, "rb");
+        if (file == nullptr) {
+            HOME_IMAGE_LOG("image identity stage=open reason=open-failed path=%s", path);
+            return identity;
+        }
+        failure = hash_range(file, static_cast<long long>(entry_offset),
+            static_cast<long long>(entry_size), sha, &size);
+        std::fclose(file);
+        if (failure != nullptr) {
+            HOME_IMAGE_LOG("image identity stage=hash reason=%s path=%s entry=0x%llx",
+                failure, path, static_cast<unsigned long long>(entry_offset));
+            return identity;
+        }
+        identity.label = match_label(sha);
+        HOME_IMAGE_LOG("image identity sha256=%s size=%lld match=%s path=%s entry=0x%llx source=zip-stored-entry",
+            sha, size, identity.label, path, static_cast<unsigned long long>(entry_offset));
+    } else {
+        failure = hash_file(path, sha, &size);
+        if (failure != nullptr) {
+            HOME_IMAGE_LOG("image identity stage=hash reason=%s path=%s", failure, path);
+            return identity;
+        }
+        identity.label = match_label(sha);
+        HOME_IMAGE_LOG("image identity sha256=%s size=%lld match=%s path=%s",
+            sha, size, identity.label, path);
     }
-    HOME_IMAGE_LOG("image identity sha256=%s size=%lld match=%s path=%s",
-        sha, size, match_label(sha), path);
+    std::memcpy(identity.sha, sha, 65);
+    identity.size = size;
+    identity.resolved = true;
+    return identity;
 }
 
-// Canary counterpart of report(): the launcher maps libapp.so out of a stored
+// Canary counterpart of resolve(): the launcher maps libapp.so out of a stored
 // zip entry inside the launcher APK, so no mapping path ends in "libapp.so"
 // and find_image_path() cannot apply. Hash the entry byte range directly;
 // for a stored entry those bytes are the image file itself (verified against
