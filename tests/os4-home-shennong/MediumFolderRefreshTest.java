@@ -26,6 +26,23 @@ public final class MediumFolderRefreshTest {
     }
 
     public static void main(String[] args) throws Exception {
+        String dock = HomeLayoutPrefsSnapshot.DOCK_HORIZONTAL_KEY;
+        String workspace = "home_layout_workspace_padding_horizontal";
+        for (String prefix : new String[]{"", "prefs_key_"}) {
+            if (!matches("integer/" + prefix + dock) || !matches("boolean/" + prefix + dock + "_enable"))
+                throw new AssertionError("Missed Dock change");
+        }
+        for (int margin : new int[]{0, 20, 28, 100}) for (boolean enabled : new boolean[]{false,true}) {
+            try (var cursor = HomeLayoutPrefsSnapshot.cursorValues(Map.of(
+                    "prefs_key_" + dock + "_enable", enabled, "prefs_key_" + dock, margin,
+                    "prefs_key_" + workspace + "_enable", true, "prefs_key_" + workspace, 31))) {
+                var snapshot = HomeLayoutNativeEndpointOS4.readLocalSnapshot(null, cursor);
+                if (snapshot == null || snapshot.layout().dockHorizontalDelta() != (enabled ? margin - 20 : 0)
+                        || snapshot.layout().knobDeltaDp()[4] != 11)
+                    throw new AssertionError("Dock and workspace margins must remain independent");
+            }
+        }
+        System.out.println("PASS 4 Dock observer routes, 8 independent Dock and workspace snapshots");
         for (String key : new String[]{H, V}) {
             for (String prefix : new String[]{"", "prefs_key_"}) {
                 if (!matches("integer/" + prefix + key)

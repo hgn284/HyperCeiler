@@ -73,7 +73,20 @@ object BatteryStyle : BaseHook() {
             runCatching { BatteryDisplayOS4.installSwap(mBatteryMeterViewClass) }
                 .onFailure { debugCallbackError("Swap external battery percentage", it) }
         }
-        if (isMoreHyperOSVersion(4f) && !isEnableCustom) return
+        if (isMoreHyperOSVersion(4f)) {
+            if (isEnableCustom && !isHideText) {
+                val style = BatteryDisplayOS4.TextStyle(
+                    fontSize, fontSizeMark, isEnableBold, isEnableBatteryMark,
+                    PrefsBridge.getInt("system_ui_status_bar_battery_style_left_margin", 0),
+                    PrefsBridge.getInt("system_ui_status_bar_battery_style_right_margin", 0),
+                    verticalOffset, verticalOffsetMark
+                )
+                BatteryDisplayOS4.installText(mBatteryMeterViewClass, style) {
+                    debugCallbackError("Style external battery percentage", it)
+                }
+            }
+            return
+        }
         // 更新路径按名候选：旧 ROM 的 lambda 名 updateAll$1 在三版目标 ROM 中均已不存在，
         // 稳定的结构锚点是 updateAll（三版在位）。命中哪个挂哪个，都不存在则跳过（只降级）。
         val updateMethod = mBatteryMeterViewClass.findMethodOrNull { name("updateAll$1") }

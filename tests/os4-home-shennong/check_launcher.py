@@ -28,6 +28,14 @@ ROOTS = [
     "DeviceConfig.hotSeatMaxCount",
 ]
 ANIMATION = ["AnimatedVectorDrawable.setCurrentPlayTime", "AnimatedVectorDrawable.getTotalDuration"]
+DOCK = ["HotSeatLayoutDelegate.cellLayout"]
+BIG_FOLDER = [
+    "BigFolderCommonStrategy.calItemSize", "FolderLayoutStrategy.calItemSize",
+    "FolderIconGetxController.folderIconSize", "GridController.currentConfig",
+    "RxObjectMixin.value", "FolderIconGetxController.checkOrUpdateStrategy",
+    "FolderIconGetxController.isInHotseat", "BigFolderCommonStrategy._calItemSizeByWidth",
+    "BigFolderCommonStrategy._calItemSizeByHeight",
+]
 
 
 def symbol_input(image, scratch):
@@ -46,7 +54,7 @@ def symbol_input(image, scratch):
     symbols = scratch / "symbols.elf"
     symbols.write_bytes(lzma.decompress(image[debug[4]:debug[4]+debug[5]], memlimit=128 << 20))
     output = subprocess.check_output(["readelf", "-Ws", symbols], text=True)
-    names = ROOTS + ANIMATION
+    names = ROOTS + ANIMATION + BIG_FOLDER + DOCK
     addresses, roots = set(), {}
     for row in output.splitlines():
         cells = row.split()
@@ -69,6 +77,10 @@ def symbol_input(image, scratch):
         rows.append(f"{va} {span} {va - text[3] + text[4]}")
     if not has_animation:
         rows.append("0")
+    for name in BIG_FOLDER + DOCK:
+        va = roots[name]
+        span = addresses[bisect_right(addresses, va)] - va
+        rows.append(f"{va} {span} {va - text[3] + text[4]}")
     return "\n".join(rows) + "\n"
 
 
@@ -99,7 +111,7 @@ def main(apks):
             matches = {k: v for row in result.stdout.splitlines() if "=" in row
                        for k, v in [row.split("=", 1)] if v in {"matched", "unresolved"}}
             gaps = {k for k, v in matches.items() if v == "unresolved"}
-            failed |= result.returncode != 0 or len(matches) != 30 or bool(gaps)
+            failed |= result.returncode != 0 or len(matches) != 31 or bool(gaps)
         return int(failed)
 
 

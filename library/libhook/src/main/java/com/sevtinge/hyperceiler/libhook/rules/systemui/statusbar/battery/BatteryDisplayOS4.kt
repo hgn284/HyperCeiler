@@ -3,13 +3,54 @@ package com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.battery
 
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Typeface
+import android.util.TypedValue
 import android.view.View
+import android.widget.TextView
 import io.github.lingqiqi5211.ezhooktool.xposed.dsl.createAfterHook
 import io.github.lingqiqi5211.ezhooktool.xposed.dsl.interceptHookMethod
+import kotlin.math.roundToInt
 
 /** MIUI lays out the two containers by field, independently of their XML order. */
 internal object BatteryDisplayOS4 {
     private fun Class<*>.field(name: String) = getDeclaredField(name).apply { isAccessible = true }
+
+    class TextStyle(
+        val size: Float, val markSize: Float, val bold: Boolean, val hideMark: Boolean,
+        val start: Int, val end: Int, val vertical: Int, val markVertical: Int
+    )
+
+    fun installText(owner: Class<*>, style: TextStyle, onFailure: (Throwable) -> Unit) {
+        val digits = owner.field("mBatteryPercentView")
+        val mark = owner.field("mBatteryPercentMarkView")
+        // These two children are only displayed in external mode. Style them when
+        // inflated even if the meter is initially in its inner or island layout.
+        owner.getDeclaredMethod("updateAll").createAfterHook { param ->
+            if (param.hasThrowable || param.isSkipped) return@createAfterHook
+            val number = digits.get(param.thisObject) as? TextView ?: return@createAfterHook
+            val symbol = mark.get(param.thisObject) as? TextView ?: return@createAfterHook
+            val unit = number.resources.displayMetrics.density * 0.5f
+            val right = (style.end * unit).roundToInt()
+            if (style.size > 7.5f) number.setTextSize(TypedValue.COMPLEX_UNIT_DIP, style.size)
+            if (style.bold) number.typeface = Typeface.DEFAULT_BOLD
+            number.setPaddingRelative((style.start * unit).roundToInt(),
+                ((style.vertical - 12) * unit).roundToInt(), if (style.hideMark) right else 0, number.paddingBottom)
+            if (style.hideMark) return@createAfterHook
+            if (style.markSize > 7.5f) symbol.setTextSize(TypedValue.COMPLEX_UNIT_DIP, style.markSize)
+            // 27 is the default sentinel. updateAll has supplied the OEM padding
+            // for this density, independent of the digit's own vertical offset.
+            val top = if (style.markVertical == 27) symbol.paddingTop
+                else ((style.markVertical - 13) * unit).roundToInt()
+            symbol.setPaddingRelative(symbol.paddingStart, top, right, symbol.paddingBottom)
+        }
+        // The optimization listener reapplies the system typeface without updateAll.
+        if (style.bold) runCatching {
+            owner.getDeclaredMethod("onChanged", Boolean::class.java).createAfterHook { param ->
+                if (param.hasThrowable || param.isSkipped) return@createAfterHook
+                (digits.get(param.thisObject) as? TextView)?.typeface = Typeface.DEFAULT_BOLD
+            }
+        }.onFailure(onFailure)
+    }
 
     fun installSwap(owner: Class<*>) {
         val icon = owner.field("mBatteryDigitalView")

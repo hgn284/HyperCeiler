@@ -1,0 +1,110 @@
+"""Run the actual Kotlin rule with host stand-ins."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import xml.etree.ElementTree as ET
+
+HERE = Path(__file__).resolve().parent
+RULE = (HERE.parents[1] / "library/libhook/src/main/java/com/sevtinge/hyperceiler/"
+        "libhook/rules/systemui/statusbar")
+
+
+def settings():
+    xml = HERE.parents[1] / "library/core/src/main/res/xml"
+    for config, code, pref in [
+        ("system_ui_status_bar_icon_manage_new.xml", "icon/all/NotificationIconColumns.java",
+         "system_ui_status_bar_notification_icon_maximum"),
+        ("system_ui_status_bar_battery_styles.xml", "icon/all/BatteryStyle.kt",
+         "system_ui_status_bar_battery_style_vertical_offset"),
+    ]:
+        row, = [element for element in ET.parse(xml / config).iter()
+                if element.get("{http://schemas.android.com/apk/res/android}key") == "prefs_key_" + pref]
+        default = row.attrib["{http://schemas.android.com/apk/res-auto}defaultValue"]
+        if f'getInt("{pref}", {default})' not in (RULE / code).read_text(encoding="utf-8"):
+            raise ValueError(f"{pref} differs from slider default {default}")
+    print("PASS notification count and battery offset defaults agree with settings XML")
+
+
+def verify(index):
+    data = json.loads(index.read_text(encoding="utf-8"))
+    classes = data["classes"]
+    prefix = "com.android.systemui."
+    targets = []
+
+    def check(owner, fields=None, methods=None):
+        c = classes[owner]
+        for key, expected in [("fields", fields), ("methods", methods)]:
+            for name, desc in (expected or {}).items():
+                matches = [m for m in c[key] if m["name"] == name and
+                           m.get("descriptor", m.get("type")) == desc and not m["flags"] & 8
+                           and (key == "fields" or m["code_offset"])]
+                if len(matches) != 1:
+                    raise ValueError((owner, name, desc))
+                targets.append(name)
+
+    views = prefix + "statusbar.views."
+    meter = views + "MiuiBatteryMeterView"
+    icon = views + "MiuiBatteryMeterIconView"
+    hollow = views + "MiuiHollowBatteryMeterIconView"
+    check(meter, {
+        "mBatteryIconView": "L" + icon.replace(".", "/") + ";",
+        "mHollowBatteryIconView": "L" + hollow.replace(".", "/") + ";",
+        "mBatteryDigitalView": "Landroid/widget/FrameLayout;",
+        "mBatteryStyle": "I", "mBatteryPercentContainer": "Landroid/widget/LinearLayout;",
+        "mBatteryPercentMarkView": "Landroid/widget/TextView;", "mBatteryPercentView": "Landroid/widget/TextView;",
+        "mBatteryChargingView": "Landroid/widget/ImageView;"
+    }, {"onBatteryStyleChanged": "(I)V", "onChanged": "(Z)V", "updateChargeAndText": "()V", "updateAll": "()V",
+        "onLayout": "(ZIIII)V"})
+    check(icon, {"mCharging": "Z", "mQuickCharging": "Z"}, {"clearTint": "()V", "onDarkChangeInternal": "()V"})
+    check(hollow, {"textPaint": "Landroid/graphics/Paint;", "hollowTextPaint": "Landroid/graphics/Paint;"},
+          {"onDraw": "(Landroid/graphics/Canvas;)V"})
+    check(views + "MiuiClock",
+          {"mMiuiStatusBarClockController": "Lcom/android/systemui/statusbar/policy/MiuiStatusBarClockController;"},
+          {"<init>": "(Landroid/content/Context;Landroid/util/AttributeSet;I)V", "updateTime": "()V"})
+    check(prefix + "statusbar.policy.MiuiStatusBarClockController",
+          {"mCalendar": "Lmiuix/pickerwidget/date/Calendar;"})
+    check("miuix.pickerwidget.date.Calendar", methods={
+        "format": "(Landroid/content/Context;Ljava/lang/StringBuilder;Ljava/lang/CharSequence;)V",
+        "setTimeInMillis": "(J)V"})
+    check(prefix + "shade.NotificationDismissViewController",
+          {"show": "Z", "dismissView": "Lcom/miui/systemui/widget/CircleAndTickAnimView;"},
+          {key: "()V" for key in ["onInit", "updateShow", "performAnimComplete", "updateAppearance$1"]})
+    check(prefix + "statusbar.pipeline.wifi.ui.viewmodel.WifiViewModel",
+          methods={"getActivityInOutRes": "()Lkotlinx/coroutines/flow/Flow;"})
+    check(prefix + "statusbar.phone.NotificationIconContainer", {"mMaxIcons": "I", "mMaxStaticIcons": "I"},
+          {"onMeasure": "(II)V", "calculateIconXTranslations": "()V", "setMaxIconsAmount": "(I)V"})
+    print(f'PASS {index.name}: {len(targets)} static signatures, not device behavior')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--kotlin-home", type=Path, default=os.getenv("KOTLIN_HOME"))
+    parser.add_argument("--dex-index", action="append", type=Path, default=[])
+    args = parser.parse_args()
+    settings()
+    for index in args.dex_index:
+        verify(index)
+    if not args.kotlin_home:
+        parser.error("set KOTLIN_HOME or pass --kotlin-home")
+    with tempfile.TemporaryDirectory() as path:
+        tmp = Path(path)
+        fixtures = (HERE / "fixtures.txt").read_text(encoding="utf-8")
+        for i, body in enumerate(re.split(r"(?m)(?=^package )", fixtures)):
+            if body.strip():
+                (tmp / f"Fixture{i}.kt").write_text(body, encoding="utf-8")
+        jar = tmp / "display.jar"
+        subprocess.run([
+            "java", "-cp", args.kotlin_home / "lib/kotlin-compiler.jar",
+            "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-kotlin-home", args.kotlin_home,
+            "-include-runtime", "-d", jar, RULE / "battery/BatteryDisplayOS4.kt",
+            RULE / "clock/ClockSlotsOS4.kt", HERE / "DisplayTest.kt", *tmp.glob("*.kt")
+        ], check=True)
+        subprocess.run(["java", "-jar", jar], check=True)
+
+
+if __name__ == "__main__":
+    main()

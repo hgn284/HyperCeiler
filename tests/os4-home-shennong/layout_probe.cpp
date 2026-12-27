@@ -23,6 +23,7 @@
 #include "home_drawer_feature_resolver.h"
 #include "home_recents_haptic_resolver.h"
 #include "home_hotseat_capacity_feature.h"
+#include "big_folder_probe.h"
 
 using namespace home_layout::features;
 
@@ -260,6 +261,51 @@ static void check_capacity(const Code& code,const CapacityFeature& bank,std::vec
     std::cout<<"capacity_drag_owner=HotseatDragHandler._isSeatsFull unknown_build_controls=passed\n";
 }
 
+// Inspect the actual delegate independently of the two position return sites.
+// The newer layout calls calculatePositionX directly, boxes D0 at +7,
+// writes that box into the closure and later reloads it into Offset.dx.
+// The seven-word box-constraint constructor and five-word Offset constructor
+// are both present. Applying the same margin again would shift icons twice.
+static void check_dock_position(const GridGeometryFeature& geometry,const DockPositionFeature& feature,
+                                const std::vector<std::byte>& image) {
+    using namespace home_layout;
+    using namespace home_dynamic;
+    uint32_t va;
+    size_t span,offset;
+    assert(std::cin>>va>>span>>offset);
+    assert(span&&span<=0x4000&&!(span&3)&&offset<=image.size()&&span<=image.size()-offset);
+    Body b(span/4);
+    std::memcpy(b.data(),image.data()+offset,span);
+    unsigned direct=0;
+    for(size_t i=0;i<b.size();++i)if(dart_call_to(b[i],va+uint32_t(i*4),feature.owner)) {
+        ++direct;
+        assert(i>=4&&i+113<b.size());
+        assert(ldx(b[i-4],2,3)&&imm9(b[i-4])==geometry.fields.item_col&&ldx(b[i-2],29,2));
+        assert(b[i+10]==0xfc007000u&&ldx(b[i+11],29,2)&&mem(b[i+12],0xb8000000u,2,0));
+        assert(b[i+103]==b[i+11]&&ldw(b[i+104],2,0)&&imm9(b[i+104])==imm9(b[i+12])
+            &&b[i+105]==0x8b1c8000u&&b[i+106]==0xfc407000u&&std_(b[i+107],29,0)
+            &&dart_is_bl(b[i+108])&&ldd(b[i+109],29,0)&&imm9(b[i+109])==imm9(b[i+107])
+            &&stx(b[i+110],29,0)&&b[i+111]==0xfc007000u&&ldd(b[i+112],29,0)
+            &&b[i+113]==0xfc00f000u);
+    }
+    if(geometry.landing.padding_getter)assert(direct==1&&!geometry.hotseat);
+    else assert(!direct&&geometry.hotseat==va);
+    for(unsigned arm:{0u,1u})for(int i:{-1,0,1,2,3,4})for(int delta:{-21,-20,0,8,80,81}) {
+        std::array<uint64_t,512> stack{};
+        std::array<double,8> saved{};
+        saved.fill(100.);
+        const auto frame=reinterpret_cast<uintptr_t>(stack.data()+stack.size());
+        workspace_write(frame,feature.count,int64_t{4});
+        workspace_write(frame,feature.index,int64_t(i));
+        const bool valid=i>=0&&i<4&&delta!=0&&delta>=-20&&delta<=80;
+        assert(inset_dock_position(frame,saved.data(),arm,delta,feature)==valid);
+        for(size_t j=0;j<saved.size();++j)
+            assert(saved[j]==100.+(valid&&j==(arm?4u:6u)?delta*(3.-2.*i)/4.:0.));
+    }
+    std::cout<<"dock_cell_layout="<<(direct?"direct_position":"legacy_delegate")
+             <<" position_arms=2 replay_cases=72\n";
+}
+
 int main(int argc, char** argv) {
     check_center_guards();
     if (argc != 2) return 2;
@@ -330,6 +376,12 @@ int main(int argc, char** argv) {
         }
     }
     if(capacity)check_capacity(code,*capacity,image);
+    check("big_folder_size",geometry&&check_big_folder(geometry->fields,image));
+    if(geometry) {
+        const auto position=dock_position_feature(code,grid);
+        assert(position);
+        check_dock_position(*geometry,*position,image);
+    }
     uint32_t a = 0, b = 0;
     check("folder_center_agreement", home_layout::folder_center_pool(roots[1], a)
         && home_layout::folder_text_alignment_center_pool(roots[0], b) && a == b);

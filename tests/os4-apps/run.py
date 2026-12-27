@@ -110,6 +110,23 @@ fun Method.createHook(block: Hook.() -> Unit): Unit = error("legacy hook on OS4"
 }
 
 JAVA = {
+    'android.os.Bundle': '''private final java.util.Map<String, String> data = new java.util.HashMap<>();
+        public Bundle() {}
+        public Bundle(Bundle source) { data.putAll(source.data); }
+        public void putString(String key, String value) { data.put(key, value); }
+        public String getString(String key) { return data.get(key); }''',
+    'android.content.AttributionSource': '''public int uid = 10123;
+        public String name = "com.miui.weather2";
+        public int getUid() { return uid; }
+        public String getPackageName() { return name; }''',
+    'android.content.pm.PackageManager': 'public static class NameNotFoundException extends Exception {}',
+    'android.content.pm.PackageInfo': '''public static long version = 180001050L;
+        public static int uid = 10123;
+        public PackageInfo applicationInfo = this;
+        public long getLongVersionCode() { return version; }''',
+    'com.sevtinge.hyperceiler.common.utils.PrefsBridge': '''
+        public static java.util.Map<String, Object> prefs = new java.util.HashMap<>();
+        public static java.util.Map<String, ?> getAll() { return prefs; }''',
     'android.os.PowerManager': 'public boolean isInteractive() { return true; }',
     'android.os.SystemClock': 'public static long elapsedRealtimeNanos() { return 2000000000L; }',
     'android.os.Binder': '''public static int getCallingUid() { return 10123; }
@@ -126,6 +143,10 @@ JAVA = {
         public String toString() { return value; }''',
     'android.content.Context': '''public <T> T getSystemService(Class<T> type) { return null; }
         public Context getPackageManager() { return this; }
+        public android.content.pm.PackageInfo getPackageInfo(String name, int flags)
+            throws android.content.pm.PackageManager.NameNotFoundException {
+            return new android.content.pm.PackageInfo();
+        }
         public String[] getPackagesForUid(int id) { return null; }
         public ContentResolver getContentResolver() { return new ContentResolver(); }''',
     'android.content.SharedPreferences': 'public java.util.Map<String, ?> getAll() { return null; }',
@@ -201,7 +222,8 @@ def main():
             path = tmp / (decl.split()[0] + '.java')
             path.write_text(f'package {package};\npublic class {decl} {{\n    {body}\n}}\n', encoding='utf-8')
         run(jdk / 'javac', '--release', '21', '-encoding', 'UTF-8', '-d', tmp, *tmp.glob('*.java'),
-            HERE / 'WeatherTest.java', SRC / 'base/FrameworkHookGate.java', SRC / 'provider/WeatherPrefsSnapshot.java',
+            HERE / 'WeatherTest.java', SRC / 'rules/weather/WeatherDisplayLevelOS4.java',
+            SRC / 'base/FrameworkHookGate.java', SRC / 'provider/WeatherPrefsSnapshot.java',
             SRC / 'rules/weather/WeatherNativeEndpointOS4.java', SRC / 'rules/weather/WeatherPrefObserverOS4.java')
         run(jdk / 'java', '-cp', tmp, 'com.sevtinge.hyperceiler.libhook.rules.weather.WeatherTest')
 
