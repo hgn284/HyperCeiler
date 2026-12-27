@@ -8512,6 +8512,13 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
         order.push_back(kDockPositionSlotBase+1);
         dock_end=order.size();
     }
+    // The launcher reads this absolute bottom margin while building the
+    // hotseat. A requested value of 70 dp has a zero wire delta.
+    size_t margin_end=0;
+    if(config.knobs[0].enabled && knob.hook_address) {
+        order.push_back(kKnobHookSlotBase);
+        margin_end=order.size();
+    }
     for(size_t i:{kKnobHookSlotBase+6,kKnobHookSlotBase+7,kIndicatorDotSlot})
         if(g_slots[i].address)order.push_back(i);
     // Only requested scale families need installation before dimensions cache.
@@ -8534,7 +8541,7 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
         if(g_slots[i].address)order.push_back(i);
     if(g_slots[kTitleCustomSlot].address)order.push_back(kTitleCustomSlot);
     if(g_slots[kCustomTitleDrawerSlot].address)order.push_back(kCustomTitleDrawerSlot);
-    if(knob.hook_address)order.push_back(kKnobHookSlotBase);
+    if(!margin_end&&knob.hook_address)order.push_back(kKnobHookSlotBase);
     for(size_t i=kDrawerSearchSlot;i<kDrawerSearchSlot+2;++i)if(g_slots[i].address)order.push_back(i);
     // Reject overlaps across the whole order before installing any segment.
     const bool order_valid=nhk::valid_slot_order(g_slots,order);
@@ -8542,8 +8549,14 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
         if(!order_valid)return false;
         return home_layout::install_first_order(order,workspace_end,dock_end,
             [](std::span<const size_t> part){return nhk::ensure_slots_live(g_slots,slot_host(),part);},
-            [](std::span<const size_t> pair){
-                if(pair.front()==kDockPositionSlotBase){
+            [](std::span<const size_t> group){
+                if(group.front()==kKnobHookSlotBase){
+                    g_knobs[0].hook_armed=nhk::slot_ready(g_slots[kKnobHookSlotBase]);
+                    const size_t live=publish_knob_range(0,1,false,false);
+                    __android_log_print(ANDROID_LOG_INFO,kTag,"first-render dock bottom ready=%zu",live);
+                    return;
+                }
+                if(group.front()==kDockPositionSlotBase){
                     const bool ready=publish_dock_position();
                     __android_log_print(ANDROID_LOG_INFO,kTag,"first-render dock pair ready=%d",ready);
                     return;
@@ -8554,17 +8567,17 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
                 (void)publish_knob_range(2,4,false,false);
                 __android_log_print(ANDROID_LOG_INFO,kTag,"first-render workspace pair ready=%d",
                     int(g_knobs[2].hook_armed&&g_knobs[3].hook_armed));
-            }, [](std::span<const size_t> pair){
-                for(auto i:pair) {
+            }, [](std::span<const size_t> group){
+                for(auto i:group) {
                     const auto& slot=g_slots[i];
                     if(nhk::slot_has_pending(slot)||(slot.backend_owned&&!nhk::slot_ready(slot)))return false;
                 }
                 return true;
-            });
+            },margin_end);
     };
 #ifdef HYPERCEILER_DOCK_NATIVE_MOTION
     const bool guard_ready=order.empty()||home_madvise_prepare_first_render(
-        worker&&(workspace_requested||dock_end)&&!home_layout_engine::InLoaderCallback());
+        worker&&(workspace_requested||dock_end||margin_end)&&!home_layout_engine::InLoaderCallback());
     const bool installed=guard_ready&&!order.empty()&&install_first_render();
     __android_log_print(ANDROID_LOG_INFO,kTag,"first-render bank slots=%zu valid=%d guard=%d installed=%d",order.size(),order_valid,guard_ready,installed);
 #else

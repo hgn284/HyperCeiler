@@ -108,6 +108,23 @@ static void check_first_render_safety() {
         assert(live == !workspace);
         assert((published == std::vector<size_t>{2}));
     }
+    for (size_t margin : {1,2,3,4,5,6,7}) {
+        std::vector<size_t> calls;
+        const bool live=home_layout::install_first_order(order,2,4,
+            [&](auto group){ calls.push_back(group.front());return true; },
+            [&](auto group){ calls.push_back(10+group.size()); },
+            [](auto){ assert(false);return false; },margin);
+        assert(live==(margin==5));
+        if(live) assert((calls==std::vector<size_t>{0,12,2,12,4,11,5}));
+        else assert(calls.empty());
+    }
+    for (size_t margin : {1,3,6}) {
+        std::vector<size_t> published;
+        assert(home_layout::install_first_order(order,0,0,
+            [](auto){return true;},[&](auto group){published.push_back(group.front());},
+            [](auto){assert(false);return false;},margin));
+        assert((published==std::vector<size_t>{margin-1}));
+    }
     std::cout << "first_render_safety=ok\n";
 }
 
