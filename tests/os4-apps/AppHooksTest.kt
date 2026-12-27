@@ -39,6 +39,7 @@ class ShellResourceFetcher {
 fun main() {
     testBatteryTemperature()
     testChargeTemperatureUpdates()
+    testBatteryTemperatureRows()
     testMoreBatteryInfo()
     val owners = BaseHook.owners
     val prefix = "com.android.fileexplorer.view."

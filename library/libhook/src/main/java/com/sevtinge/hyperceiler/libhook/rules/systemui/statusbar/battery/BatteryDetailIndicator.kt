@@ -1419,7 +1419,14 @@ object BatteryDetailIndicator : BaseHook() {
 
         private fun sampleBatteryUpdate(): TextIconInfo {
             val format = style
-            val props = MetricsHelper.readBatteryUeventProps()
+            val event = MetricsHelper.readBatteryUeventProps()
+            val props = if (liveFormatting) {
+                MetricsHelper.completeReadings(event, format) { field ->
+                    runCatching {
+                        File("/sys/class/power_supply/battery", field).bufferedReader().use { it.readLine()?.trim() }
+                    }.getOrNull()
+                }
+            } else event
             val showBatteryInfo = shouldShowBatteryInfo(props, format.onlyInCharge)
             val batteryInfo = if (showBatteryInfo && props != null) MetricsHelper.buildBatteryInfoText(props, format) else ""
 
@@ -1502,18 +1509,24 @@ object BatteryDetailIndicator : BaseHook() {
             }
         }
 
+        // The power_supply temp attribute is in tenths of a degree even below
+        // 10 degrees. Keep the existing magnitude convention for vendor paths.
+        private fun normalizeTemperature(raw: Float, battery: Boolean): Float? {
+            val magnitude = Math.abs(raw)
+            val celsius = when {
+                magnitude >= 1000f -> raw / 1000f
+                battery || magnitude >= 100f -> raw / 10f
+                else -> raw
+            }
+            return celsius.takeIf { it in -30f..150f }
+        }
+
         private fun readSingleTempFile(path: String): Float? {
             val line = runCatching {
                 File(path).bufferedReader().use { it.readLine()?.trim() }
             }.getOrNull() ?: return null
-            val rawVal = line.toFloatOrNull() ?: return null
-            val absVal = Math.abs(rawVal)
-            val tempC = when {
-                absVal >= 1000f -> rawVal / 1000f
-                absVal >= 100f -> rawVal / 10f
-                else -> rawVal
-            }
-            return if (tempC in -30f..150f) tempC else null
+            val raw = line.toFloatOrNull() ?: return null
+            return normalizeTemperature(raw, liveFormatting && path == BATTERY_TEMP_PATH)
         }
 
         private fun readMaxTempFromPaths(paths: List<String>): Float? {
@@ -1528,9 +1541,8 @@ object BatteryDetailIndicator : BaseHook() {
         }
 
         private fun readBatteryTemperature(props: Properties?): Float {
-            val tempProp = props?.getProperty(PROP_POWER_SUPPLY_TEMP)
-            val tempVal = if (!TextUtils.isEmpty(tempProp)) tempProp?.toIntOrNull() ?: 0 else 0
-            if (tempVal != 0) {
+            val tempVal = props?.getProperty(PROP_POWER_SUPPLY_TEMP)?.toIntOrNull()
+            if (tempVal != null && (liveFormatting || tempVal != 0)) {
                 return tempVal / 10f
             }
             return readSingleTempFile(BATTERY_TEMP_PATH) ?: 0f
@@ -1539,6 +1551,32 @@ object BatteryDetailIndicator : BaseHook() {
         private fun readShellTemperature(): Float? {
             return readSingleTempFile(BatteryDetailStyle.BOARD_SENSOR_TEMP_PATH)
                 ?: readMaxTempFromPaths(skinThermalZonePaths)
+        }
+
+        // A few power_supply drivers omit attributes from uevent but expose
+        // the corresponding files. Only fill gaps in this worker's private
+        // sample; a real zero current (e.g. full charge) must not trigger I/O.
+        fun completeReadings(
+            event: Properties?,
+            format: BatteryDetailStyle,
+            read: (String) -> String?
+        ): Properties? {
+            val data = event ?: Properties()
+            if (data.getProperty(PROP_POWER_SUPPLY_CURRENT_NOW)?.toIntOrNull() == null) {
+                val current = read("current_now")?.toIntOrNull()
+                if (current != null) data.setProperty(PROP_POWER_SUPPLY_CURRENT_NOW, current.toString())
+                else if (event == null) return null
+            }
+            val needsVoltage = format.content == 2 || format.content == 4 || format.content == 5
+            if (needsVoltage && data.getProperty(PROP_POWER_SUPPLY_VOLTAGE_NOW)?.toFloatOrNull()?.isFinite() != true) {
+                val voltage = read("voltage_now")?.toIntOrNull()
+                if (voltage != null && voltage > 0) data.setProperty(PROP_POWER_SUPPLY_VOLTAGE_NOW, voltage.toString())
+                else if (event == null) return null
+            }
+            if (format.onlyInCharge && data.getProperty(PROP_POWER_SUPPLY_STATUS).isNullOrBlank()) {
+                read("status")?.let { data.setProperty(PROP_POWER_SUPPLY_STATUS, it) }
+            }
+            return data
         }
 
         private fun readCustomTemperature(customTempPath: String): Float? {
@@ -1587,7 +1625,7 @@ object BatteryDetailIndicator : BaseHook() {
 
         private fun computeWattage(props: Properties, signedRawCurr: Int, wattPositive: Boolean): String {
             val voltProp = props.getProperty(PROP_POWER_SUPPLY_VOLTAGE_NOW)
-            val voltVal = if (!TextUtils.isEmpty(voltProp)) (voltProp.toFloatOrNull() ?: 0f) / 1000000f else 0f
+            val voltVal = (voltProp?.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f) / 1000000f
             var watt = (voltVal * signedRawCurr) / 1000f
             if (wattPositive) {
                 watt = Math.abs(watt)
@@ -1599,21 +1637,24 @@ object BatteryDetailIndicator : BaseHook() {
         }
 
         fun buildBatteryInfoText(props: Properties, format: BatteryDetailStyle): String {
-            val tempStr = computeTemperature(props, format) + if (format.hideUnit == 1 || format.hideUnit == 2) "" else UNIT_CELSIUS
+            // A current-only or power-only label must not poll thermal zones
+            // or an unused custom file. Both electrical values use one sample.
             val (currValue, rawCurr) = computeCurrent(props, format)
+            val hideElectrical = format.hideUnit == 1 || format.hideUnit == 3
             val preferred = if (Math.abs(rawCurr) > 999) UNIT_A else UNIT_MA
-            val currStr = currValue + if (format.hideUnit == 1 || format.hideUnit == 3) "" else preferred
-            val wattStr = computeWattage(props, rawCurr, format.wattPositive) + if (format.hideUnit == 1 || format.hideUnit == 3) "" else UNIT_WATT
-            val splitChar = if (format.singleRow) " " else "\n"
+            val current = currValue + if (hideElectrical) "" else preferred
+            if (format.content == 3) return current
 
-            return when (format.content) {
-                1 -> if (format.reverseOrder) currStr + splitChar + tempStr else tempStr + splitChar + currStr
-                2 -> wattStr
-                3 -> currStr
-                4 -> if (format.reverseOrder) wattStr + splitChar + tempStr else tempStr + splitChar + wattStr
-                5 -> if (format.reverseOrder) wattStr + splitChar + currStr else currStr + splitChar + wattStr
-                else -> currStr
-            }
+            fun power() = computeWattage(props, rawCurr, format.wattPositive) + if (hideElectrical) "" else UNIT_WATT
+            if (format.content == 2) return power()
+
+            val separator = if (format.singleRow) " " else "\n"
+            fun pair(a: String, b: String) = if (format.reverseOrder) b + separator + a else a + separator + b
+            if (format.content == 5) return pair(current, power())
+            if (format.content != 1 && format.content != 4) return current
+
+            val temp = computeTemperature(props, format) + if (format.hideUnit == 1 || format.hideUnit == 2) "" else UNIT_CELSIUS
+            return pair(temp, if (format.content == 4) power() else current)
         }
     }
 

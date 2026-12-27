@@ -12,7 +12,18 @@ SRC = HERE.parents[1] / 'library/libhook/src/main/java/com/sevtinge/hyperceiler/
 KOTLIN = {
     'android.os': '''object Build { const val DEVICE = "shennong" }
 class Message
-open class Handler { open fun handleMessage(message: Message) {} }
+object Looper {
+    private val main = Thread.currentThread()
+    private val queue = java.util.concurrent.ConcurrentLinkedQueue<() -> Unit>()
+    fun getMainLooper() = this
+    fun myLooper() = if (main === Thread.currentThread()) this else null
+    fun post(callback: () -> Unit) = queue.add(callback)
+    fun drain() { while (true) (queue.poll() ?: return).invoke() }
+}
+open class Handler(looper: Looper? = null) {
+    open fun handleMessage(message: Message) {}
+    fun post(callback: () -> Unit) = Looper.post(callback)
+}
 object BatteryManager { const val EXTRA_TEMPERATURE = "temperature" }''',
     'android.content': '''class IntentFilter(val action: String)
 abstract class BroadcastReceiver {
@@ -29,6 +40,7 @@ class Intent(private val temperature: Int?, val action: String = ACTION_BATTERY_
 }
 class Context(var battery: Intent? = null, var denied: Boolean = false) {
     companion object { const val RECEIVER_NOT_EXPORTED = 4 }
+    val applicationContext: Context? get() = this
     val receivers = mutableSetOf<BroadcastReceiver>()
     var registrations = 0
     var removals = 0
@@ -62,7 +74,35 @@ object BatteryFragment {
 object OtherFragment { @JvmStatic private fun N0(c: Context) = "not a label" }''',
     'com.miui.powercenter.nightcharge': '''import android.content.Context
 object ChargeProtectFragment { @JvmStatic private fun renamed(c: Context) = "normal" }''',
-    'android.widget': '''class TextView {
+    'android.annotation': 'annotation class SuppressLint(vararg val value: String)',
+    'android.view': '''class Resources {
+    var id = 1
+    fun getIdentifier(name: String, type: String, pkg: String): Int {
+        check(name == "current_temperature_state" && type == "id" && pkg == "com.miui.securitycenter")
+        return id
+    }
+}
+open class View {
+    interface OnAttachStateChangeListener {
+        fun onViewAttachedToWindow(view: View)
+        fun onViewDetachedFromWindow(view: View)
+    }
+    val context = android.content.Context()
+    val resources = Resources()
+    var child: View? = null
+    var isAttachedToWindow = false
+    val listeners = mutableListOf<OnAttachStateChangeListener>()
+    fun post(callback: () -> Unit) = android.os.Looper.post(callback)
+    fun addOnAttachStateChangeListener(item: OnAttachStateChangeListener) { listeners.add(item) }
+    fun removeOnAttachStateChangeListener(item: OnAttachStateChangeListener) { listeners.remove(item) }
+    fun attach() { isAttachedToWindow = true; listeners.toList().forEach { it.onViewAttachedToWindow(this) } }
+    fun detach() { isAttachedToWindow = false; listeners.toList().forEach { it.onViewDetachedFromWindow(this) } }
+    @Suppress("UNCHECKED_CAST") fun <T: View> findViewById(id: Int): T? = if (id == 1) child as? T else null
+}''',
+    'android.widget': '''class TextView : android.view.View() {
+    var writes = 0
+    var text: CharSequence = ""
+        set(value) { field = value; writes++ }
     var selected = false
     var isSingleLine = false
     fun setTextIsSelectable(value: Boolean) { selected = value }
@@ -221,6 +261,7 @@ def main():
             (tmp / f'Adapter{i}.kt').write_text(f'package {package}\n{source}\n', encoding='utf-8')
         run(compiler, *tmp.glob('*.kt'), HERE / 'AppHooksTest.kt', HERE / 'BatteryTemperatureTest.kt',
             HERE / 'MoreBatteryInfoTest.kt', HERE / 'ChargeTemperatureUpdatesTest.kt',
+            HERE / 'BatteryTemperatureRowsTest.kt', SRC / 'rules/securitycenter/battery/BatteryTemperatureRows.kt',
             SRC / 'rules/securitycenter/battery/BatteryTemperature.kt',
             SRC / 'rules/securitycenter/battery/ChargeInfoRefresh.kt',
             SRC / 'rules/securitycenter/battery/ChargeTemperatureUpdates.kt',

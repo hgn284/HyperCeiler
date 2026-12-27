@@ -128,7 +128,9 @@ def lifecycle_fixture(tmp):
     readings = readings.replace("// PRODUCTION_CONSTANTS", "\n".join(
         line for line in detail.splitlines() if "const val UNIT_" in line or "const val PROP_POWER_SUPPLY_" in line))
     readings = readings.replace("// PRODUCTION_READINGS",
-                                section(detail, "private fun readCustomTemperature(", "\n    }\n\n    private object ViewHelper"))
+                                section(detail, "private fun normalizeTemperature(", "private fun readSingleTempFile(") +
+                                section(detail, "private fun readBatteryTemperature(", "private fun readShellTemperature(") +
+                                section(detail, "fun completeReadings(", "\n    }\n\n    private object ViewHelper"))
     (tmp / "DetailReadings.kt").write_text(readings, encoding="utf-8")
 
     typography = (HERE / "DetailTypography.kt.in").read_text(encoding="utf-8")

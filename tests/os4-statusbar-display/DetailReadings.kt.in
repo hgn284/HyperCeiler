@@ -13,12 +13,16 @@ private object Metrics {
     // PRODUCTION_CONSTANTS
     private val cpuThermalZonePaths = listOf(42f, 45f)
     private val gpuThermalZonePaths = listOf(40f)
-    private fun readBatteryTemperature(props: Properties) = props.getProperty(PROP_POWER_SUPPLY_TEMP).toFloat() / 10
+    private const val BATTERY_TEMP_PATH = "battery"
+    var liveFormatting = true
     private fun readMaxTempFromPaths(paths: List<Float>) = paths.maxOrNull()
     private fun readShellTemperature() = 37f
-    private fun readSingleTempFile(path: String) = when (path) {
+    var sensorReads = 0
+    fun convert(raw: Float, battery: Boolean) = normalizeTemperature(raw, battery)
+    private fun readSingleTempFile(path: String) = when (path.also { sensorReads++ }) {
         BatteryDetailStyle.BOARD_SENSOR_TEMP_PATH -> 37f
         "custom" -> 35.5f
+        BATTERY_TEMP_PATH -> 9.5f
         else -> null
     }
     // PRODUCTION_READINGS
@@ -53,6 +57,54 @@ fun checkReadings() {
         }
         check(format(old) == "35.5℃\n1.50A")
         check(format(snapshot()) == "33℃\n-1.50A")
+        val reads = Metrics.sensorReads
+        for ((mode, expected) in mapOf(2 to "-6.30W", 3 to "1.50A", 5 to "1.50A\n-6.30W")) {
+            check(format(old.copy(content = mode)) == expected)
+        }
+        check(format(old.copy(content = 5, hideUnit = 3, reverseOrder = true, singleRow = true)) == "-6.30 1.50")
+        check(Metrics.sensorReads == reads)
+        check(format(old.copy(content = 4)) == "35.5℃\n-6.30W")
+        check(Metrics.sensorReads == reads + 1)
+
+        val requested = mutableListOf<String>()
+        fun fill(source: Properties?, style: BatteryDetailStyle) = Metrics.completeReadings(source, style) {
+            requested += it
+            mapOf("current_now" to "-1500000", "voltage_now" to "4100000", "status" to "Charging")[it]
+        }
+        val pair = initial.copy(content = 5)
+        val zero = Properties().apply { putAll(props); setProperty("POWER_SUPPLY_CURRENT_NOW", "0") }
+        check(fill(zero, pair) === zero && requested.isEmpty())
+        check(Metrics.buildBatteryInfoText(zero, pair) == "0mA\n0.00W")
+        val basic = checkNotNull(fill(null, initial.copy(content = 3)))
+        check(requested == listOf("current_now"))
+        check(Metrics.buildBatteryInfoText(basic, initial.copy(content = 3)) == "1.50A")
+        requested.clear()
+        val recovered = checkNotNull(fill(null, pair.copy(onlyInCharge = true)))
+        check(requested == listOf("current_now", "voltage_now", "status"))
+        check(recovered.getProperty("POWER_SUPPLY_STATUS") == "Charging")
+        check(Metrics.buildBatteryInfoText(recovered, pair) == "1.50A\n6.15W")
+        requested.clear()
+        val partial = Properties().apply { putAll(props); remove("POWER_SUPPLY_VOLTAGE_NOW") }
+        check(fill(partial, initial) === partial && requested.isEmpty())
+        check(fill(partial, pair) === partial && requested == listOf("voltage_now"))
+        check(Metrics.buildBatteryInfoText(partial, pair) == "-1.50A\n-6.15W")
+        check(Metrics.completeReadings(null, pair) { null } == null)
+        check(Metrics.completeReadings(null, pair) { "bad" } == null)
+        check(Metrics.completeReadings(null, pair) { if (it == "current_now") "0" else null } == null)
+        for (raw in listOf(-99, -1, 0, 1, 95, 99, 100, 415)) {
+            check(Metrics.convert(raw.toFloat(), true) == raw / 10f)
+        }
+        val cold = Properties().apply { putAll(zero); setProperty("POWER_SUPPLY_TEMP", "0") }
+        check(Metrics.buildBatteryInfoText(cold, initial) == "0℃\n0mA")
+        Metrics.liveFormatting = false
+        check(Metrics.buildBatteryInfoText(cold, initial) == "9.5℃\n0mA")
+        Metrics.liveFormatting = true
+        cold.remove("POWER_SUPPLY_TEMP")
+        check(Metrics.buildBatteryInfoText(cold, initial) == "9.5℃\n0mA")
+        check(Metrics.convert(38f, false) == 38f)
+        check(Metrics.convert(41500f, false) == 41.5f)
+        check(Metrics.convert(Float.NaN, true) == null)
+        println("PASS battery attribute fallback, zero load, hidden sensor isolation and cold temperatures")
     } finally {
         Locale.setDefault(locale)
     }

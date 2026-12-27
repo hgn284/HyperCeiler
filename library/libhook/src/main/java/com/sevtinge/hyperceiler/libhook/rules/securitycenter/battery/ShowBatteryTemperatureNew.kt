@@ -94,6 +94,9 @@ object ShowBatteryTemperatureNew : BaseHook() {
             if (it.declaringClass.name == BatteryTemperature.CHARGE_FRAGMENT) {
                 runCatching { bindUpdates(it.declaringClass) }
                     .onFailure { error -> debugCallbackError("Temperature lifecycle", error) }
+            } else {
+                runCatching { bindBatteryTab(it.declaringClass) }
+                    .onFailure { error -> debugCallbackError("Battery tab lifecycle", error) }
             }
         }
         val legacy = legacyChargeMethod ?: return
@@ -101,6 +104,20 @@ object ShowBatteryTemperatureNew : BaseHook() {
             hookLabel(legacy, includeUnit = true)
         } catch (_: Throwable) {
             if (displayMethods.isEmpty()) oldBatteryTemperature()
+        }
+    }
+
+    private fun bindBatteryTab(fragment: Class<*>) {
+        val created = fragment.getDeclaredMethod("onViewCreated", View::class.java, Bundle::class.java)
+        if (Modifier.isStatic(created.modifiers) || created.returnType != Void.TYPE) return
+        val rows = BatteryTemperatureRows { debugCallbackError("Update battery tab temperature", it) }
+        registerHotReloadCleanup { rows.close() }
+        created.createHook {
+            after { param ->
+                if (param.hasThrowable || param.isSkipped) return@after
+                val root = param.args.firstOrNull() as? View ?: return@after
+                rows.afterViewCreated(root)
+            }
         }
     }
 
