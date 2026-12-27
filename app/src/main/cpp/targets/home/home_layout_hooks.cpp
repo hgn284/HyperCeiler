@@ -1825,7 +1825,9 @@ bool ensure_runtime_features(home_layout::FirstRenderInsets insets={},
     if(!length||length>kMaxLauncherImageBytes)return false;
     std::ifstream input(g_dart->path,std::ios::binary);
     if(!input){report_layout_image_failure("feature-container-open");return false;}
-    std::vector<std::byte> image(static_cast<size_t>(length));
+    // A short read returns below before the parser can see any unfilled byte.
+    auto storage=std::make_unique_for_overwrite<std::byte[]>(static_cast<size_t>(length));
+    const std::span<std::byte> image(storage.get(),static_cast<size_t>(length));
     input.seekg(static_cast<std::streamoff>(g_dart->view_begin));
     input.read(reinterpret_cast<char*>(image.data()),static_cast<std::streamsize>(image.size()));
     if(input.gcount()!=static_cast<std::streamsize>(image.size())){
@@ -5780,6 +5782,13 @@ static void publish_icon_dimensions() {
         &&hc_dock_icon_width_original&&hc_dock_icon_height_original),__ATOMIC_RELEASE);
 }
 
+static void publish_widget_scale() {
+    bool widget_ready=g_runtime_features.widget&& !g_runtime_features.widget->builders.empty();
+    if(widget_ready)for(size_t i=0;i<g_runtime_features.widget->builders.size();++i)
+        widget_ready&=nhk::slot_ready(g_slots[kWidgetScaleSlot+i])&&hc_widget_scale_originals[i];
+    __atomic_store_n(&hc_widget_scale_enabled,uint32_t(widget_ready),__ATOMIC_RELEASE);
+}
+
 size_t publish_hooks() {
     const bool infinite_ready=nhk::slot_ready(g_slots[kInfiniteSlotBase])&&nhk::slot_ready(g_slots[kInfiniteSlotBase+1])
         &&hc_infinite_originals[0]&&hc_infinite_originals[1]
@@ -5863,10 +5872,7 @@ void publish_indicator_dot_delta() {
     if(haptic_plan)for(size_t i=0;i<7;++i)if(haptic_plan->site_mask&(1u<<i))
         haptic_ready&=nhk::slot_ready(g_slots[kRecentsHapticSlotBase+i])&&hc_recentshaptic_originals[i];
     hc_recents_haptic_ready(haptic_ready);
-    bool widget_ready=g_runtime_features.widget&& !g_runtime_features.widget->builders.empty();
-    if(widget_ready)for(size_t i=0;i<g_runtime_features.widget->builders.size();++i)
-        widget_ready&=nhk::slot_ready(g_slots[kWidgetScaleSlot+i])&&hc_widget_scale_originals[i];
-    __atomic_store_n(&hc_widget_scale_enabled,uint32_t(widget_ready),__ATOMIC_RELEASE);
+    publish_widget_scale();
     __atomic_store_n(&hc_folder_icon_scale_enabled,uint32_t(nhk::slot_ready(g_slots[kFolderIconScaleSlot])
         &&hc_folder_icon_scale_original),__ATOMIC_RELEASE);
     __atomic_store_n(&hc_medium_folder_ready,uint32_t(nhk::slot_ready(g_slots[kMediumFolderSlotBase])
@@ -8607,8 +8613,8 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
         const auto ensure=[](std::span<const size_t> part){
             return nhk::ensure_slots_live(g_slots,slot_host(),part);
         };
-        // The hotseat can cache stock dimensions while widget builders are
-        // starting. Publish only the fully checked icon dimensions early.
+        // Both the hotseat and off-screen widgets can cache stock dimensions
+        // before progress overlays finish. Keep their readiness independent.
         if(scale==home_layout::EarlyScale::icon_and_widget && !workspace_end && !dock_end &&
            !margin_end && g_runtime_features.widget) {
             return home_layout::install_icon_widget_order(order,kIconRenderSlotBase,kProgressIconSlotBase,
@@ -8616,6 +8622,10 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
                     publish_icon_dimensions();
                     __android_log_print(ANDROID_LOG_INFO,kTag,"first-render icon dimensions ready=%u",
                         __atomic_load_n(&hc_icon_render_enabled,__ATOMIC_ACQUIRE));
+                },[]{
+                    publish_widget_scale();
+                    __android_log_print(ANDROID_LOG_INFO,kTag,"first-render widget dimensions ready=%u",
+                        __atomic_load_n(&hc_widget_scale_enabled,__ATOMIC_ACQUIRE));
                 });
         }
         return home_layout::install_first_order(order,workspace_end,dock_end,ensure,

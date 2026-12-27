@@ -117,7 +117,7 @@ inline std::optional<ProgressIconFeature> progress_icon_feature(const Code& code
         // ancestors are not additional targets; publish the shared endpoints.
         unsigned boxes=0;
         for(size_t i=0;i+4<f.words.size();++i)
-            if((f.words[i]&0xfc000000u)==0x94000000u&&f.words[i+1]==0xa9460740u
+            if(f.words[i+1]==0xa9460740u&&(f.words[i]&0xfc000000u)==0x94000000u
                 &&f.words[i+2]==0x91004000u&&f.words[i+3]==0xeb00003fu
                 &&(f.words[i+4]&0xff00001fu)==0x54000009u)++boxes;
         if(boxes!=2)continue;

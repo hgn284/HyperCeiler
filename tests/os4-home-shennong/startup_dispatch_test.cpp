@@ -12,33 +12,37 @@
 using namespace home_startup;
 
 static void check_first_render_safety() {
-    // A slow widget batch must not hold up complete desktop/dock dimensions.
+    // Present icon dimensions, then cached widgets, then progress overlays.
     // Failures stop the sequence. Incomplete or mixed orders stay unsplit.
     for (size_t builders : {1u, 23u, 25u, 64u}) {
         std::vector<size_t> slots{2,3,4,5,6,7,11,12,13,14};
         for (size_t i=0; i<builders; ++i) slots.push_back(20+i);
-        for (int fail : {0,1,2}) {
+        for (int fail : {0,1,2,3}) {
             std::vector<int> events;
             const bool result=home_layout::install_icon_widget_order(slots,2,11,20,builders,
                 [&](auto group) {
-                    const int phase=group.front()==2 ? 1 : 2;
-                    assert(group.data()==slots.data()+(phase==1 ? 0 : 10));
-                    assert(group.size()==(phase==1 ? 10 : builders));
+                    const int phase=group.front()==2 ? 1 : group.front()==20 ? 2 : 3;
+                    assert(group.data()==slots.data()+(phase==1 ? 0 : phase==2 ? 10 : 6));
+                    assert(group.size()==(phase==1 ? 6 : phase==2 ? builders : 4));
                     events.push_back(phase);
                     return phase!=fail;
-                },[&]{ events.push_back(3); });
+                },[&]{ events.push_back(4); },[&]{ events.push_back(5); });
             assert(result==(fail==0));
-            assert(events==(fail==1 ? std::vector<int>{1} : std::vector<int>{1,3,2}));
+            assert(events==(fail==1 ? std::vector<int>{1} : fail==2 ? std::vector<int>{1,4,2}
+                : std::vector<int>{1,4,2,5,3}));
         }
         auto unsplit=[&](const auto& input,size_t count) {
             int calls=0;
             assert(home_layout::install_icon_widget_order(input,2,11,20,count,
                 [&](auto part){++calls;return part.size()==input.size();},
-                []{assert(false);}));
+                []{assert(false);},[]{assert(false);}));
             assert(calls==1);
         };
         unsplit(slots,0);
         unsplit(slots,builders+1);
+        auto reordered=slots;
+        std::swap(reordered[6],reordered.back());
+        unsplit(reordered,builders);
         for (size_t i=0; i<slots.size(); ++i) {
             auto copy=slots;
             copy[i]=100;

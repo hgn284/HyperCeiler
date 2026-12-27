@@ -1833,6 +1833,12 @@ object BatteryDetailIndicator : BaseHook() {
             } else {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             }
+            // On OS4 the controller may fix the height to one icon even when
+            // it accepts WRAP_CONTENT for the width. Let the parent measure
+            // this custom label (including line spacing and top padding).
+            if (liveFormatting && fromController && lp.height > 0) {
+                lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+            }
             iconView.layoutParams = lp
 
             val childWidth = if (hasFixedWidth) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT
