@@ -14,16 +14,22 @@ using namespace home_startup;
 static void check_first_render_safety() {
     using State = home_layout::GuardStatus;
     for (bool worker : {false, true}) {
-        for (auto terminal : {State::blocked, State::published}) {
-            for (unsigned at = 0; at <= 5; ++at) {
-                unsigned sleeps = 0, reads = 0;
-                const bool live = home_layout::await_existing_guard(worker, [&] {
-                    ++reads;
-                    return sleeps < at ? State::installing : terminal;
-                }, [&] { ++sleeps; });
-                assert(live == (worker && at <= 4 && terminal == State::published));
-                assert(sleeps == (worker ? std::min(at, 4U) : 0U));
-                assert(reads == (worker ? sleeps + 1 : 0U));
+        for (auto initial : {State::blocked, State::installing, State::published}) {
+            for (auto terminal : {State::blocked, State::installing, State::published}) {
+                for (bool acquired : {false, true}) {
+                    unsigned waits = 0, reads = 0;
+                    const bool live = home_layout::await_existing_guard(worker, [&] {
+                        return ++reads == 1 ? initial : terminal;
+                    }, [&](auto budget) {
+                        ++waits;
+                        assert(budget == std::chrono::milliseconds(400));
+                        return acquired;
+                    });
+                    const bool join = worker && initial != State::blocked;
+                    assert(live == (join && acquired && terminal == State::published));
+                    assert(waits == unsigned(join));
+                    assert(reads == unsigned(worker) + unsigned(join && acquired));
+                }
             }
         }
     }

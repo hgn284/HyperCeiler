@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
+#include <chrono>
 #include <cstddef>
 #include <span>
 
 namespace home_layout {
-// The normal first-render probe never waits on the loader. A worker may
-// briefly join a concurrent installation, but may not start a second one.
+// A cold OS4 runtime inventory can finish hundreds of milliseconds after
+// discovery. Only the layout worker may wait once for the current owner.
+// Never wait on the loader or start a second installation on timeout.
 enum class GuardStatus { blocked, installing, published };
+inline constexpr std::chrono::milliseconds kGuardJoinBudget{400};
 
 template<class Read, class Wait>
 bool await_existing_guard(bool worker, Read read, Wait wait) {
-    if (!worker) return false;
-    for (unsigned retry = 0; ; ++retry) {
-        const auto state = read();
-        if (state != GuardStatus::installing) return state == GuardStatus::published;
-        if (retry == 4) return false;
-        wait();
-    }
+    if (!worker || read() == GuardStatus::blocked) return false;
+    // Publication can precede the owner's unlock. Recheck under the lock
+    // because the current generation may have been retired in the meantime.
+    return wait(kGuardJoinBudget) && read() == GuardStatus::published;
 }
 
 // Keep an existing first-render record intact, especially after a partially

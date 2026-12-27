@@ -8568,7 +8568,7 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
         |(__atomic_load_n(&hc_dart_columns_ready,__ATOMIC_ACQUIRE)<<6)
         |(__atomic_load_n(&hc_grid_autofit_ready,__ATOMIC_ACQUIRE)<<7);
     if(previous.exchange(state,std::memory_order_relaxed)!=state)
-        __android_log_print(ANDROID_LOG_INFO,kTag,"first-render bootstrap config=%d icons=%d dock_margin=%d drawer=%d folders=%d widget=%d grid=%u autofit=%u; single pass, no Binder or sleep",
+        __android_log_print(ANDROID_LOG_INFO,kTag,"first-render bootstrap config=%d icons=%d dock_margin=%d drawer=%d folders=%d widget=%d grid=%u autofit=%u; single pass, no Binder",
             have_config,__atomic_load_n(&hc_icon_render_enabled,__ATOMIC_ACQUIRE),knob.hook_armed,g_drawer_search_ready.load(std::memory_order_acquire),
             __atomic_load_n(&hc_folder_icon_scale_enabled,__ATOMIC_ACQUIRE),__atomic_load_n(&hc_widget_scale_enabled,__ATOMIC_ACQUIRE),
             __atomic_load_n(&hc_dart_columns_ready,__ATOMIC_ACQUIRE),__atomic_load_n(&hc_grid_autofit_ready,__ATOMIC_ACQUIRE));

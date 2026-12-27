@@ -1196,7 +1196,7 @@ std::atomic<uint32_t> madvise_guard_attempts{0};
 // The health and layout workers may both ask for protection. This mutex spans
 // that check and the protected-page table publication; without it, guard
 // maintenance could revoke state 1 after the check but before registration.
-std::mutex madvise_guard_mutex;
+std::timed_mutex madvise_guard_mutex;
 // Published before the GOT slot can reach the replacement; the hook reads it
 // with acquire semantics. Never cleared while a replacement may still be
 // reachable - clearing it would turn the runtime's own madvise into a failure.
@@ -2067,11 +2067,8 @@ bool home_madvise_prepare_first_render(bool worker) {
             using Status = home_layout::GuardStatus;
             const auto state = madvise_guard_state.load(std::memory_order_acquire);
             if (state == 3U) return Status::installing;
-            if (state != 1U) return Status::blocked;
-            if (!guard.try_lock()) return Status::installing;
-            return madvise_guard_state.load(std::memory_order_acquire) == 1U
-                ? Status::published : Status::blocked;
-        }, [] { pause_for(1000000L); });
+            return state == 1U ? Status::published : Status::blocked;
+        }, [&](auto budget) { return guard.try_lock_for(budget); });
     }
     if (madvise_guard_state.load(std::memory_order_acquire) == 1U) return true;
     maybe_install_madvise_guard_locked(true);
