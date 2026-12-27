@@ -24,6 +24,7 @@
 #include "home_recents_haptic_resolver.h"
 #include "home_hotseat_capacity_feature.h"
 #include "big_folder_probe.h"
+#include "folder_geometry_probe.h"
 
 using namespace home_layout::features;
 
@@ -377,6 +378,7 @@ int main(int argc, char** argv) {
     }
     if(capacity)check_capacity(code,*capacity,image);
     check("big_folder_size",geometry&&check_big_folder(geometry->fields,image));
+    check("folder_geometry",geometry&&check_folder_geometry(*geometry,image));
     if(geometry) {
         const auto position=dock_position_feature(code,grid);
         assert(position);

@@ -36,6 +36,11 @@ BIG_FOLDER = [
     "FolderIconGetxController.isInHotseat", "BigFolderCommonStrategy._calItemSizeByWidth",
     "BigFolderCommonStrategy._calItemSizeByHeight",
 ]
+FOLDER_GEOMETRY = [
+    "WidgetPositionUtil.getCellPosition", "FolderIconGetxController.calOriginPreviewIconLoc",
+    "GridController.currentConfig", "Inst|find", "WidgetPositionUtil.transformPointX",
+    "RxObjectMixin.value", "SwipeController.isRtl", "Offset.translate",
+]
 
 
 def symbol_input(image, scratch, runtime):
@@ -54,7 +59,8 @@ def symbol_input(image, scratch, runtime):
     symbols = scratch / "symbols.elf"
     symbols.write_bytes(lzma.decompress(image[debug[4]:debug[4]+debug[5]], memlimit=128 << 20))
     output = subprocess.check_output(["readelf", "-Ws", symbols], text=True)
-    names = ROOTS + ANIMATION + BIG_FOLDER + DOCK
+    runtime_roots = BIG_FOLDER + FOLDER_GEOMETRY
+    names = ROOTS + ANIMATION + runtime_roots + DOCK
     addresses, roots = set(), {}
     for row in output.splitlines():
         cells = row.split()
@@ -77,22 +83,23 @@ def symbol_input(image, scratch, runtime):
         rows.append(f"{va} {span} {va - text[3] + text[4]}")
     if not has_animation:
         rows.append("0")
-    for name in BIG_FOLDER + DOCK:
+    for name in runtime_roots + DOCK:
         va = roots[name]
         span = addresses[bisect_right(addresses, va)] - va
         rows.append(f"{va} {span} {va - text[3] + text[4]}")
     # An ELF name by itself is insufficient. Feed exactly the spans admitted
     # by the real registry and independently cross-check them with readelf.
-    start = len(rows) - len(DOCK) - len(BIG_FOLDER)
-    registered = subprocess.check_output([runtime, scratch / "libapp.so", *BIG_FOLDER, *ROOTS[:9]],
+    start = len(rows) - len(DOCK) - len(runtime_roots)
+    registered = subprocess.check_output([runtime, scratch / "libapp.so", *runtime_roots, *ROOTS[:9]],
                                          text=True).splitlines()
-    if registered[len(BIG_FOLDER):] != rows[:9]:
+    if registered[len(runtime_roots):] != rows[:9]:
         raise ValueError("Runtime folder title index disagrees with readelf")
-    registered = registered[:len(BIG_FOLDER)]
-    if rows[start:start+len(BIG_FOLDER)] != registered:
+    registered = registered[:len(runtime_roots)]
+    if rows[start:start+len(runtime_roots)] != registered:
         raise ValueError("Runtime symbol index disagrees with readelf")
-    rows[start:start+len(BIG_FOLDER)] = registered
-    print(f"big_folder_runtime_roots={len(registered)} cache_negative_controls=passed", flush=True)
+    rows[start:start+len(runtime_roots)] = registered
+    print(f"big_folder_runtime_roots={len(BIG_FOLDER)} folder_geometry_runtime_roots={len(FOLDER_GEOMETRY)} "
+          "cache_negative_controls=passed", flush=True)
     return "\n".join(rows) + "\n"
 
 
@@ -132,7 +139,7 @@ def main(apks):
             matches = {k: v for row in result.stdout.splitlines() if "=" in row
                        for k, v in [row.split("=", 1)] if v in {"matched", "unresolved"}}
             gaps = {k for k, v in matches.items() if v == "unresolved"}
-            failed |= result.returncode != 0 or len(matches) != 31 or bool(gaps)
+            failed |= result.returncode != 0 or len(matches) != 32 or bool(gaps)
         return int(failed)
 
 

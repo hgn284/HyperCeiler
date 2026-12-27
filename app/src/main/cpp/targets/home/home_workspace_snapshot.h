@@ -21,6 +21,29 @@ struct WorkspaceRenderSnapshot {
         double top = 0;
     } previews[8]{};
     Preview drops[8]{};
+    // The extracted-padding layout has a Dart call between the scalar
+    // producers and the origin sum. Never use its outgoing argument slot.
+    struct FolderInset {
+        uintptr_t frame=0;
+        bool preview=false;
+        double side=0,top=0;
+    } folder_insets[8]{};
+    bool hold_folder(uintptr_t frame,bool preview,double side,double top) {
+        FolderInset* free=nullptr;
+        for(auto& entry:folder_insets) {
+            if(entry.frame==frame){free=&entry;break;}
+            if(!entry.frame)free=&entry;
+        }
+        if(!free||!frame)return false;
+        *free={frame,preview,side,top};
+        return true;
+    }
+    FolderInset take_folder(uintptr_t frame,bool preview) {
+        for(auto& entry:folder_insets)if(entry.frame==frame&&entry.preview==preview) {
+            const auto value=entry;entry={};return value;
+        }
+        return {};
+    }
     unsigned next_layout = 0, next_preview = 0, next_drop = 0;
     mutable uint64_t hits = 0, misses = 0;
     uint32_t logged_hits = 0;

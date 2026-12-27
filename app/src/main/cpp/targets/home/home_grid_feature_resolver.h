@@ -59,6 +59,49 @@ struct GridGeometryFeature {
     std::array<uint32_t,3> patches{},sizes{};
     DropGeometryContract landing{};
 };
+// Use the exact same currentConfig, Rx.value and proven padding getter as
+// the workspace landing. The new profile is unreachable without that proof.
+template<class Read>
+inline bool folder_geometry_from_roots(const uint32_t va[8],const std::array<home_dynamic::Body,8>& bodies,
+    const GridGeometryFeature& grid,FolderGeometryContract& contract,Read read) {
+    FolderGeometryCalls calls{va[2],va[3],va[4],va[5],va[6]};
+    const auto& config=bodies[2];
+    if(config.size()<5||!home_dynamic::ux(config[3],26,0)||!home_dynamic::ux(config[4],0,0))return false;
+    calls.table_word=config[3];calls.singleton_word=config[4];
+    if(grid.landing.padding_getter) {
+        if(!grid.landing.padding_target||grid.current!=calls.config||grid.rx!=calls.rx||config.size()!=25
+            ||!dart_call_to(config[18],calls.config+18*4,calls.find)
+            ||!dart_call_to(config[21],calls.config+21*4,calls.rx))return false;
+        calls.padding=grid.landing.padding_target;
+        calls.config_rx_word=config[19];
+        // The original lookup was inlined twice per owner, immediately
+        // before each stride load. Prove the entire lookup including the
+        // pool, singleton, init helper and relocated Find and Rx calls.
+        for(unsigned i=0;i<2;++i) {
+            const Function owner{va[i],bodies[i]};
+            unsigned width=0,height=0;
+            for(size_t j=1;j<bodies[i].size();++j) {
+                const auto word=bodies[i][j];
+                if(!home_dynamic::ldd(word,0,0))continue;
+                if(!scalar_config_read(owner,j-1,calls.config,config))continue;
+                if(home_dynamic::imm9(word)==grid.fields.cell_width)++width;
+                if(home_dynamic::imm9(word)==grid.fields.cell_height)++height;
+            }
+            if(width!=1||height!=1)return false;
+        }
+    }
+    // Offset.translate's original allocator must feed both payload stores.
+    unsigned hits=0;
+    const auto& translate=bodies[7];
+    for(size_t i=0;i+5<translate.size();++i)if(dart_is_bl(translate[i])
+        &&translate[i+1]==0xfc5f03a0&&translate[i+2]==0xfc007000
+        &&translate[i+3]==0xfc5f83a0&&translate[i+4]==0xfc00f000){
+        if(!folder_call_target(translate[i],va[7]+uint32_t(i*4),calls.offset))return false;
+        ++hits;}
+    if(hits!=1)return false;
+    const std::array<home_dynamic::Body,2> consumers={bodies[0],bodies[1]};
+    return folder_geometry_contract(consumers,va,grid.fields,calls,contract,read);
+}
 // A local cell-centre helper has the same stride arithmetic as global drop
 // landing. Prove the returned coordinate also traverses the original pair of
 // projective matrix/Offset transforms. Neither body size nor a symbol is identity.

@@ -432,7 +432,7 @@ uint64_t hc_layout_folder_hits[5]{};
 void *hc_layout_folder_original[5]{};
 uint8_t hc_layout_dock_horizontal_enabled = 0;
 uint32_t hc_layout_folder_enabled = 0;
-void hc_layout_folder_body(uintptr_t frame, uint64_t heap, uintptr_t saved, unsigned kind);
+void hc_layout_folder_body(uintptr_t frame, uint64_t heap, uintptr_t saved, unsigned kind, uintptr_t thread);
 void hc_layout_drop_0_entry();
 void hc_layout_drop_1_entry();
 uintptr_t hc_layout_drop_resume[2]{};
@@ -3523,25 +3523,12 @@ void bind_folder_geometry() {
     for(unsigned i=0;i<8;++i){uint32_t size=0,span=0;
         if(!home_layout_engine::HomeLayoutEngineFindSymbol(names[i],&va[i],&size)
             ||!dartscan::function_span(va[i],&span)||!dart_function_words(va[i],span,bodies[i]))return;}
+    if(!g_runtime_features.geometry)return;
+    const auto& grid=*g_runtime_features.geometry;
+    if(home_layout::features::grid_field_identity(grid.fields)!=home_layout::features::grid_field_identity(g_grid_field))return;
     g_folder_geometry_checked=true;
-    home_layout::FolderGeometryCalls calls{va[2],va[3],va[4],va[5],va[6]};
-    // Read-only root for thread-table/singleton ownership; no lazy Dart call is made.
-    if(bodies[2].size()<5||(bodies[2][3]&0xffc003ffu)!=0xf9400340u
-        ||(bodies[2][4]&0xffc003ffu)!=0xf9400000u)return;
-    calls.table_word=bodies[2][3];calls.singleton_word=bodies[2][4];
-    // Offset.translate's actual original allocator must feed both payload stores.
-    // Do not copy numeric runtime-stub VAs from an inspected build.
-    unsigned allocator_hits=0;
-    const auto& translate=bodies[7];
-    for(size_t i=0;i+5<translate.size();++i)if(home_layout::dart_is_bl(translate[i])
-        &&translate[i+1]==0xfc5f03a0&&translate[i+2]==0xfc007000
-        &&translate[i+3]==0xfc5f83a0&&translate[i+4]==0xfc00f000){
-        if(!home_layout::folder_call_target(translate[i],va[7]+uint32_t(i*4),calls.offset))return;
-        ++allocator_hits;}
-    if(allocator_hits!=1)return;
     home_layout::FolderGeometryContract contract;
-    const std::array<std::vector<uint32_t>,2> consumers={bodies[0],bodies[1]};
-    if(!home_layout::folder_geometry_contract(consumers,va,g_grid_field,calls,contract,
+    if(!home_layout::features::folder_geometry_from_roots(va,bodies,grid,contract,
         [](uint32_t address,size_t count,std::vector<uint32_t>& out){return dart_words(address,count,out);})){
         layout_contract_declined(6,20,"geometry instruction/branch/callee profile or frame role aliases changed");return;
     }
@@ -7726,14 +7713,14 @@ extern "C" void hc_big_folder_size_body(uintptr_t frame,uint64_t heap,uintptr_t 
 }
 
 extern "C" void hc_layout_folder_body(uintptr_t frame, uint64_t heap, uintptr_t saved,
-    unsigned kind) {
+    unsigned kind, uintptr_t thread) {
     const bool ready = __atomic_load_n(&hc_layout_folder_enabled, __ATOMIC_ACQUIRE) != 0;
     const int top = ready ? g_knobs[2].delta_dp.load(std::memory_order_relaxed) : 0;
     const int bottom = ready ? g_knobs[3].delta_dp.load(std::memory_order_relaxed) : 0;
     const int side = ready ? g_knobs[4].delta_dp.load(std::memory_order_relaxed) : 0;
     const uint64_t hits_before = rendered_workspace.hits;
     const bool valid = home_layout::folder_geometry_body(frame, heap, saved, kind, top, bottom, side,
-        &rendered_workspace, &g_grid_field,&g_folder_geometry_contract);
+        &rendered_workspace, &g_grid_field,&g_folder_geometry_contract,thread);
     const bool render_hit = rendered_workspace.hits != hits_before;
     const uint64_t count = __atomic_fetch_add(&hc_layout_folder_hits[kind], uint64_t{1}, __ATOMIC_RELAXED);
     if (count < 4 || (render_hit && !(rendered_workspace.logged_hits & (1u << kind)))) {

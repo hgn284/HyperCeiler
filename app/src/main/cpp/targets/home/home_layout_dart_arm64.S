@@ -971,6 +971,7 @@ workspace_layout_splice hc_layout_hotseat_horizontal_entry, WorkspaceSide, 2
     mov x1, x28
     mov x2, sp
     mov x3, #\kind
+    mov x4, x26 // Original Dart Thread for the extracted-padding table reload.
     bl hc_layout_folder_body
     ldp q0, q1, [sp, #160]
     ldp q2, q3, [sp, #192]

@@ -26,6 +26,7 @@ struct DropGeometryContract {
     uint32_t site[2]{};
     int32_t receiver=0,column=0,row=0,width=0,height=0;
     bool padding_getter=false;
+    uint32_t padding_target=0;
 };
 inline bool drop_padding_site(const home_dynamic::Body& b,size_t i) {
     using namespace home_dynamic;
@@ -53,7 +54,7 @@ inline bool drop_geometry_contract(const home_dynamic::Body& b,uint32_t va,uint3
     for(size_t i=1;i+9<b.size();++i){uint32_t to=0;
         if(padding&&drop_padding_site(b,i)&&target(b[i-1],va+(i-1)*4,to)&&to==padding
             &&imm9(b[i])==f.column&&imm9(b[i+2])==f.width) {
-            f.site[0]=i*4;f.padding_getter=true;++sites[0];
+            f.site[0]=i*4;f.padding_getter=true;f.padding_target=padding;++sites[0];
         }
         if(!padding&&target(b[i-1],va+(i-1)*4,to)&&to==config&&ldw(b[i],0,1)&&imm9(b[i])==fields.origin
             &&b[i+1]==0x8b1c8021u&&b[i+2]==0xfc407020u
