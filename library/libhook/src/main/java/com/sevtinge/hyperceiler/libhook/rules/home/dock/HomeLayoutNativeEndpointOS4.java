@@ -1090,7 +1090,14 @@ public final class HomeLayoutNativeEndpointOS4 {
             reply.writeInt(apkLayout ? 0 : layout.knobDeltaDp()[i]);
         }
         reply.writeInt(TWEAK_COUNT);
-        for (int valuePart : layout.tweaks()) reply.writeInt(valuePart);
+        // The APK scales final icon dimensions. Older companions also scale
+        // shared grid calculations, changing widget and folder sizes even
+        // at 100%. Leave their enable bit clear without mutating the full
+        // layout snapshot or changing the fixed HCS1..4 wire format.
+        final int[] tweaks = layout.tweaks();
+        for (int i = 0; i < tweaks.length; ++i) {
+            reply.writeInt(i == ICON_SCALE_ENABLED ? 0 : tweaks[i]);
+        }
         if (includeBack || includeShortcut || includeShortcutActions) {
             final boolean authorized = value.available() == 1 && value.flags() != 0;
             reply.writeInt(authorized ? layout.backGesture()[0] : 0);
@@ -1307,10 +1314,10 @@ public final class HomeLayoutNativeEndpointOS4 {
         tweaks[5] = readIntInRange(values, "home_layout_fold_major", 8, 5);
         tweaks[6] = readIntInRange(values, "home_layout_fold_minor", 5, 6);
         tweaks[7] = readBoolean(values, "home_layout_fold_grid_enable", false) ? 1 : 0;
-        /* Default level 70 = the page's "system default size" level; must match the SeekBar's
-         * android:defaultValue and the native kIconScaleCodeDefault (both 0x66 for this level). */
-        tweaks[8] = iconScaleCodeFor(readInt(values, "home_layout_icon_scale", 70));
-        tweaks[9] = readBit(values, "home_layout_icon_scale_enable");
+        // The render multiplier is relative to the current system icon size.
+        // Preserve explicit saved levels, including the previous default of 70.
+        tweaks[8] = iconScaleCodeFor(readInt(values, "home_layout_icon_scale", 100));
+        tweaks[ICON_SCALE_ENABLED] = readBit(values, "home_layout_icon_scale_enable");
         tweaks[10] = readBit(values, "home_layout_recents_hide_clear");
         tweaks[11] = readBit(values, "home_layout_recents_no_clear");
         /* Two fully independent animation controls, each with its own gate and duration ratio.
@@ -1479,6 +1486,7 @@ public final class HomeLayoutNativeEndpointOS4 {
 
     /** Number of code-patch feature values, in the order the native side reads them. */
     static final int TWEAK_COUNT = 17;
+    private static final int ICON_SCALE_ENABLED = 9;
     /** Accepted range per entry, so a bad value is refused here rather than applied to the launcher. */
     private static final int[] TWEAK_MIN = {1, 0, 2, 2, 0, 2, 2, 0, 0, 0, 0, 0, 0, 30, 0, 30, 0};
     private static final int[] TWEAK_MAX = {16, 1, 16, 16, 1, 16, 16, 1, 0xFF, 1, 1, 1, 1, 200, 1, 200, 1};
@@ -1490,13 +1498,13 @@ public final class HomeLayoutNativeEndpointOS4 {
      * nibble carries the mantissa bits.
      *
      * <p>Note that only 80 codes are legal, and inside the settings page's 60..140 window they
-     * collapse to just 19 distinct footprints - 62.5, 65.625, 68.75, 71.875, 75, ... on a 3.125
+     * collapse to 20 distinct footprints - 59.375, 62.5, 65.625, 68.75, 71.875, 75, ... on a 3.125
      * step up to 100 and a 6.25 step above it (the exponent boundary). The slider was narrowed to a
      * 1% step so the value can be <i>set</i> at that granularity, but the launcher quantises it back
      * to the code: several adjacent percentages resolve to the same code and therefore render
      * identically. Do not "fix" a reported "it does not change" by widening the step again - the
      * quantisation is the launcher's, not the page's. Anything that wants a visible per-detent
-     * change has to snap the slider to one of these 19 values instead.
+     * change has to snap the slider to one of these values instead.
      */
     private static int iconScaleCodeFor(int percent) {
         final double wanted = percent / 100.0d;

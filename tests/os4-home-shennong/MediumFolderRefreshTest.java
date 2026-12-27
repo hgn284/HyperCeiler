@@ -62,8 +62,8 @@ public final class MediumFolderRefreshTest {
 
     private static void checkCompanionRoutes() {
         int[] enabled = {1, 1, 1, 1, 1, 1, 1, 1};
-        int[] tweaks = new int[HomeLayoutNativeEndpointOS4.TWEAK_COUNT];
-        tweaks[0] = 1;
+        int[] tweaks = {3, 0, 8, 5, 0, 8, 5, 0, 0x6a, 1, 1, 0, 1, 110, 1, 120, 1};
+        if (tweaks.length != HomeLayoutNativeEndpointOS4.TWEAK_COUNT) throw new AssertionError();
         for (int version = 1; version <= 4; ++version) for (int bottom : new int[]{0, 40}) {
             int[] deltas = {bottom, 4, 12, 18, 8, 2, 1, 1};
             var layout = new HomeLayoutNativeEndpointOS4.Snapshot(
@@ -85,8 +85,12 @@ public final class MediumFolderRefreshTest {
                         throw new AssertionError("Unexpected companion control " + i);
                 }
                 if (reply.readInt() != tweaks.length) throw new AssertionError("Missing tweak count");
-                for (int t : tweaks) if (reply.readInt() != t) throw new AssertionError("Changed tweak");
+                for (int i = 0; i < tweaks.length; ++i) {
+                    if (reply.readInt() != (i == 9 ? 0 : tweaks[i]))
+                        throw new AssertionError("Unexpected companion tweak " + i);
+                }
                 if (reply.dataAvail() != (version == 1 ? 0 : 8)
+                    || !Arrays.equals(value.layout().tweaks(), tweaks) || tweaks[9] != 1
                     || !Arrays.equals(value.layout().knobEnabled(), enabled)
                     || !Arrays.equals(value.layout().knobDeltaDp(), deltas))
                     throw new AssertionError("Changed trailer or local snapshot");
@@ -94,11 +98,28 @@ public final class MediumFolderRefreshTest {
                 reply.recycle();
             }
         }
-        System.out.println("PASS HCS1..4 companion layout routing including enabled zero-delta dock");
+        System.out.println("PASS HCS1..4 icon isolation and enabled zero-delta dock routing");
+    }
+
+    private static void checkIconScale() {
+        int[][] expected = {{-1, 0x70}, {60, 0x63}, {70, 0x66}, {80, 0x6a},
+            {100, 0x70}, {120, 0x73}, {140, 0x76}};
+        for (boolean on : new boolean[]{false, true}) for (int[] row : expected) {
+            var prefs = new HashMap<String, Object>();
+            prefs.put("prefs_key_home_layout_icon_scale_enable", on);
+            if (row[0] >= 0) prefs.put("prefs_key_home_layout_icon_scale", row[0]);
+            try (var cursor = HomeLayoutPrefsSnapshot.cursorValues(prefs)) {
+                var layout = HomeLayoutNativeEndpointOS4.readLocalSnapshot(null, cursor).layout();
+                if (layout.tweaks()[8] != row[1] || layout.tweaks()[9] != (on ? 1 : 0))
+                    throw new AssertionError("Icon scale lost in full layout for " + row[0]);
+            }
+        }
+        System.out.println("PASS 14 full layout icon scales including absent and explicit legacy levels");
     }
 
     public static void main(String[] args) throws Exception {
         checkCompanionRoutes();
+        checkIconScale();
         checkWorkspace();
         String dock = HomeLayoutPrefsSnapshot.DOCK_HORIZONTAL_KEY;
         String workspace = "home_layout_workspace_padding_horizontal";
