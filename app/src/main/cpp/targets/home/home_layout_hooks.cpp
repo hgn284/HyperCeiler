@@ -8479,6 +8479,15 @@ void prime_home_layout_first_render_locked() {
         for(size_t i=kGridAutofitSlotBase;i<kGridAutofitSlotBase+2;++i)
             if(g_slots[i].address)order.push_back(i);
     }
+    // The workspace may be laid out while optional icon and folder hooks
+    // are still being installed. Keep grid persistence guards first and
+    // only admit the workspace pair together.
+    size_t workspace_end=0;
+    if(workspace_requested&&g_slots[kKnobHookSlotBase+2].address&&g_slots[kKnobHookSlotBase+3].address){
+        order.push_back(kKnobHookSlotBase+2);
+        order.push_back(kKnobHookSlotBase+3);
+        workspace_end=order.size();
+    }
     for(size_t i:{kKnobHookSlotBase+6,kKnobHookSlotBase+7,kIndicatorDotSlot})
         if(g_slots[i].address)order.push_back(i);
     // Only requested scale families need installation before dimensions cache.
@@ -8502,16 +8511,29 @@ void prime_home_layout_first_render_locked() {
     if(g_slots[kTitleCustomSlot].address)order.push_back(kTitleCustomSlot);
     if(g_slots[kCustomTitleDrawerSlot].address)order.push_back(kCustomTitleDrawerSlot);
     if(knob.hook_address)order.push_back(kKnobHookSlotBase);
-    if(workspace_requested)for(size_t i=2;i<=3;++i)
-        if(g_slots[kKnobHookSlotBase+i].address)order.push_back(kKnobHookSlotBase+i);
     for(size_t i=kDrawerSearchSlot;i<kDrawerSearchSlot+2;++i)if(g_slots[i].address)order.push_back(i);
+    // Reject overlaps across the *whole* order before installing either
+    // segment. Retain the original per-slot ownership and recovery checks.
+    auto install_first_render=[&] {
+        if(!nhk::valid_slot_order(g_slots,order))return false;
+        const std::span<const size_t> slots(order);
+        if(workspace_end){
+            if(!nhk::ensure_slots_live(g_slots,slot_host(),slots.first(workspace_end)))return false;
+            for(size_t i=2;i<=3;++i)
+                g_knobs[i].hook_armed=nhk::slot_ready(g_slots[kKnobHookSlotBase+i]);
+            (void)publish_hooks();
+            __android_log_print(ANDROID_LOG_INFO,kTag,"first-render workspace pair ready=%d",
+                int(g_knobs[2].hook_armed&&g_knobs[3].hook_armed));
+        }
+        return nhk::ensure_slots_live(g_slots,slot_host(),slots.subspan(workspace_end));
+    };
 #ifdef HYPERCEILER_DOCK_NATIVE_MOTION
     const bool guard_ready=order.empty()||home_madvise_prepare_first_render();
     const bool order_valid=nhk::valid_slot_order(g_slots,order);
-    const bool installed=guard_ready&&!order.empty()&&nhk::ensure_slots_live(g_slots,slot_host(),order);
+    const bool installed=guard_ready&&!order.empty()&&install_first_render();
     __android_log_print(ANDROID_LOG_INFO,kTag,"first-render bank slots=%zu valid=%d guard=%d installed=%d",order.size(),order_valid,guard_ready,installed);
 #else
-    if(!order.empty())(void)nhk::ensure_slots_live(g_slots,slot_host(),order);
+    if(!order.empty())(void)install_first_render();
 #endif
     knob.hook_armed=nhk::slot_ready(g_slots[kKnobHookSlotBase]);
     for(size_t i=2;i<=3;++i)g_knobs[i].hook_armed=nhk::slot_ready(g_slots[kKnobHookSlotBase+i]);
