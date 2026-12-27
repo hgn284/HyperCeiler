@@ -3,6 +3,7 @@
 #include "home_feature_code.h"
 #include "home_grid_autofit.h"
 #include "home_drop_geometry.h"
+#include "home_scalar_feature_resolver.h"
 #include <optional>
 
 namespace home_layout::features {
@@ -151,6 +152,33 @@ inline bool geometry_frame_safe(const Function& f,const home_dynamic::GeometryFr
     }
     return true;
 }
+// 8.01.03.343 extracts padding into a getter. Require the entire config
+// producer (including relocated calls), followed only by the old three
+// origin loads and the original frame exit. Thus X0 still holds GridInfo.
+inline bool grid_padding_getter(const Code& code,const Function& drop,uint32_t current,
+    uint32_t& padding,int32_t& origin) {
+    using namespace home_dynamic;
+    Body root;
+    if(!code.supports_padding_getter()||!code.body(current,root)||root.size()!=25
+        ||!runtime_contract::epilogue(root,22))return false;
+    unsigned hits=0;
+    for(size_t i=1;i+5<drop.words.size();++i) {
+        const auto& b=drop.words;
+        // Do not hide multiple competing inline origin loads behind a getter.
+        if(ldw(b[i],0,1)&&field(imm9(b[i]))&&b[i+1]==0x8b1c8021u&&b[i+2]==0xfc407020u)return false;
+        if(!drop_padding_site(b,i))continue;
+        uint32_t target_va=0;Body body;
+        if(!target(b[i-1],drop.va+uint32_t((i-1)*4),target_va)||!code.body(target_va,body)
+            ||body.size()!=28||!ldw(body[22],0,1)||!field(imm9(body[22]))
+            ||body[23]!=0x8b1c8021u||body[24]!=0xfc407020u||!runtime_contract::epilogue(body,25))return false;
+        const Function getter{target_va,body};
+        for(size_t j=0;j<22;++j)if(!scalar_body_word(getter,j,current,root,j))return false;
+        const std::array<size_t,1> returns{24};
+        if(!passes_return_points(body,returns))return false;
+        origin=imm9(body[22]);padding=target_va;++hits;
+    }
+    return hits==1;
+}
 // The same current-config return must supply counts, both raw strides and the
 // drag origin. The occupied delegate then correlates those strides with item
 // indices; its hotseat consumer must use that SAME column index. Names are not
@@ -169,8 +197,12 @@ inline std::optional<GridGeometryFeature> grid_geometry_feature(const Code& code
         if(workspace_frame(b,true,frame,patch)&&geometry_frame_safe(f,frame,patch))occupied.push_back({&f,frame,patch});
         if(hotseat_frame(b,frame,patch)&&geometry_frame_safe(f,frame,patch))hotseats.push_back({&f,frame,patch});
         int32_t receiver=0,column=0,row=0;
-        if(receiver_slot(b,1,receiver)&&receiver_slot(b,2,column)&&receiver_slot(b,3,row)
-            &&read_grid_field_offsets(b).origin>0)drops.push_back(&f);
+        if(receiver_slot(b,1,receiver)&&receiver_slot(b,2,column)&&receiver_slot(b,3,row)) {
+            bool candidate=read_grid_field_offsets(b).origin>0;
+            if(!candidate&&code.supports_padding_getter())
+                for(size_t i=1;i+5<b.size()&&!candidate;++i)candidate=drop_padding_site(b,i);
+            if(candidate)drops.push_back(&f);
+        }
         for(size_t i=0;i+4<b.size();++i) {
             uint32_t current=0;
             if(!target(b[i],f.va+uint32_t(i*4),current)||!ldx(b[i+1],0,1)
@@ -189,8 +221,10 @@ inline std::optional<GridGeometryFeature> grid_geometry_feature(const Code& code
             for(const auto& count:counts)for(const auto* drop:drops) {
                 auto fields=indices;fields.columns=count.fields.columns;fields.rows=count.fields.rows;
                 fields.origin=read_grid_field_offsets(drop->words).origin;
+                uint32_t padding=0;
+                if(fields.origin<=0&&!grid_padding_getter(code,*drop,count.current,padding,fields.origin))continue;
                 Body current_body;if(!fields.usable()||!code.body(count.current,current_body))continue;
-                unsigned origins=0;
+                unsigned origins=padding?1:0;
                 for(size_t i=0;i+3<drop->words.size();++i) {
                     uint32_t to=0;
                     if(target(drop->words[i],drop->va+uint32_t(i*4),to)&&to==count.current
@@ -205,7 +239,7 @@ inline std::optional<GridGeometryFeature> grid_geometry_feature(const Code& code
                         ||b[i+5]!=0x1e610802u)continue;
                     if(!grid_config_source(code,count.current,rx))continue;
                     DropGeometryContract landing;
-                    if(!drop_geometry_contract(b,drop->va,count.current,rx,fields,landing)
+                    if(!drop_geometry_contract(b,drop->va,count.current,rx,fields,landing,padding)
                         ||!global_landing_consumer(code,*drop,landing))continue;
                     GridGeometryFeature next;next.current=count.current;next.rx=rx;
                     next.cell=cell.fn->va;next.occupied=item.fn->va;next.drop=drop->va;next.counts=count.fn->va;

@@ -1,0 +1,102 @@
+"""Run from the source checkout with python3 tests/os4-home-shennong/check_launcher.py <com.miui.home.apk>."""
+from bisect import bisect_right
+import hashlib
+import lzma
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+HERE = Path(__file__).resolve().parent
+CPP = HERE.parents[1] / "app/src/main/cpp"
+KNOWN_GAPS = {
+    "83b9b818ca00f896edffee283e77cf2ec165e1e86b95b50922475a1f2235e3d0":
+        {"dock_capacity"},
+    "a37339e922e0dbebda37d0e10aba599bdec449a0bb8d170305b6cb7d5cfec992": set(),
+}
+ROOTS = [
+    "AndroidAttributeUtils.convertTextAlignment",
+    "_FlutterTextViewState._resolveEffectiveTextAlign",
+    "AndroidAttributeUtils.convertGravity",
+    "Container.build",
+    "Container._paddingIncludingDecoration",
+    "_encodeParagraphStyle",
+    "FolderHeaderWidget._buildEditor",
+    "FolderHeaderWidget._buildText",
+    "FolderHeaderWidget._textStyle",
+]
+
+
+def symbol_input(image, scratch):
+    # The launcher ships a compressed mini-symbol table. Use the next function,
+    # including anonymous code between symbols, exactly as SymbolIndex::SpanFrom.
+    if image[:6] != b"\x7fELF\x02\x01":
+        raise ValueError("Expected a little endian 64-bit ELF")
+    shoff = struct.unpack_from("<Q", image, 40)[0]
+    entsize, count, names = struct.unpack_from("<HHH", image, 58)
+    sections = [struct.unpack_from("<IIQQQQIIQQ", image, shoff + i * entsize)
+                for i in range(count)]
+    strings = sections[names][4]
+    by_name = {image[strings + s[0]:strings + s[0] + 32].split(b"\0", 1)[0]: s
+               for s in sections}
+    debug, text = by_name[b".gnu_debugdata"], by_name[b".text"]
+    symbols = scratch / "symbols.elf"
+    symbols.write_bytes(lzma.decompress(image[debug[4]:debug[4]+debug[5]], memlimit=128 << 20))
+    output = subprocess.check_output(["readelf", "-Ws", symbols], text=True)
+    addresses, roots = set(), {}
+    for row in output.splitlines():
+        cells = row.split()
+        if len(cells) < 8 or cells[3] != "FUNC":
+            continue
+        va = int(cells[1], 16)
+        if not text[3] <= va < text[3] + text[5]:
+            continue
+        addresses.add(va)
+        if cells[7] in ROOTS and roots.setdefault(cells[7], va) != va:
+            raise ValueError(f"Ambiguous root: {cells[7]}")
+    addresses = sorted(addresses)
+    rows = []
+    for name in ROOTS:
+        va = roots[name]
+        span = addresses[bisect_right(addresses, va)] - va
+        rows.append(f"{va} {span} {va - text[3] + text[4]}")
+    return "\n".join(rows) + "\n"
+
+
+def main(apks):
+    if not apks:
+        raise SystemExit(__doc__)
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch = Path(tmp)
+        so = scratch / "libapp.so"
+        probe = scratch / "probe"
+        dispatch = scratch / "startup_dispatch_test"
+        compiler = [os.environ.get("CXX", "g++"), "-std=c++20", "-O1",
+                    "-I", CPP, "-I", CPP / "targets/home"]
+        subprocess.run([*compiler, HERE / "layout_probe.cpp", "-o", probe], check=True)
+        subprocess.run([*compiler, "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
+                        HERE / "startup_dispatch_test.cpp", "-o", dispatch], check=True)
+        failed = False
+        for apk in apks:
+            with zipfile.ZipFile(apk) as archive:
+                image = archive.read("lib/arm64-v8a/libapp.so")
+            digest = hashlib.sha256(image).hexdigest()
+            print("libapp.sha256=" + digest, flush=True)
+            so.write_bytes(image)
+            subprocess.run([dispatch, so, digest], check=True)
+            result = subprocess.run([probe, so], text=True, input=symbol_input(image, scratch),
+                                    stdout=subprocess.PIPE)
+            print(result.stdout, end="", flush=True)
+            matches = {k: v for row in result.stdout.splitlines() if "=" in row
+                       for k, v in [row.split("=", 1)] if v in {"matched", "unresolved"}}
+            gaps = {k for k, v in matches.items() if v == "unresolved"}
+            unexpected = gaps - KNOWN_GAPS.get(digest, set())
+            failed |= result.returncode != 0 or len(matches) != 30 or bool(unexpected)
+        return int(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

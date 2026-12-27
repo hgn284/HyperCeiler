@@ -21,9 +21,13 @@ package com.sevtinge.hyperceiler.libhook.rules.securitycenter.battery
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Typeface
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -33,71 +37,157 @@ import android.widget.TextView
 import androidx.core.graphics.toColorInt
 import com.sevtinge.hyperceiler.libhook.base.BaseHook
 import com.sevtinge.hyperceiler.libhook.utils.api.DisplayUtils.dp2px
+import io.github.lingqiqi5211.ezhooktool.core.callMethod
 import io.github.lingqiqi5211.ezhooktool.core.findMethod
 import io.github.lingqiqi5211.ezhooktool.xposed.dsl.getObjectFieldAs
 import io.github.lingqiqi5211.ezhooktool.xposed.EzXposed
 import io.github.lingqiqi5211.ezhooktool.xposed.dsl.createHook
+import java.lang.ref.WeakReference
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
+import java.util.IdentityHashMap
 
 object ShowBatteryTemperatureNew : BaseHook() {
     override fun useDexKit() = true
 
+    private var displayMethods = emptyList<Method>()
+    private var legacyChargeMethod: Method? = null
+
     override fun initDexKit(): Boolean {
-        smartChargeClazz
-        return true
+        // 13.8.1 formats the temperature category separately for current_temperature_state
+        // and reference_current_temp. Both fragments also have a synthetic Context -> String
+        // forwarder. Only the real formatters compare the four thresholds and read strings.
+        val candidates = optionalMemberList<Method>("SurfaceTemperatureLabels") { bridge ->
+            bridge.findMethod {
+                searchPackages("com.miui.powercenter")
+                matcher {
+                    modifiers = Modifier.PRIVATE or Modifier.STATIC
+                    paramTypes("android.content.Context")
+                    returnType = "java.lang.String"
+                    addInvoke("Ljava/lang/Math;->abs(I)I")
+                    addInvoke("Landroid/content/Context;->getString(I)Ljava/lang/String;")
+                    usingNumbers(10, 31, 43, 46)
+                }
+            }
+        }
+        displayMethods = BatteryTemperature.surfaceMethods(candidates)
+        legacyChargeMethod = if (displayMethods.any { it.declaringClass.name == BatteryTemperature.CHARGE_FRAGMENT }) {
+            null
+        } else {
+            findLegacyChargeMethod()
+        }
+        return displayMethods.isNotEmpty() || legacyChargeMethod != null
     }
-    private val smartChargeClazz by lazy<Method> {
-        requiredMember("SmartChargeClazz") {
-            it.findMethod {
+
+    private fun findLegacyChargeMethod(): Method? {
+        // 13.6.6 builds the value directly in the nightcharge package.
+        val candidates = optionalMemberList<Method>("SmartChargeTemperature") { bridge ->
+            bridge.findMethod {
                 searchPackages("com.miui.powercenter.nightcharge")
                 matcher {
-                    // 改动日志 (2026.12.06)：
-                    // 旧查询（nightcharge 包 + 1 参 + static + addInvoke(Math.abs(I)I)）在
-                    // com.miui.securitycenter 13.6.6（HyperOS 4.0.8）上 0 命中：
-                    // 充电保护界面重写后，温度文本改由 ChargeProtectFragment#M0(Context) 直接
-                    // 生成，不再用 Math.abs 去掉负号。
-                    // M0 是 private static，方法体：registerReceiver(BATTERY_CHANGED) ->
-                    // getIntExtra("temperature") / 10 -> append("℃")，与旧锚点“1 个 Context 参数、
-                    // 返回温度文本”的语义完全一致（Hook 后结果被替换为同样的“温度+℃”）。
-                    // 全 dump 中同时满足 nightcharge 包 + static + 1 参 + 返回 java.lang.String +
-                    // 引用字符串 "℃" 的方法只有 M0 一个：旧 0 -> 新 1。
-                    paramCount = 1
+                    paramTypes("android.content.Context")
                     modifiers = Modifier.STATIC
                     returnType = "java.lang.String"
-
                     addUsingString("℃")
                 }
-            }.single()
+            }
         }
+        return candidates.singleOrNull(BatteryTemperature::isFormatter)
     }
 
     override fun init() {
+        displayMethods.forEach {
+            hookLabel(it, includeUnit = true, tenths = true)
+            if (it.declaringClass.name == BatteryTemperature.CHARGE_FRAGMENT) {
+                runCatching { bindUpdates(it.declaringClass) }
+                    .onFailure { error -> debugCallbackError("Temperature lifecycle", error) }
+            }
+        }
+        val legacy = legacyChargeMethod ?: return
         try {
-            newBatteryTemperature()
+            hookLabel(legacy, includeUnit = true)
         } catch (_: Throwable) {
-            oldBatteryTemperature()
+            if (displayMethods.isEmpty()) oldBatteryTemperature()
         }
     }
 
-    private fun newBatteryTemperature() {
-        smartChargeClazz.createHook {
-            after {
-                it.result = getBatteryTemperature(it.args[0] as Context).toString() + "℃"
+    private fun hookLabel(method: Method, includeUnit: Boolean, tenths: Boolean = false) {
+        method.createHook {
+            after { param ->
+                if (param.hasThrowable || param.isSkipped) return@after
+                val context = param.args.firstOrNull() as? Context ?: return@after
+                val value = BatteryTemperature.read(context) ?: return@after
+                param.result = when {
+                    tenths -> BatteryTemperature.display(value)
+                    includeUnit -> "${value / 10}℃"
+                    else -> (value / 10).toString()
+                }
             }
+        }
+    }
+
+    // On 13.8.1 the stock worker calculates the text once at page creation.
+    // Subscribe only for the lifetime of this fragment. Never replace the OEM
+    // handler or update a different preference when the page is recreated.
+    private fun bindUpdates(fragmentClass: Class<*>) {
+        val create = fragmentClass.getDeclaredMethod("onCreatePreferences", Bundle::class.java, String::class.java)
+        val destroy = fragmentClass.getDeclaredMethod("onDestroy")
+        val subscriptions = IdentityHashMap<Any, () -> Unit>()
+        var active = true
+        destroy.createHook {
+            before { param -> subscriptions.remove(param.thisObject)?.invoke() }
+        }
+        create.createHook {
+            after { param ->
+                if (!active || param.hasThrowable || param.isSkipped) return@after
+                val fragment = param.thisObject ?: return@after
+                subscriptions.remove(fragment)?.invoke()
+                runCatching {
+                    val context = (fragment.callMethod("getContext") as? Context)?.applicationContext
+                        ?: return@runCatching
+                    val pref = WeakReference(fragment.callMethod("findPreference", "reference_current_temp")
+                        ?: return@runCatching)
+                    var listening = true
+                    val receiver = object : BroadcastReceiver() {
+                        override fun onReceive(context: Context, intent: Intent) {
+                            if (!active || !listening || intent.action != Intent.ACTION_BATTERY_CHANGED) return
+                            val row = pref.get() ?: return
+                            runCatching {
+                                val reading = BatteryTemperature.fromBattery(intent) ?: return
+                                val label = BatteryTemperature.display(reading)
+                                if (row.callMethod("getText")?.toString() != label) row.callMethod("setText", label)
+                            }.onFailure { debugCallbackError("Update charge temperature", it) }
+                        }
+                    }
+                    context.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), Context.RECEIVER_NOT_EXPORTED)
+                    subscriptions[fragment] = {
+                        listening = false
+                        runCatching { context.unregisterReceiver(receiver) }
+                        Unit
+                    }
+                }.onFailure { debugCallbackError("Bind charge temperature", it) }
+            }
+        }
+        registerHotReloadCleanup {
+            val cleanup = Runnable {
+                active = false
+                subscriptions.values.forEach { it() }
+                subscriptions.clear()
+            }
+            if (Looper.myLooper() === Looper.getMainLooper()) cleanup.run()
+            else Handler(Looper.getMainLooper()).post(cleanup)
         }
     }
 
     @SuppressLint("DiscouragedApi")
     private fun oldBatteryTemperature() {
         val batteryFragmentClass = findClassIfExists("com.miui.powercenter.BatteryFragment")
-        if (batteryFragmentClass != null) {findClass("com.miui.powercenter.BatteryFragment")} else {findClass("com.miui.powercenter.a")}.findMethod { paramCount(1); returnType(String::class.java); isStatic() }.createHook {
-            after {
-                it.result = getBatteryTemperature(it.args[0] as Context).toString()
-            }
-        }
+        val fragment = batteryFragmentClass ?: findClass("com.miui.powercenter.a")
+        val method = fragment.declaredMethods.singleOrNull(BatteryTemperature::isFormatter) ?: return
+        hookLabel(method, includeUnit = false)
 
-        if (batteryFragmentClass != null) {findClass($$"com.miui.powercenter.BatteryFragment$a")} else {findClass($$"com.miui.powercenter.a$a")}.findMethod { name("run") }.createHook {
+        val runnable = findClass("${fragment.name}\$a")
+        runnable.findMethod { name("run") }.createHook {
             after { hookParam ->
                 val context = EzXposed.appContext
                 val isDarkMode =
@@ -202,13 +292,6 @@ object ShowBatteryTemperatureNew : BaseHook() {
                 }
             }
         }
-    }
-
-    private fun getBatteryTemperature(context: Context): Int {
-        return context.registerReceiver(
-            null as BroadcastReceiver?,
-            IntentFilter("android.intent.action.BATTERY_CHANGED")
-        )!!.getIntExtra("temperature", 0) / 10
     }
 }
 

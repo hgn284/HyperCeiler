@@ -38,6 +38,7 @@ import com.sevtinge.hyperceiler.libhook.utils.hookapi.tool.AppsTool
 import io.github.lingqiqi5211.ezhooktool.core.callMethod
 import io.github.lingqiqi5211.ezhooktool.xposed.dsl.interceptHookMethod
 import java.io.File
+import java.lang.ref.WeakReference
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.text.SimpleDateFormat
@@ -65,6 +66,20 @@ object MoreBatteryInfoNew : BaseHook() {
         fullCapacityMethod?.let { it.isAccessible = true }
         designCapacityMethod?.let { it.isAccessible = true }
 
+        // 13.8.1 renamed the charge-count formatter to c(). Its sibling a(Object,
+        // ChargeProtectFragment) updates health, and b() updates cycles and dates.
+        chargeCountCallbacks = optionalMemberList("TodayChargeCountCallbacks") { bridge ->
+            bridge.findMethod {
+                matcher {
+                    declaredClass = CHARGE_PROTECT_HANDLER_CLASS
+                    modifiers = Modifier.PRIVATE
+                    paramCount = 0
+                    returnType = "void"
+                    addInvoke("Landroid/content/res/Resources;->getQuantityString(II[Ljava/lang/Object;)Ljava/lang/String;")
+                    addInvoke("Lmiuix/preference/TextPreference;->setText(Ljava/lang/String;)V")
+                }
+            }
+        }
         return true
     }
 
@@ -243,6 +258,7 @@ object MoreBatteryInfoNew : BaseHook() {
     private var currentTempPreference: Any? = null
     private var daysToFullChargePreference: Any? = null
     private var batteryFragment: Any? = null
+    private var chargeCountCallbacks = emptyList<Method>()
 
     @SuppressLint("StaticFieldLeak")
     private var batteryContext: Context? = null
@@ -367,20 +383,29 @@ object MoreBatteryInfoNew : BaseHook() {
         val handlerClass = findClassIfExists(CHARGE_PROTECT_HANDLER_CLASS) ?: return
 
         runCatching {
+            val refresh = ChargeInfoRefresh(handlerClass, chargeCountCallbacks)
             handlerClass.interceptHookMethod("handleMessage", Message::class.java) { chain ->
                 val result = chain.proceed()
-                val handler = chain.thisObject
-                if (handler != null) {
-                    runCatching {
-                        handler.callMethod("a")
-                    }.onFailure {
-                        XposedLog.e(TAG, packageName, "Refresh callback failed: a()", it)
-                    }
-                    runCatching {
-                        handler.callMethod("b")
-                    }.onFailure {
-                        XposedLog.e(TAG, packageName, "Refresh callback failed: b()", it)
-                    }
+                val handler = chain.thisObject ?: return@interceptHookMethod result
+                val message = chain.getArg(0) as? Message ?: return@interceptHookMethod result
+                val fragment = batteryFragment ?: return@interceptHookMethod result
+                if (!refresh.isCurrent(handler, fragment)) return@interceptHookMethod result
+                if (runCatching { fragment.callMethod("getActivity") }.getOrNull() == null) {
+                    return@interceptHookMethod result
+                }
+                runCatching {
+                    // The ROM populates either dates/cycles or temperature/count. We keep
+                    // both sets of rows, so fill only what the original handler left blank.
+                    refresh.fillMissing(handler, message.what, message.obj,
+                        showTemperature = { label ->
+                            if (isEmptyRow(currentTempPreference)) setPreferenceText(currentTempPreference, label)
+                        },
+                        needsChargeCount = { isEmptyRow(todayChargePreference) }
+                    )
+                }.onFailure {
+                    XposedLog.e(TAG, packageName, "Failed to populate retained charge rows", it)
+                }
+                if (message.what == 1 || message.what == 2) {
                     refreshDynamicBatteryRows()
                 }
                 result
@@ -389,6 +414,13 @@ object MoreBatteryInfoNew : BaseHook() {
             XposedLog.e(TAG,
                 packageName, "Failed to hook $CHARGE_PROTECT_HANDLER_CLASS#handleMessage", it)
         }
+    }
+
+    private fun isEmptyRow(preference: Any?): Boolean {
+        if (preference == null) return false
+        return runCatching {
+            (preference.callMethod(METHOD_GET_TEXT) as? CharSequence).isNullOrBlank()
+        }.getOrDefault(false)
     }
 
     private fun captureBatteryPreferences(fragment: Any?) {
@@ -1262,5 +1294,35 @@ object MoreBatteryInfoNew : BaseHook() {
         } catch (_: Throwable) {
             null
         }
+    }
+}
+
+/** Private Handler callbacks are valid only for the fragment that posted the message. */
+internal class ChargeInfoRefresh(handlerClass: Class<*>, countCandidates: List<Method>) {
+    private val fragmentRef = handlerClass.declaredFields.singleOrNull {
+        !Modifier.isStatic(it.modifiers) && it.type == WeakReference::class.java
+    }?.apply { isAccessible = true }
+
+    private val chargeCount = countCandidates.singleOrNull {
+        it.declaringClass == handlerClass && Modifier.isPrivate(it.modifiers) &&
+            !Modifier.isStatic(it.modifiers) && !it.isSynthetic &&
+            it.parameterCount == 0 && it.returnType == Void.TYPE
+    }?.apply { isAccessible = true }
+
+    fun isCurrent(handler: Any, fragment: Any): Boolean =
+        (fragmentRef?.get(handler) as? WeakReference<*>)?.get() === fragment
+
+    fun fillMissing(
+        handler: Any,
+        what: Int,
+        value: Any?,
+        showTemperature: (String) -> Unit,
+        needsChargeCount: () -> Boolean
+    ) {
+        // Message 1 carries the formatter output (including ShowBatteryTemperatureNew).
+        // Message 2 carries the health flag and must never overwrite a temperature.
+        if (what != 1 || value !is String || value.isBlank()) return
+        showTemperature(value)
+        if (chargeCount != null && needsChargeCount()) chargeCount.invoke(handler)
     }
 }

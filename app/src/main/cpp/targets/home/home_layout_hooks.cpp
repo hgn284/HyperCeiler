@@ -7314,21 +7314,19 @@ extern "C" uint64_t hc_title_custom_label(uint64_t original,uint64_t model,uint6
 extern "C" void hc_customtitle_body(home_layout::recent_render::Registers* saved,unsigned action) {
     if(!saved||action>1)return;
     const auto& r=g_custom_title_routing;const auto& s=r.feature.sites[action];
-    const auto frame=saved->x[29],heap=saved->x[28];uint64_t model=0,original=0;
-    const auto read=[](uintptr_t at){uint64_t value=0;std::memcpy(&value,reinterpret_cast<const void*>(at),8);return value;};
+    const auto frame=saved->x[29],heap=saved->x[28];
+    const auto resolve=[&](uint64_t original,uint64_t model) {
+        return hc_title_custom_label(original,model,heap,saved->x[26],saved->x[21],saved->x[22],action);
+    };
     if(action==0){
-        saved->x[2]=read(frame+s.source_frame);
-        model=home_title::dart_field(saved->x[2],s.model_field,heap);
-        original=home_title::dart_field(saved->x[2],s.label_field,heap);
-        if(s.aux_frame)saved->x[4]=read(frame+s.aux_frame);
+        home_layout::features::replay_shortcut_label(s,saved->x,resolve);
     }else{
-        model=read(frame+s.model_frame);
+        uint64_t model=0;
+        std::memcpy(&model,reinterpret_cast<const void*>(frame+s.model_frame),8);
         std::memcpy(reinterpret_cast<void*>(frame+s.aux_frame),&saved->x[1],8);
-        original=home_title::dart_field(saved->x[0],s.label_field,heap);
+        saved->x[2]=resolve(home_title::dart_field(saved->x[0],s.label_field,heap),model);
+        std::memcpy(reinterpret_cast<void*>(frame+s.label_frame),&saved->x[2],8);
     }
-    const auto result=hc_title_custom_label(original,model,heap,saved->x[26],saved->x[21],saved->x[22],action);
-    saved->x[action==0?3:2]=result;
-    std::memcpy(reinterpret_cast<void*>(frame+s.label_frame),&result,8);
     saved->branch=r.base+s.owner+s.resume;
 }
 

@@ -411,6 +411,7 @@
     <string name="system_framework_disable_freeform_blacklist">强制允许小窗</string>
     <string name="system_framework_disable_freeform_blacklist_desc">忽略系统黑名单与软件禁用小窗</string>
     <string name="system_framework_freeform_sticky">记住状态及位置</string>
+    <string name="system_framework_freeform_sticky_desc">再次打开应用时尝试恢复小窗。切回全屏后清除该应用的记录。系统限制小窗的应用除外。</string>
     <string name="system_framework_freeform_bubble">小窗气泡</string>
     <string name="system_framework_freeform_jump">跳转应用使用小窗打开</string>
     <string name="system_framework_freeform_foreground_pin">贴边小窗强制前台</string>

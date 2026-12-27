@@ -1,0 +1,268 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+// Read-only host test. The ARM64 code is data only. No launcher code is executed.
+#include <fstream>
+#include <iostream>
+#include <cassert>
+#include <map>
+#include <string>
+#include "home_icon_feature_resolver.h"
+#include "home_folder_feature_resolver.h"
+#include "home_medium_folder_scale.h"
+#include "home_folder_closed_size.h"
+#include "home_folder_title_center.h"
+#include "home_folder_preview_return.h"
+#include "home_animation_feature_resolver.h"
+#include "home_widget_feature_resolver.h"
+#include "home_title_feature_resolver.h"
+#include "home_custom_title_feature.h"
+#include "home_grid_feature_resolver.h"
+#include "home_dock_position_feature.h"
+#include "home_columns_feature_resolver.h"
+#include "home_indicator_feature_resolver.h"
+#include "home_widget_move_feature_resolver.h"
+#include "home_drawer_feature_resolver.h"
+#include "home_recents_haptic_resolver.h"
+#include "home_hotseat_capacity_feature.h"
+
+using namespace home_layout::features;
+
+static bool check(const char* name, bool match) {
+    std::cout << name << '=' << (match ? "matched" : "unresolved") << '\n';
+    return match;
+}
+
+static void check_center_guards() {
+    using home_layout::folder_center_pool;
+    uint32_t pool = 0;
+    home_dynamic::Body a{0x7100043f,0x54000061,0xf96f5b60,0x14000001,
+        0x6b16001f,0x54000041,0xf96f6360,0xaa1d03ef};
+    home_dynamic::Body b{0x7100045f,0x54000061,0xf96f5b61,0x14000001,
+        0x6b16003f,0x54000061,0xf96f6360,0x14000002,0xaa0103e0,0xaa1d03ef};
+    assert(folder_center_pool(a,pool) && pool == 0x5eb0);
+    assert(folder_center_pool(b,pool) && pool == 0x5eb0);
+    auto both = a;
+    both.insert(both.end(),b.begin(),b.end());
+    assert(folder_center_pool(both,pool) && pool == 0x5eb0);
+    both[a.size()+2] ^= 0x400;
+    assert(!folder_center_pool(both,pool));
+    both = b;
+    both.insert(both.end(),b.begin(),b.end());
+    assert(!folder_center_pool(both,pool));
+    for (auto i : {0,2,4,8}) {
+        auto broken = b;
+        broken[i] ^= (i == 8 ? 0x10000 : 1);
+        assert(!folder_center_pool(broken,pool));
+    }
+}
+
+static void check_title_guards(const Code& code,const DockTitleFeature& feature) {
+    for (const auto& builder : feature.builders) {
+        home_dynamic::Body b;
+        assert(code.body(builder.va,b));
+        const auto& gate = builder.plan.gates[1];
+        const size_t at = gate.offset/4;
+        assert(gate.replacement == (builder.plan.drag_overlay ? 0xd503201fu : 0x14000005u));
+        b[at] ^= 0x20;
+        assert(!home_layout::resolve_dock_title(b,builder.va,feature.scope));
+        b[at] ^= 0x20;
+        if (!builder.plan.drag_overlay) continue;
+        for (auto j : {at+1,at+3}) {
+            b[j] ^= 0x20;
+            assert(!home_layout::resolve_dock_title(b,builder.va,feature.scope));
+            b[j] ^= 0x20;
+        }
+    }
+}
+
+static void check_label_replay(const Code& code,const CustomTitleFeature& f) {
+    const auto& s=f.sites[0];
+    home_dynamic::Body body;
+    assert(code.body(s.owner,body));
+    if (s.label_in_x5) {
+        const auto start=s.patch/4;
+        assert(s.resume == s.patch+20);
+        for (auto i : {start+1,start+2,start+3,start+4}) {
+            auto broken=body;
+            broken[i]^=1;
+            assert(!title_x5_window(code,s.owner,broken,start,s.source_frame));
+        }
+        auto broken=body;
+        broken[start-1]=0x14000002u;
+        assert(!title_x5_window(code,s.owner,broken,start,s.source_frame));
+    }
+    const unsigned reg=s.label_in_x5?4:2;
+    for (const bool renamed : {false,true}) {
+        uint64_t x[32]{};
+        std::array<uint64_t,512> frame{};
+        std::array<unsigned char,65544> controller{};
+        for(unsigned i=0;i<32;++i)x[i]=i+100;
+        x[29]=reinterpret_cast<uintptr_t>(frame.data()+frame.size());
+        x[28]=2;
+        const uint32_t model=0x1111,label=0x2221;
+        std::memcpy(controller.data()+s.model_field,&model,4);
+        std::memcpy(controller.data()+s.label_field,&label,4);
+        auto local=[&](int off)->uint64_t& {
+            assert(off<0 && off>=-4096 && off%8==0);
+            return frame.at(int(frame.size())+off/8);
+        };
+        local(s.source_frame)=reinterpret_cast<uintptr_t>(controller.data());
+        if (s.aux_frame)local(s.aux_frame)=0x3333;
+        unsigned calls=0;
+        replay_shortcut_label(s,x,[&](uint64_t old,uint64_t app){
+            assert(old==0x200002221ull && app==0x200001111ull);
+            ++calls;
+            return renamed?0x200004441ull:old;
+        });
+        assert(calls==1 && x[reg]==local(s.source_frame));
+        assert(x[reg+1]==local(s.label_frame));
+        assert(local(s.label_frame)==(renamed?0x200004441ull:0x200002221ull));
+        if (s.aux_frame)assert(x[reg+2]==0x3333);
+        for(unsigned i=0;i<28;++i)
+            if(i!=reg&&i!=reg+1&&(!s.aux_frame||i!=reg+2))assert(x[i]==i+100);
+    }
+}
+
+static void check_drop_replay(const Code& code,const GridGeometryFeature& geometry,
+    std::vector<std::byte>& image) {
+    using namespace home_layout;
+    const auto& f=geometry.landing;
+    const auto& fields=geometry.fields;
+    assert(code.supports_padding_getter()==f.padding_getter);
+    if(f.padding_getter) {
+        Function owner;owner.va=geometry.drop;
+        assert(code.body(owner.va,owner.words));
+        const auto site=f.site[0]/4;
+        uint32_t padding=0;int32_t origin=0;
+        assert(grid_padding_getter(code,owner,geometry.current,padding,origin));
+        assert(origin==fields.origin);
+        for(auto i:{site-1,site,site+1,site+2,site+3,site+4,site+5}) {
+            auto broken=owner;
+            broken.words[i]^=1;
+            assert(!grid_padding_getter(code,broken,geometry.current,padding,origin));
+        }
+        const auto segments=nhk::elf::parse_program_segments(image);
+        assert(segments);
+        for(const auto& p:*segments)if(p.type==4) {
+            image[p.offset+16]^=std::byte{1};
+            const auto other=Code::parse(image);
+            image[p.offset+16]^=std::byte{1};
+            assert(other&&!other->supports_padding_getter());
+            assert(!grid_geometry_feature(*other));
+        }
+    }
+    for(bool valid : {true,false}) {
+        std::array<unsigned char,8192> data{};
+        std::array<uint64_t,512> stack{};
+        std::array<uint64_t,88> regs{};
+        const auto saved=reinterpret_cast<uintptr_t>(regs.data());
+        const auto fp=reinterpret_cast<uintptr_t>(stack.data()+stack.size());
+        const auto grid=reinterpret_cast<uintptr_t>(data.data())+1;
+        const auto origin=grid+4096;
+        const auto heap=origin>>32;
+        workspace_write(grid,fields.columns,int64_t{4});
+        workspace_write(grid,fields.rows,int64_t{6});
+        workspace_write(grid,fields.origin,uint32_t(origin));
+        workspace_write(grid,fields.cell_width,100.);
+        workspace_write(grid,fields.cell_height,120.);
+        workspace_write(origin,7,10.);
+        workspace_write(fp,f.column,int64_t{2});
+        workspace_write(fp,f.row,int64_t{3});
+        workspace_write(fp,f.width,100.);
+        workspace_write(fp,f.height,valid?120.:110.);
+        workspace_write(fp,f.receiver,uint64_t{0x12345});
+        workspace_write(saved,0,grid);
+        workspace_write(saved,8,origin);
+        workspace_write(saved,160,10.);
+        WorkspaceRenderSnapshot snapshot;
+        assert(drop_geometry_body(fp,heap,saved,0,&fields,12,18,8,&snapshot,&f)==valid);
+        assert(regs[0]==2&&regs[1]==origin);
+        assert(workspace_read<double>(saved,160)==(valid?18.:10.));
+        assert(workspace_read<double>(fp,f.width)==(valid?96.:100.));
+        assert(workspace_read<double>(fp,f.height)==(valid?115.:110.));
+        if (f.padding_getter) {
+            assert(workspace_read<double>(saved,176)==2.);
+            assert(workspace_read<double>(saved,192)==(valid?96.:100.));
+            assert(workspace_read<double>(saved,208)==(valid?192.:200.));
+        }
+        workspace_write(saved,160,3.);
+        workspace_write(saved,176,workspace_read<double>(fp,f.height));
+        assert(drop_geometry_body(fp,heap,saved,1,&fields,12,18,8,&snapshot,&f)==valid);
+        assert(workspace_read<double>(saved,176)==(valid?367.:340.));
+        assert(regs[1]==0x12345);
+    }
+}
+
+int main(int argc, char** argv) {
+    check_center_guards();
+    if (argc != 2) return 2;
+    std::ifstream input(argv[1], std::ios::binary | std::ios::ate);
+    if (!input || input.tellg() <= 0 || input.tellg() > 128 * 1024 * 1024) return 2;
+    std::vector<std::byte> image(static_cast<size_t>(input.tellg()));
+    input.seekg(0);
+    if (!input.read(reinterpret_cast<char*>(image.data()), image.size())) return 2;
+    const auto parsed = Code::parse(image);
+    if (!parsed) return 2;
+    const Code& code = *parsed;
+    std::cout << "functions=" << code.functions().size() << '\n';
+    const auto icon = icon_feature(code);
+    const auto geometry = grid_geometry_feature(code);
+    check("icon", bool(icon));
+    check("workspace_geometry", bool(geometry));
+    if(geometry)check_drop_replay(code,*geometry,image);
+    check("grid_autofit", bool(grid_autofit_feature(code)));
+    check("dock_capacity", bool(capacity_feature(code)));
+    check("drawer", bool(drawer::resolve(code)));
+    check("indicator_margin", bool(indicator_margin_feature(code)));
+    check("indicator_policy", bool(indicator_policy_feature(code)));
+    check("indicator_slide", bool(indicator_slide_feature(code)));
+    check("animation_ratio", bool(animation_ratio_feature(code)));
+    check("animation_magic", bool(animation_magic_feature(code)));
+    check("widget_scale", bool(widget_scale_feature(code)));
+    check("widget_move", bool(widget_move_feature(code)));
+    const auto dockTitle = dock_title_feature(code);
+    check("dock_title", bool(dockTitle));
+    if (dockTitle) check_title_guards(code,*dockTitle);
+    const auto custom=icon&&dockTitle?custom_title_feature(code,*icon,*dockTitle):std::nullopt;
+    check("custom_title",bool(custom));
+    if(custom)check_label_replay(code,*custom);
+    const char* failure = nullptr;
+    check("recents", bool(recent::resolve(code, &failure)));
+    if (failure) std::cout << "recents_reason=" << failure << '\n';
+    check("recents_haptic", bool(home_layout::haptic::resolve(code)));
+    if (icon) {
+        const auto desktop = desktop_icon_feature(code, *icon);
+        check("desktop", bool(desktop));
+        check("progress", desktop && progress_icon_feature(code, *icon, *desktop));
+        check("folder_close", bool(folder_close_feature(code, *icon)));
+        check("folder_return", bool(folder_return_feature(code, *icon)));
+        check("drawer_font", bool(drawer_font_feature(code, *icon)));
+        FolderFeatures folders;
+        check("folder", resolve_folders(code, icon->current, folders));
+        check("medium_folder", bool(medium_folder_feature(code, icon->current)));
+        check("folder_closed_size", bool(folder_closed_size(code)));
+    }
+    const auto grid = geometry ? geometry->current : icon ? icon->current : 0;
+    if (grid && (!icon || grid == icon->current)) {
+        check("columns", bool(columns_feature(code, grid)));
+        check("dock_margin", bool(layout_scalar_feature(code, grid, true)));
+        check("dock_position", bool(dock_position_feature(code, grid)));
+        check("folder_row", bool(layout_scalar_feature(code, grid, false)));
+    }
+    // Same nine named roots and symbol spans as bind_folder_title_center().
+    uint32_t va[9]{}, span[9]{};
+    std::array<home_dynamic::Body, 7> roots;
+    for (unsigned i = 0; i < 9; ++i) {
+        size_t offset;
+        if (!(std::cin >> va[i] >> span[i] >> offset) || span[i] == 0 || span[i] > 0x4000
+            || (span[i] & 3) || offset > image.size() || span[i] > image.size() - offset) return 2;
+        if (i < roots.size()) {
+            roots[i].resize(span[i] / 4);
+            std::memcpy(roots[i].data(), image.data() + offset, span[i]);
+        }
+    }
+    uint32_t a = 0, b = 0;
+    check("folder_center_agreement", home_layout::folder_center_pool(roots[1], a)
+        && home_layout::folder_text_alignment_center_pool(roots[0], b) && a == b);
+    return check("folder_title", bool(folder_title_center(code, va[7], va[7] + span[7],
+        va[6], va[8], roots))) ? 0 : 1;
+}

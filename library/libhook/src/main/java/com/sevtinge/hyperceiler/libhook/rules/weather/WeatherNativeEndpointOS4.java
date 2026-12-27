@@ -156,7 +156,6 @@ public final class WeatherNativeEndpointOS4 {
                     synchronized (WORKER_LOCK) {
                         current.lastRefreshNs = refreshed ? started : SystemClock.elapsedRealtimeNanos();
                         if (refreshed) {
-                            current.dirty = false;
                             current.retryDelayNs = ACTIVE_REFRESH_NS;
                         } else if (current.retryDelayNs == ACTIVE_REFRESH_NS) {
                             current.retryDelayNs = QUICK_RETRY_NS;
@@ -197,14 +196,9 @@ public final class WeatherNativeEndpointOS4 {
         try {
             Context context = ContextUtils.getContextNoError(ContextUtils.FlAG_ONLY_ANDROID);
             if (context == null) return null;
-            Class<?> helper = Class.forName(
-                "com.sevtinge.hyperceiler.libhook.rules.weather.WeatherPrefObserverOS4");
-            java.util.function.Predicate<Uri> filter = WeatherNativeEndpointOS4::isWeatherRelevantChange;
-            Runnable onDirty = () -> endpoint.dirty = true;
-            Object result = helper.getDeclaredMethod(
-                "register", Context.class, String.class, java.util.function.Predicate.class, Runnable.class)
-                .invoke(null, context, PREFS_URI, filter, onDirty);
-            if (result instanceof Object[] pair) {
+            Object[] pair = WeatherPrefObserverOS4.register(context, PREFS_URI,
+                WeatherNativeEndpointOS4::isWeatherRelevantChange, endpoint::onPreferenceChanged);
+            if (pair != null) {
                 endpoint.observerActive = true;
                 return pair;
             }
@@ -218,10 +212,7 @@ public final class WeatherNativeEndpointOS4 {
         if (endpoint != null) endpoint.observerActive = false;
         if (resolver == null || observer == null) return;
         try {
-            Class<?> helper = Class.forName(
-                "com.sevtinge.hyperceiler.libhook.rules.weather.WeatherPrefObserverOS4");
-            helper.getDeclaredMethod("unregister", Object.class, Object.class)
-                .invoke(null, resolver, observer);
+            WeatherPrefObserverOS4.unregister(resolver, observer);
         } catch (Throwable ignored) {
         }
     }
@@ -247,6 +238,17 @@ public final class WeatherNativeEndpointOS4 {
         published = new Published(previous == null ? 0 : previous.pid(), null, epoch, ++revision, 0);
     }
 
+    // A notification may arrive while ContentResolver.query is returning an older
+    // cursor. Revoke both that query and the cached lease before the next poll.
+    private void onPreferenceChanged() {
+        synchronized (lock) {
+            if (retired) return;
+            dirty = true;
+            if (ticket != Long.MAX_VALUE) ++ticket;
+            invalidateLocked();
+        }
+    }
+
     boolean refreshFromProvider(int pid) {
         final long attempt;
         synchronized (lock) {
@@ -255,6 +257,9 @@ public final class WeatherNativeEndpointOS4 {
                 invalidateLocked();
                 return false;
             }
+            // Consume only changes seen before this query. A later notification
+            // increments ticket, so this query cannot publish its stale row.
+            dirty = false;
             attempt = ++ticket;
         }
         final long started = SystemClock.elapsedRealtimeNanos();
@@ -275,7 +280,7 @@ public final class WeatherNativeEndpointOS4 {
         if (nonce == 0) nonce = 1;
         synchronized (lock) {
             long now = SystemClock.elapsedRealtimeNanos();
-            if (retired || ticket != attempt || revision == Long.MAX_VALUE
+            if (retired || dirty || ticket != attempt || revision == Long.MAX_VALUE
                 || now < started || now >= started + LEASE_NS) return false;
             if (epoch == 0) epoch = nonce;
             published = new Published(pid, values, epoch, ++revision, started + LEASE_NS);

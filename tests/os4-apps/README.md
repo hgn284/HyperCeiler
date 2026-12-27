@@ -1,0 +1,34 @@
+# OS4 应用与小窗回归
+
+在仓库根目录使用 JDK 21 或更高版本、Python 3 和 Kotlin 编译器运行。将 JAVA_HOME 指向 JDK，确保 java、javac 和 kotlinc 处于 PATH。也可设置 KOTLINC 指向 kotlinc 可执行文件。
+
+```sh
+python tests/os4-apps/run.py
+python tests/os4-apps/sticky.py
+```
+
+两个脚本在临时目录中编译仓库的生产代码，使用宿主机夹具模拟 Android、系统服务和 Hook 回调。不会连接、写入或重启手机。它们验证了回调逻辑，实际 Hook 是否安装、系统是否调用以及最终的交互效果均需在设备上复核。
+
+## 已核对的设备组件
+
+基于 shennong，HyperOS OS4.0.2.0.XNBCNXM，Android 17。标识列为对应 APK 或 JAR 的 SHA-256 前 16 位。
+
+| 组件 | 标识 | 检查结果 |
+| --- | --- | --- |
+| 手机管家 13.8.1-261023.0.1 | `42e25c3763adda41` | classes3.dex 中 BatteryFragment 和 nightcharge.ChargeProtectFragment 的 N0(Context) 均为 private static String。它们调用 Math.abs(int) 和 Context.getString(int)，按 10、31、43、46 分段。J0、I0 是同签名的合成转发方法。两个页面分别更新 current_temperature_state 和 reference_current_temp。 |
+| 文件管理 9.3.1.0 | `238dd3d245f00107` | FileListItem、FileGridItem 和 DocsGridItemWithFav 分别声明 onFinishInflate()V 和 TextView 类型的 mFileNameTextView。NewFileListItem 继承列表入口。「最近」页 RecentAdapter 通过 FileItemListChildDelegate 和 FileItemChildDelegate 绑定 ListItemView 和 GridItemView。二者均在 onFinishInflate()V 中把 R.id.file_name 保存为 mFileName。 |
+| 截屏 RELEASE-1.6.3.47-11051508 | `2f0c6c180f7e1138` | ShellResourceFetcher 有两个 getResId 重载。无参静态入口返回 long，内置 sResIdMap 区分 houji_PK 和 shennong_GY 等颜色。 |
+| miui-services.jar | `55d8a8fd5cdf3d32` | MiuiFreeformServiceImpl.modifyLaunchActivityOptionIfNeed 的三参形态存在。ActivityStarterInjector 的八参形态在本机未找到，仅测试模拟形态。窗口事件选用 dispatchFreeFormStackModeChanged(int, MiuiFreeFormActivityStack)，排除双 int 重载。 |
+| services.jar | `6333deea4ecb5f5f` | RootWindowContainer.mService 指向 ActivityTaskManagerService。SafeActivityOptions 保存原调用 PID、UID 和 final 类型的原始选项，构造器形态为 ActivityOptions、int、int。 |
+| miui-framework.jar、framework.jar | `5d6243c23a5889e1`、`29a2de6405b2348a` | 存在小窗限制列表、 getFreeformRect(Context)、ActivityOptions 注入器以及 setFreeformScale(float)。 |
+| 天气 18.0.1.5-R | `f94721d6e486cde7` | 无 DEX。libweather_app.so 的 app_entry_point 在 0x2aff00，上游固定为 0x2a56a8。11 组天气静态字节检查中有 10 组与实机不同。Dart 指令快照位置也发生变化。仅修复天气偏好刷新和框架提示，本版 native 功能仍未适配。 |
+| 相册 5.4.3.14-1211-cn、相册编辑 2.10.43.3.4 | `3662899d2d486073`、`14d932baa1d335d7` | 相册无 DEX，原有的证件照、魔法抠图、视频海报和 Vlog 四个请求名在相册与编辑器两侧均有对应字符串。照片电影只在编辑器查到请求名，不能据此断定相册会发起请求。 |
+| 音效 16-4.0-4-20261013 | `6573d6dc220405a5` | 旧采样率逻辑试图把字符串写入 int 字段，且旧的 mihearingassist.h 类型在该包不存在。保留上游的 OS4 禁用条件。 |
+
+## 真机复核步骤
+
+1. 在测试作用域分别开启文件名单行、长按选择，再同时开启。检查普通列表、网格、文档网格和「最近」页的列表与网格。滚动后再次长按文件名，确认关闭其中一项不会改写另一项。
+2. 在带壳截屏配置中分别填写 `houji_PK`、`shennong_GY` 和不存在的代号。检查预览与导出是否一致，未知代号应保持系统原有选择。
+3. 开启小窗记忆后，将普通应用转为小窗，移动并缩放，退出后重新从桌面或最近任务打开。核实同应用跳转、显式全屏、系统排除项保持原行为。手动切换回全屏时检查该应用的记忆能否清除。
+4. 在不支持的天气原生镜像上保留原校验。天气主机测试只保证偏好变化时旧查询不会覆盖新配置。
+5. 开启手机管家电池温度显示后，重启手机管家，检查电池和充电保护页面。温度应与同一时刻 `adb shell dumpsys battery` 的 temperature 除以 10 取整一致，并只带一个 ℃。关闭功能并重启手机管家，应恢复原有的温度描述。JVM 测试覆盖已选方法的二次筛选与广播读取，DexKit 扫描仍需通过设备验证。

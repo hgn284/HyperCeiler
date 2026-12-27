@@ -450,6 +450,7 @@
     <string name="system_framework_disable_freeform_blacklist">Enable small freeform</string>
     <string name="system_framework_disable_freeform_blacklist_desc">Ignore the system blacklist and software ban freeform</string>
     <string name="system_framework_freeform_sticky">Remember state and position</string>
+    <string name="system_framework_freeform_sticky_desc">Try to restore the floating window when reopening an app. Switching to full screen clears its saved state. System restrictions still apply.</string>
     <string name="system_framework_freeform_bubble">Bubble freeform</string>
     <string name="system_framework_freeform_jump">Open with freeform when jump to another app</string>
     <string name="system_framework_freeform_foreground_pin">Welt windows force the front desk</string>

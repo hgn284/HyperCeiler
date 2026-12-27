@@ -41,6 +41,7 @@ import com.sevtinge.hyperceiler.libhook.rules.systemframework.freeform.DisableFr
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.freeform.FreeFormCount;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.freeform.FreeformBubble;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.freeform.UnForegroundPin;
+import com.sevtinge.hyperceiler.libhook.rules.systemframework.freeform.StickyFloatingWindows;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.input.MiAospImeSystem;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.input.MiuiImeUnlockSystem;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.mipad.IgnoreStylusKeyGesture;
@@ -62,6 +63,7 @@ import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.CleanProces
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.CleanShareMenu;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.ClipboardWhitelist;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.DeleteOnPostNotification;
+import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.DisableCleaner;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.DisableGestureMonitor;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.DisablePrestartFramework;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.others.DisableMiuiLite;
@@ -131,8 +133,9 @@ public class SystemFrameworkB extends BaseLoad {
         initHook(new DisableFreeformBlackList(), PrefsBridge.getBoolean("system_framework_disable_freeform_blacklist"));
         initHook(new FreeformBubble(), PrefsBridge.getBoolean("system_framework_freeform_bubble"));
         initHook(new UnForegroundPin(), PrefsBridge.getBoolean("system_framework_freeform_foreground_pin"));
-        /*initHook(new StickyFloatingWindows(), PrefsBridge.getBoolean("system_framework_freeform_sticky"));
-        initHook(new AllowAutoStart(), PrefsBridge.getBoolean("system_framework_auto_start_apps_menu"));
+        initHook(new StickyFloatingWindows(), com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isHyperOSVersion(4f)
+            && PrefsBridge.getBoolean("system_framework_freeform_sticky"));
+        /*initHook(new AllowAutoStart(), PrefsBridge.getBoolean("system_framework_auto_start_apps_menu"));
         initHook(MultiFreeFormSupported.INSTANCE, PrefsBridge.getBoolean("system_framework_freeform_recents_to_small_freeform"));
         initHook(new OpenAppInFreeForm(), PrefsBridge.getBoolean("system_framework_freeform_jump"));*/
 
@@ -191,6 +194,8 @@ public class SystemFrameworkB extends BaseLoad {
         initHook(new CleanShareMenu(), PrefsBridge.getBoolean("system_framework_clean_share_menu"));
         initHook(new CleanOpenMenu(), PrefsBridge.getBoolean("system_framework_clean_open_menu"));
         initHook(new CleanProcessTextMenu(), PrefsBridge.getBoolean("system_framework_clean_process_text_menu"));
+        initHook(DisableCleaner.INSTANCE, com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isHyperOSVersion(4f)
+            && PrefsBridge.getBoolean("system_framework_other_disable_cleaner"));
 
         if (isPad()) {
             // 小米/红米平板设置相关

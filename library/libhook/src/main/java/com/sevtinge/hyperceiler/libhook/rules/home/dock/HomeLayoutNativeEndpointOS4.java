@@ -238,6 +238,12 @@ public final class HomeLayoutNativeEndpointOS4 {
             || HomeLayoutPrefsSnapshot.TITLE_COLOR_OVERRIDE_KEY.equals(key)
             || HomeLayoutPrefsSnapshot.RECENTS_BAR_KEY.equals(key)
             || HomeLayoutPrefsSnapshot.DOCK_HORIZONTAL_KEY.equals(key)
+            // Cursor extras are not in PREF_KEYS. With a registered observer the
+            // worker sleeps until a matching write, including a reset or disable.
+            || key.equals("home_layout_medium_folder_horizontal_scale")
+            || key.equals("home_layout_medium_folder_horizontal_scale_enable")
+            || key.equals("home_layout_medium_folder_vertical_scale")
+            || key.equals("home_layout_medium_folder_vertical_scale_enable")
             || (HomeLayoutPrefsSnapshot.DOCK_HORIZONTAL_KEY + "_enable").equals(key)) return true;
         for (String[] spec : PREF_KEYS) {
             if (spec[1].equals(key)) return true;

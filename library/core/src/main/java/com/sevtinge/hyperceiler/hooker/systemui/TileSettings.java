@@ -70,7 +70,8 @@ public class TileSettings extends DashboardFragment implements Preference.OnPref
             mMaxBrightness = Integer.parseInt(rootExecCmd("cat /sys/class/backlight/panel0-backlight/max_brightness"));
         } catch (Exception ignore) {}
 
-        if (!isMoreHyperOSVersion(3f)) {
+        if (!isMoreHyperOSVersion(3f) || (com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isHyperOSVersion(4f)
+            && android.os.Build.VERSION.SDK_INT >= 36)) {
             mTaplus.setOnPreferenceChangeListener(
                 (preference, o) -> {
                     killTaplus();

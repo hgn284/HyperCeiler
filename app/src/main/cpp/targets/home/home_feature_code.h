@@ -87,6 +87,20 @@ public:
         entries.erase(std::unique(entries.begin(), entries.end()), entries.end());
         if (entries.size() > 400000) return {};
         Code result;
+        // The dedicated workspace-padding replay is verified only for the
+        // 8.01.03.343 launcher. Its read-only GNU build-id is an additional
+        // restriction, never a substitute for producer and consumer checks.
+        constexpr unsigned char note[]={
+            4,0,0,0,16,0,0,0,3,0,0,0,'G','N','U',0,
+            0x4f,0x1b,0xda,0xed,0xd0,0x2a,0xb1,0x1a,0xfb,0x2d,0xd5,0xed,0x3b,0x6d,0x51,0x39};
+        unsigned notes=0;
+        for(const auto& p:*segments)if(p.type==4) {
+            ++notes;
+            result.padding_image_=p.flags==nhk::elf::kFlagRead&&p.filesz==sizeof(note)
+                &&p.offset<=image.size()&&sizeof(note)<=image.size()-p.offset
+                &&!std::memcmp(image.data()+p.offset,note,sizeof(note));
+        }
+        result.padding_image_&=notes==1;
         for (const auto& range : ranges) {
             auto at = std::lower_bound(entries.begin(), entries.end(), range.va);
             const uint64_t end = uint64_t(range.va) + range.bytes.size();
@@ -102,6 +116,7 @@ public:
     }
 
     const std::vector<Function>& functions() const { return functions_; }
+    bool supports_padding_getter() const {return padding_image_;}
     bool body(uint32_t va, home_dynamic::Body& out) const {
         const auto it = std::lower_bound(functions_.begin(), functions_.end(), va,
             [](const auto& f, uint32_t target) { return f.va < target; });
@@ -124,6 +139,7 @@ public:
         return true;
     }
 private:
+    bool padding_image_=false;
     std::vector<Function> functions_;
 };
 } // namespace home_layout::features

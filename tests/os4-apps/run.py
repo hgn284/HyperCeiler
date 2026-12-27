@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""Run actual hook callbacks against JVM fixtures. Requires JAVA_HOME and kotlinc on PATH or KOTLINC."""
+# SPDX-License-Identifier: AGPL-3.0-or-later
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+SRC = HERE.parents[1] / 'library/libhook/src/main/java/com/sevtinge/hyperceiler/libhook'
+KOTLIN = {
+    'android.os': '''object Build { const val DEVICE = "shennong" }
+object BatteryManager { const val EXTRA_TEMPERATURE = "temperature" }''',
+    'android.content': '''class IntentFilter(val action: String)
+class Intent(private val temperature: Int?) {
+    companion object { const val ACTION_BATTERY_CHANGED = "android.intent.action.BATTERY_CHANGED" }
+    fun getIntExtra(name: String, default: Int): Int {
+        check(name == "temperature")
+        return temperature ?: default
+    }
+}
+class Context(var battery: Intent? = null, var denied: Boolean = false) {
+    fun registerReceiver(receiver: Any?, filter: IntentFilter): Intent? {
+        check(receiver == null && filter.action == Intent.ACTION_BATTERY_CHANGED)
+        if (denied) throw SecurityException()
+        return battery
+    }
+}''',
+    'com.miui.powercenter': '''import android.content.Context
+object BatteryFragment {
+    @JvmStatic private fun N0(c: Context) = "normal"
+    @JvmStatic private fun other(c: Context) = "unknown"
+    @JvmStatic @JvmSynthetic private fun J0(c: Context) = N0(c)
+    @JvmStatic private fun wrong(c: String) = c
+    @JvmStatic private fun number(c: Context) = 0
+    @JvmStatic fun visible(c: Context) = "public"
+    private fun member(c: Context) = "instance"
+}
+object OtherFragment { @JvmStatic private fun N0(c: Context) = "not a label" }''',
+    'com.miui.powercenter.nightcharge': '''import android.content.Context
+object ChargeProtectFragment { @JvmStatic private fun renamed(c: Context) = "normal" }''',
+    'android.widget': '''class TextView {
+    var selected = false
+    var isSingleLine = false
+    fun setTextIsSelectable(value: Boolean) { selected = value }
+}''',
+    'com.sevtinge.hyperceiler.common.log':
+        'object XposedLog { fun w(tag: String, msg: String, error: Throwable) {} }',
+    'com.sevtinge.hyperceiler.common.utils': '''object PrefsBridge {
+    var selectable = false
+    var singleLine = false
+    var model = ""
+    fun getBoolean(key: String) = when (key) {
+        "file_explorer_can_selectable" -> selectable
+        "file_explorer_is_single_line" -> singleLine
+        else -> error(key)
+    }
+    fun getString(key: String, default: String): String {
+        check(key == "screenshot_device_customize")
+        return model
+    }
+}''',
+    'com.sevtinge.hyperceiler.libhook.base': '''abstract class BaseHook {
+    val TAG = "test"
+    abstract fun init()
+    fun findClassIfExists(name: String) = owners[name]
+    fun findClass(name: String) = owners.getValue(name)
+    companion object { val owners = mutableMapOf<String, Class<*>>() }
+}''',
+    'com.sevtinge.hyperceiler.libhook.utils.api': '''object DeviceHelper {
+    object System { fun isMoreHyperOSVersion(code: Float) = code <= 4f }
+}''',
+    'io.github.lingqiqi5211.ezhooktool.core.java': '''object Fields {
+    fun setStaticObjectField(owner: Class<*>, field: String, value: String): Unit = error("global mutation")
+}''',
+    'io.github.lingqiqi5211.ezhooktool.xposed.dsl': '''import java.lang.reflect.Method
+
+class Param(val thisObject: Any?, var result: Any? = null, val hasThrowable: Boolean = false,
+    val isSkipped: Boolean = false)
+val afterHooks = mutableMapOf<Method, (Param) -> Unit>()
+fun Method.createAfterHook(callback: (Param) -> Unit) { afterHooks[this] = callback }
+class Hook {
+    fun before(callback: (Param) -> Unit) {}
+    fun after(callback: (Param) -> Unit) {}
+}
+fun Method.createHook(block: Hook.() -> Unit): Unit = error("legacy hook on OS4")'''
+}
+
+JAVA = {
+    'android.os.PowerManager': 'public boolean isInteractive() { return true; }',
+    'android.os.SystemClock': 'public static long elapsedRealtimeNanos() { return 2000000000L; }',
+    'android.os.Binder': '''public static int getCallingUid() { return 10123; }
+        public static int getCallingPid() { return 81; }''',
+    'android.os.IBinder': 'public static final int FLAG_ONEWAY = 1;',
+    'android.os.Parcel': '''public void enforceInterface(String name) {}
+        public int dataAvail() { return 0; }
+        public void setDataSize(int n) {}
+        public void setDataPosition(int n) {}
+        public void writeInt(int n) {}
+        public void writeLong(long n) {}''',
+    'android.net.Uri': '''private String value;
+        public static Uri parse(String s) { Uri u = new Uri(); u.value = s; return u; }
+        public String toString() { return value; }''',
+    'android.content.Context': '''public <T> T getSystemService(Class<T> type) { return null; }
+        public Context getPackageManager() { return this; }
+        public String[] getPackagesForUid(int id) { return null; }
+        public ContentResolver getContentResolver() { return new ContentResolver(); }''',
+    'android.content.SharedPreferences': 'public java.util.Map<String, ?> getAll() { return null; }',
+    'android.content.ContentResolver': '''public static Runnable duringQuery;
+        public static int level = 2;
+        public static boolean allow = true;
+        public static android.database.ContentObserver observer;
+        public void registerContentObserver(android.net.Uri uri, boolean subtree, android.database.ContentObserver o) {
+            observer = o;
+        }
+        public void unregisterContentObserver(android.database.ContentObserver o) { observer = null; }
+        public android.database.Cursor query(android.net.Uri uri, Object a, Object b, Object c, Object d) {
+            var prefs = new SharedPreferences() {
+                public java.util.Map<String, ?> getAll() {
+                    return java.util.Map.of("prefs_key_weather_device_level", String.valueOf(level),
+                        "prefs_key_allow_hook", allow);
+                }
+            };
+            var cursor = com.sevtinge.hyperceiler.libhook.provider.WeatherPrefsSnapshot.cursor(prefs);
+            if (duringQuery != null) duringQuery.run();
+            return cursor;
+        }''',
+    'android.database.ContentObserver': '''public ContentObserver(Object handler) {}
+        public void onChange(boolean self, android.net.Uri uri) {}''',
+    'android.database.Cursor implements AutoCloseable': '''public static final int FIELD_TYPE_INTEGER = 1, FIELD_TYPE_STRING = 3;
+        String[] names;
+        java.util.ArrayList<Object> row = new java.util.ArrayList<>();
+        public int getCount() { return 1; }
+        public int getColumnCount() { return names.length; }
+        public boolean moveToFirst() { return true; }
+        public String getColumnName(int i) { return names[i]; }
+        public boolean isNull(int i) { return row.get(i) == null; }
+        public int getType(int i) { return row.get(i) instanceof String ? 3 : 1; }
+        public int getInt(int i) { return ((Number) row.get(i)).intValue(); }
+        public long getLong(int i) { return ((Number) row.get(i)).longValue(); }
+        public String getString(int i) { return (String) row.get(i); }
+        public void close() {}''',
+    'android.database.MatrixCursor extends Cursor': '''public MatrixCursor(String[] columns) { names = columns; }
+        public RowBuilder newRow() { return new RowBuilder(); }
+        public class RowBuilder { public RowBuilder add(Object value) { row.add(value); return this; } }''',
+    'com.sevtinge.hyperceiler.libhook.base.BaseLoad': '''public static BaseLoad getXposed() { return null; }
+        public String getFrameworkName() { return null; }
+        public String getFrameworkVersion() { return null; }
+        public long getFrameworkVersionCode() { return 0; }''',
+    'com.sevtinge.hyperceiler.libhook.utils.api.ContextUtils': '''public static final int FlAG_ONLY_ANDROID = 1;
+        public static android.content.Context getContextNoError(int n) { return new android.content.Context(); }'''
+}
+
+
+def run(*args):
+    subprocess.run([str(arg) for arg in args], check=True, timeout=100)
+
+
+def main():
+    compiler = os.environ.get('KOTLINC') or shutil.which('kotlinc')
+    if not compiler:
+        raise SystemExit('Set KOTLINC to your kotlinc executable')
+    jdk = Path(os.environ['JAVA_HOME']) / 'bin'
+    with tempfile.TemporaryDirectory() as work:
+        tmp = Path(work)
+        for i, (package, source) in enumerate(KOTLIN.items()):
+            (tmp / f'Adapter{i}.kt').write_text(f'package {package}\n{source}\n', encoding='utf-8')
+        run(compiler, *tmp.glob('*.kt'), HERE / 'AppHooksTest.kt', HERE / 'BatteryTemperatureTest.kt',
+            SRC / 'rules/securitycenter/battery/BatteryTemperature.kt',
+            SRC / 'rules/fileexplorer/SelectName.kt', SRC / 'rules/screenshot/DeviceShellCustomize.kt',
+            '-include-runtime', '-d', tmp / 'hooks.jar')
+        run(jdk / 'java', '-jar', tmp / 'hooks.jar')
+        for name, body in JAVA.items():
+            package, decl = name.rsplit('.', 1)
+            path = tmp / (decl.split()[0] + '.java')
+            path.write_text(f'package {package};\npublic class {decl} {{\n    {body}\n}}\n', encoding='utf-8')
+        run(jdk / 'javac', '--release', '21', '-encoding', 'UTF-8', '-d', tmp, *tmp.glob('*.java'),
+            HERE / 'WeatherTest.java', SRC / 'base/FrameworkHookGate.java', SRC / 'provider/WeatherPrefsSnapshot.java',
+            SRC / 'rules/weather/WeatherNativeEndpointOS4.java', SRC / 'rules/weather/WeatherPrefObserverOS4.java')
+        run(jdk / 'java', '-cp', tmp, 'com.sevtinge.hyperceiler.libhook.rules.weather.WeatherTest')
+
+
+if __name__ == '__main__':
+    main()
