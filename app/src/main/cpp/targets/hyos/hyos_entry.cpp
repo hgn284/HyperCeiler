@@ -14,6 +14,7 @@
 #include <android/dlext.h>
 #include <android/log.h>
 #include <dlfcn.h>
+#include <algorithm>
 #include <atomic>
 #include <array>
 #include <cstring>
@@ -29,13 +30,13 @@ namespace {
 constexpr char kLogTag[] = "HyperCeiler.HyosEntry";
 // The loader ABIs carry the original caller explicitly. Public dlopen/dlsym
 // trampolines substitute our caller PC and change linker namespaces.
-using Dlopen = void *(*)(const char *, int, const void *);
 using AndroidDlopen = void *(*)(const char *, int, const android_dlextinfo *, const void *);
-using Dlsym = void *(*)(void *, const char *, const void *);
+// dlsym_impl(handle, symbol, scope, caller): the exported __loader_dlsym
+// wrapper nulls the scope argument before branching to this body.
+using DlsymImpl = void *(*)(void *, const char *, const void *, const void *);
 const ZygiskNextAPI *g_api = nullptr;
-Dlopen g_dlopen = nullptr;
 AndroidDlopen g_android_dlopen = nullptr;
-Dlsym g_dlsym = nullptr;
+DlsymImpl g_dlsym = nullptr;
 std::atomic_bool g_registered{false};
 std::atomic_bool g_home_child{false};
 std::atomic_bool g_weather_child{false};
@@ -70,16 +71,16 @@ bool home_child() {
 }
 
 bool pin_home_recents_image(uintptr_t base, uintptr_t entry) noexcept {
-    if (!home_child() || g_dlopen == nullptr || g_dlsym == nullptr
+    if (!home_child() || g_android_dlopen == nullptr || g_dlsym == nullptr
         || base > UINTPTR_MAX - hyos_guard::kHomeEntryVa
         || base + hyos_guard::kHomeEntryVa != entry
         || reinterpret_cast<uintptr_t>(g_app_entry.load(std::memory_order_acquire)) != entry)
         return false;
     if (g_home_recents_handle.load(std::memory_order_acquire) != nullptr) return true;
     const auto *caller = reinterpret_cast<const void *>(entry);
-    void *handle = g_dlopen("libapp_launcher.so", RTLD_NOLOAD | RTLD_NOW, caller);
+    void *handle = g_android_dlopen("libapp_launcher.so", RTLD_NOLOAD | RTLD_NOW, nullptr, caller);
     if (handle == nullptr) return false;
-    if (g_dlsym(handle, hyos_guard::kEntryName, caller) != reinterpret_cast<void *>(entry)) {
+    if (g_dlsym(handle, hyos_guard::kEntryName, nullptr, caller) != reinterpret_cast<void *>(entry)) {
         dlclose(handle);
         return false;
     }
@@ -164,17 +165,36 @@ bool boundary_matches(uintptr_t base, uintptr_t offset, const std::array<T, N> &
     return boundary_read(base + offset, actual.data(), sizeof(actual)) && actual == expected;
 }
 
+// The dlopen_ext and dlsym_impl bodies are inline-hooked at their entries
+// (module_loaded). A ZN inline hook patch occupies the first four words: two
+// trampoline instructions plus an eight-byte literal holding the replacement
+// address, which varies with load bias. Skip that prefix and compare the
+// remaining guarded words exactly.
+constexpr size_t kHookedPatchWords = 4;
+
+template <class T, size_t N>
+bool boundary_matches_tail(uintptr_t base, uintptr_t offset, const std::array<T, N> &expected) {
+    if (base == 0 || offset > UINTPTR_MAX - base || N <= kHookedPatchWords) return false;
+    std::array<T, N> actual{};
+    const uintptr_t at = base + offset + kHookedPatchWords * sizeof(T);
+    return boundary_read(at, actual.data() + kHookedPatchWords,
+                         (N - kHookedPatchWords) * sizeof(T))
+        && std::equal(expected.begin() + kHookedPatchWords, expected.end(),
+                      actual.begin() + kHookedPatchWords);
+}
+
 bool verified_linker(uintptr_t base) {
     using namespace hyos_snapshot_guard;
-    // The exported __loader_dlsym prologue is subsequently inline-hooked. These
-    // private implementations are not changed by this module and remain exact.
+    // Every guarded region is exact except the two hooked bodies, whose first
+    // four words carry the ZN patch. The exported __loader_dlsym wrapper itself
+    // is not hooked; its private implementations are.
     return boundary_matches(base, kLinkerElfVa, kLinkerElf)
         && boundary_matches(base, kLinkerNoteVa, kLinkerNote)
         && boundary_matches(base, kMutexLockVa, kMutexLock)
         && boundary_matches(base, kMutexUnlockVa, kMutexUnlock)
         && boundary_matches(base, kMutexSlowLockVa, kMutexSlowLock)
-        && boundary_matches(base, kDlsymImplVa, kDlsymImpl)
-        && boundary_matches(base, kDlopenExtVa, kDlopenExt);
+        && boundary_matches_tail(base, kDlsymImplVa, kDlsymImpl)
+        && boundary_matches_tail(base, kDlopenExtVa, kDlopenExt);
 }
 
 bool verified_flutter(uintptr_t base) {
@@ -281,9 +301,9 @@ void observe_snapshot(void *handle, const char *symbol, void *target, const void
     g_snapshot_attempt.store(2, std::memory_order_release);
 }
 
-void *hooked_dlsym(void *handle, const char *symbol, const void *caller) {
+void *hooked_dlsym(void *handle, const char *symbol, const void *scope, const void *caller) {
     if (g_dlsym == nullptr) return nullptr;
-    void *target = g_dlsym(handle, symbol, caller);
+    void *target = g_dlsym(handle, symbol, scope, caller);
     const int saved_errno = errno;
     void *result = target;
     if (target != nullptr && (home_child() || weather_child()) && symbol != nullptr
@@ -301,17 +321,6 @@ void record_library(const char *name, void *handle) {
         && (named(name, "libapp_launcher.so") || named(name, "libapp.so"))) {
         hyperceiler_hyos_record_home_library(name);
     }
-}
-
-void *hooked_dlopen(const char *name, int flags, const void *caller) {
-    if (g_dlopen == nullptr) return nullptr;
-    void *handle = g_dlopen(name, flags, caller);
-    const int saved_errno = errno;
-    if (handle != nullptr) weather_card_lifetime::observe_parent_load(name);
-    bind_search_mapping(name, handle, caller);
-    record_library(name, handle);
-    errno = saved_errno;
-    return handle;
 }
 
 void *hooked_android_dlopen(const char *name, int flags, const android_dlextinfo *ext,
@@ -345,6 +354,25 @@ void app_specialized(const ZnHyosAppSpecializeArgs *args) {
     weather_card_lifetime::after_specialization(weather);
 }
 const ZygiskNextHyosModule kHyosModule{ZYGISK_NEXT_HYOS_API_VERSION, app_specialized};
+
+// The exported loader entries are short bti/mov/b stubs. A ZN inline hook
+// patch (two trampoline instructions plus an eight-byte literal) written at
+// an eight-byte stub overflows into the neighbouring thunk and SIGILLs on the
+// first call. Hooking the real body behind the stub keeps the whole patch
+// inside one large function. Returns nullptr when no unconditional branch is
+// found in the probe window.
+void *resolve_body(void *entry) {
+    if (entry == nullptr) return nullptr;
+    const auto *const words = reinterpret_cast<const uint32_t *>(entry);
+    for (int index = 0; index < 6; ++index) {
+        const uint32_t word = words[index];
+        if ((word & 0x7c000000u) != 0x14000000u) continue; // B/BL imm26
+        const int32_t imm = static_cast<int32_t>(word << 6) >> 6;
+        return reinterpret_cast<void *>(reinterpret_cast<uintptr_t>(entry)
+            + static_cast<uintptr_t>(index * 4 + imm * 4));
+    }
+    return nullptr;
+}
 
 bool install_loader(void *target, void *replacement, void **original) {
     if (target == nullptr) return false;
@@ -386,15 +414,25 @@ void module_loaded(void *, const ZygiskNextAPI *api) {
     // pass-through until this process receives an exact Home specialization.
     void *loader_symbol = dlsym(RTLD_DEFAULT, "__loader_dlsym");
     remember_linker_target(loader_symbol);
-    const bool plain = install_loader(dlsym(RTLD_DEFAULT, "__loader_dlopen"),
-        reinterpret_cast<void *>(hooked_dlopen), reinterpret_cast<void **>(&g_dlopen));
-    const bool android = install_loader(dlsym(RTLD_DEFAULT, "__loader_android_dlopen_ext"),
-        reinterpret_cast<void *>(hooked_android_dlopen), reinterpret_cast<void **>(&g_android_dlopen));
-    const bool symbol = install_loader(loader_symbol,
-        reinterpret_cast<void *>(hooked_dlsym), reinterpret_cast<void **>(&g_dlsym));
-    if (!plain || !android || !symbol) {
+    // Hook the real bodies behind the exported stubs, not the stubs: an
+    // eight-byte stub cannot hold a ZN patch without crushing its neighbour
+    // (SIGILL at __loader_shared_globals on the first log call). Both dlopen
+    // entry points share one body, so one hook covers them.
+    void *const dlopen_body = resolve_body(dlsym(RTLD_DEFAULT, "__loader_android_dlopen_ext"));
+    void *const dlsym_body = resolve_body(loader_symbol);
+    if (dlopen_body == nullptr || dlsym_body == nullptr) {
         __android_log_print(ANDROID_LOG_ERROR, kLogTag,
-            "Hyos registration refused: dlopen=%d android=%d dlsym=%d", plain, android, symbol);
+            "Hyos registration refused: loader stubs unresolved dlopen=%p dlsym=%p",
+            dlopen_body, loader_symbol);
+        return;
+    }
+    const bool android = install_loader(dlopen_body,
+        reinterpret_cast<void *>(hooked_android_dlopen), reinterpret_cast<void **>(&g_android_dlopen));
+    const bool symbol = install_loader(dlsym_body,
+        reinterpret_cast<void *>(hooked_dlsym), reinterpret_cast<void **>(&g_dlsym));
+    if (!android || !symbol) {
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag,
+            "Hyos registration refused: android=%d dlsym=%d", android, symbol);
         return;
     }
     const bool registered = runtime->registerModule(&kHyosModule) == ZN_SUCCESS;
