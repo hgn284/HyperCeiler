@@ -2,7 +2,37 @@
 package org.hyperceiler.tests.launcher;
 
 public final class EdgeSpanTest {
+    // A rounded square with a soft edge. At 19/16 scale the old capped
+    // detector ties at two positions on each side, overstating the change.
+    private static double rounded(double factor) {
+        int w = 324, h = 367;
+        int[] pixels = new int[w * h];
+        double half = 210.75 * factor / 2, radius = 52 * factor;
+        for (int y = 0; y < h; y++) {
+            double dy = Math.max(0, Math.abs(y + .5 - 150) - half + radius);
+            if (dy > radius) continue;
+            double extent = half - radius + Math.sqrt(radius * radius - dy * dy);
+            for (int x = 0; x < w; x++) {
+                double intensity = .5 + (extent - Math.abs(x - 162)) / 1.75;
+                int value = (int) Math.round(160 * Math.max(0, Math.min(1, intensity)));
+                pixels[y * w + x] = value * 0x010101;
+            }
+        }
+        int[] peaks = EdgeSpan.measure(pixels, w, h, false);
+        int[] result = EdgeSpan.iconWidth(pixels, w, h, peaks);
+        if (result[2] != 58 || Math.abs(result[0] / 1000.0 - 210.75 * factor) > .2)
+            throw new AssertionError("Bad rounded icon width at " + factor);
+        return result[0] / 1000.0;
+    }
+
     public static void main(String[] args) {
+        double base = rounded(1);
+        for (double factor : new double[]{13.0 / 16, 19.0 / 16})
+            if (Math.abs(rounded(factor) - base * factor) > 4) throw new AssertionError("False positive");
+        if (Math.abs(rounded(1.22) - base * 19 / 16) <= 4) throw new AssertionError("Wrong scale accepted");
+        for (int[] peaks : new int[][]{{-1, -1}, {5, 27}, {8, 24}, {15, 16}})
+            if (EdgeSpan.iconWidth(new int[32 * 32], 32, 32, peaks)[2] != 0)
+                throw new AssertionError("Unexpected centroid from blank or clipped edges");
         int w = 320, h = 360;
         for (int percent : new int[]{60, 80, 100, 120, 140}) {
             int[] pixels = new int[w * h];
@@ -38,6 +68,6 @@ public final class EdgeSpanTest {
             if (Math.abs(span[0] - 35) > 1 || Math.abs(span[1] - 285) > 1)
                 throw new AssertionError("Neighbour mistaken for icon");
         }
-        System.out.println("PASS horizontal and vertical spans, overlapping hotseat, noise and blank controls");
+        System.out.println("PASS spans, rounded icon widths, wrong scale, overlapping hotseat, noise and blank controls");
     }
 }

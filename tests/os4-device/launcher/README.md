@@ -28,6 +28,14 @@ adb -s "$SERIAL" shell am instrument -w -r -e measureEdges yes org.hyperceiler.t
 
 底栏相邻图标的触摸矩形可能有交叠。估计水平边缘时，探针在同一行相邻矩形的重叠区中点划分采样范围，避免把邻近图标的边缘算入当前图标。坐标仍相对于原始触摸矩形。若图形已越过分界线，仍需用其他证据核对。
 
+如果普通图标两侧的分数都达到 64，相邻位置可能同分，最外侧峰值可能高估图标宽度。可在同一帧加测中央带各行的梯度重心，保留原始 `edge` 输出作对照。
+
+```sh
+adb -s "$SERIAL" shell am instrument -w -r -e measureEdges yes -e measureIconWidths yes org.hyperceiler.tests.launcher/.Inspect
+```
+
+新增的 `icon-width` 行依次记录与 `edge` 相同的序号、宽度中位数、四分位距和有效行数。两个宽度统计量的单位均为千分之一像素。只测工作区普通图标。有效行数为零表示无法测量。用相同布局和相同方法分别测基准与目标宽度，按桌面实际编码倍率计算预期值，例如 120% 对应 19/16。宽度离散或边缘缺失时要另行复核。
+
 在该目录运行以下命令可离线测试边缘估计。
 
 ```sh

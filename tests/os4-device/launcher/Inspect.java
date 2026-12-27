@@ -11,6 +11,7 @@ import android.os.SystemClock;
 import android.view.accessibility.AccessibilityNodeInfo;
 
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Set;
 
 /** Launcher measurement. Optional on-device edge estimates never export screenshots or labels. */
@@ -20,6 +21,8 @@ public final class Inspect extends Instrumentation {
             "widget_container", "folder", "icon_icon", "hotseat");
     private boolean workspace;
     private boolean measureEdges;
+    private boolean measureIconWidths;
+    private final BitSet desktopIcons = new BitSet();
     private final ArrayList<Rect> candidates = new ArrayList<>();
     private final ArrayList<Rect> dockIcons = new ArrayList<>();
     private final StringBuilder rows = new StringBuilder();
@@ -27,6 +30,7 @@ public final class Inspect extends Instrumentation {
     @Override public void onCreate(Bundle options) {
         super.onCreate(options);
         measureEdges = options != null && "yes".equals(options.getString("measureEdges"));
+        measureIconWidths = measureEdges && "yes".equals(options.getString("measureIconWidths"));
         start();
     }
 
@@ -41,6 +45,8 @@ public final class Inspect extends Instrumentation {
                 node.getBoundsInScreen(box);
                 if (!box.isEmpty()) {
                     workspace |= "workspace".equals(key);
+                    if (measureIconWidths && !dock && "icon_icon".equals(key))
+                        desktopIcons.set(candidates.size());
                     if (measureEdges && ("icon_icon".equals(key) || "folder".equals(key)
                             || "widget_container".equals(key))) candidates.add(box);
                     if (measureEdges && dock && "icon_icon".equals(key)) dockIcons.add(box);
@@ -80,8 +86,13 @@ public final class Inspect extends Instrumentation {
                     }
                 }
                 rows.append("\nedge ").append(i);
-                for (boolean vertical : new boolean[]{false, true}) {
-                    for (int value : EdgeSpan.measure(pixels, w, h, vertical, leftOverlap, rightOverlap))
+                int[] horizontal = EdgeSpan.measure(pixels, w, h, false, leftOverlap, rightOverlap);
+                for (int value : horizontal) rows.append(" ").append(value);
+                for (int value : EdgeSpan.measure(pixels, w, h, true, leftOverlap, rightOverlap))
+                    rows.append(" ").append(value);
+                if (desktopIcons.get(i)) {
+                    rows.append("\nicon-width ").append(i);
+                    for (int value : EdgeSpan.iconWidth(pixels, w, h, horizontal))
                         rows.append(" ").append(value);
                 }
             }
