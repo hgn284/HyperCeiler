@@ -11,9 +11,10 @@ open class FileListItem(private val mFileNameTextView: TextView?) {
     fun onFinishInflate() {}
 }
 class InheritedLabel(label: TextView) : FileListItem(label)
-class FileGridItem(private val mFileNameTextView: TextView) {
+open class FileGridItem(private val mFileNameTextView: TextView) {
     fun onFinishInflate() {}
 }
+class FileGridItemWithFav(label: TextView) : FileGridItem(label)
 class DocsGridItemWithFav(private val mFileNameTextView: TextView) {
     fun onFinishInflate() {}
 }
@@ -43,7 +44,7 @@ fun main() {
     val prefix = "com.android.fileexplorer.view."
     val layouts = mapOf<Class<*>, (TextView) -> Any>(
         FileListItem::class.java to ::InheritedLabel,
-        FileGridItem::class.java to ::FileGridItem,
+        FileGridItem::class.java to ::FileGridItemWithFav,
         DocsGridItemWithFav::class.java to ::DocsGridItemWithFav,
         ListItemView::class.java to ::ListItemView,
         GridItemView::class.java to ::GridItemView

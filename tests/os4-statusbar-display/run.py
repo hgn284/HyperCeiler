@@ -15,18 +15,25 @@ RULE = (HERE.parents[1] / "library/libhook/src/main/java/com/sevtinge/hyperceile
 
 def settings():
     xml = HERE.parents[1] / "library/core/src/main/res/xml"
-    for config, code, pref in [
-        ("system_ui_status_bar_icon_manage_new.xml", "icon/all/NotificationIconColumns.java",
-         "system_ui_status_bar_notification_icon_maximum"),
-        ("system_ui_status_bar_battery_styles.xml", "icon/all/BatteryStyle.kt",
-         "system_ui_status_bar_battery_style_vertical_offset"),
-    ]:
+    app = "{http://schemas.android.com/apk/res-auto}"
+
+    def check_default(config, code, pref):
         row, = [element for element in ET.parse(xml / config).iter()
                 if element.get("{http://schemas.android.com/apk/res/android}key") == "prefs_key_" + pref]
-        default = row.attrib["{http://schemas.android.com/apk/res-auto}defaultValue"]
+        default = row.attrib[app + "defaultValue"]
         if f'getInt("{pref}", {default})' not in (RULE / code).read_text(encoding="utf-8"):
             raise ValueError(f"{pref} differs from slider default {default}")
-    print("PASS notification count and battery offset defaults agree with settings XML")
+        return row
+
+    check_default("system_ui_status_bar_icon_manage_new.xml", "icon/all/NotificationIconColumns.java",
+                  "system_ui_status_bar_notification_icon_maximum")
+    for key in ("font_size", "font_mark_size", "left_margin", "right_margin", "vertical_offset", "vertical_offset_mark"):
+        row = check_default("system_ui_status_bar_battery_styles.xml", "icon/all/BatteryStyle.kt",
+                            "system_ui_status_bar_battery_style_" + key)
+        shift = {"vertical_offset": "12", "vertical_offset_mark": "13"}.get(key, "0")
+        if row.get(app + "dividerValue") != "2" or row.get(app + "negativeShift", "0") != shift:
+            raise ValueError(f"{key} is no longer expressed in half-dp with shift {shift}")
+    print("PASS notification count and all six battery slider defaults, units and shifts")
 
 
 def verify(index):
@@ -58,7 +65,8 @@ def verify(index):
         "mBatteryPercentMarkView": "Landroid/widget/TextView;", "mBatteryPercentView": "Landroid/widget/TextView;",
         "mBatteryChargingView": "Landroid/widget/ImageView;"
     }, {"onBatteryStyleChanged": "(I)V", "onChanged": "(Z)V", "updateChargeAndText": "()V", "updateAll": "()V",
-        "onLayout": "(ZIIII)V"})
+        "onLayout": "(ZIIII)V", "onMeasure": "(II)V", "onDensityOrFontScaleChanged": "()V",
+        "onFinishInflate": "()V", "onMiuiThemeChanged": "(Z)V", "onUiModeChanged": "()V"})
     check(icon, {"mCharging": "Z", "mQuickCharging": "Z"}, {"clearTint": "()V", "onDarkChangeInternal": "()V"})
     check(hollow, {"textPaint": "Landroid/graphics/Paint;", "hollowTextPaint": "Landroid/graphics/Paint;"},
           {"onDraw": "(Landroid/graphics/Canvas;)V"})

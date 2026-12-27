@@ -39,5 +39,15 @@ python3 tests/os4-home-shennong/check_home_routes.py
 - Dock 横向边距以真实 cellLayout 方法核对调用。8.01.03.343 直接调用 calculatePositionX 并把结果写入最终偏移，S44 识别旧版布局辅助。两条返回路径合计模拟 72 组索引及边距组合。Java 另测 4 条通知、8 组工作区与 Dock 独立边距，搜索测试核对 46 条原始 XML 路由及 3 个隔离条件。
 - 新的工作区横向内边距路径仅对实机 GNU build-id 启用。测试修改 build-id 或破坏调用及运算后要求拒绝匹配，并检查正常和行高不一致时的落点计算。
 - 中号文件夹横向和竖向缩放覆盖八种带或不带前缀的设置通知、两个无关键、一个既有键和三组配置快照。
+- 工作区上、下、横向边距覆盖 12 种设置通知。Java 测试在图标缩放开启时，逐一核对三个开关的八种组合，分别测试缺省值、调整值与越界值，共 24 组配置快照。
+- 启动测试枚举 256 组调节项和 5 种映射时机。仅当工作区边距开启、Dart 库尚未映射且首屏尚未完成时，工作线程才会在 Rust 解析前重试，最多 4 次。所有映射仍须通过相同的来源和布局校验。
 
 这些数字只反映选定的静态解析与模拟测试。它们无法确认 Xposed 作用域、运行时绑定、界面效果和每个开关的实际行为。Dock 容量和横向边距还需在手机上验证拖入、拖出、排序和桌面重启后的布局。文件夹归位需实机验证三项工作区边距变化时的开合落点、跨屏、恢复默认和桌面重启。
+
+## 文件夹归位的实机回归
+
+1. 记录原始设置，开启工作区横向边距，数值从中性值 20 改为 28 dp。冷启动系统桌面并保持亮屏、桌面可见。按同一桌面进程收集 `HyperCeiler.HomeLayout` 日志。
+2. `first-render executable discovery ... workspace=1` 说明已识别首屏工作区。让后台扫描继续，等到 `layout executable feature bank` 和 `layout hooks live`。小米 14 Pro Ti 的 r4928 冷启动约 45 秒后采样才看到后两项。采样结束时若只有首屏日志，记为待确认。
+3. 检查 `folder geometry bank bound at semantic sites=5`。另两条 `drop geometry bank bound at scanned sites=2` 和 `feature=folder_preview_return` 分别报告拖动归位、选中预览，三者独立。8.01.03.343 采用 Dock 直接计算路径，`knobs=7/8` 中缺的是旧版 Dock 辅助入口。工作区两个布局方法仍需有有效入口，横向增量应为 8。
+4. 核对 `workspace layout splice occupied=1` 和 `GridOccupiedCellDelegate.performLayout` 的计数。开合不同位置的工作区文件夹，检查 `folder geometry body kind=` 的 0 至 4、`ready=1`、`valid=1` 和横向增量。仅 0 和 2 查已绘制网格的缓存，未命中时也能按设置完成计算。
+5. 比对每轮开合前后同一文件夹的坐标，然后恢复原设置、重启桌面，重新测量。开合前后坐标稳定可确认归位，调整边距和恢复默认后的坐标差异才能确认网格变化。

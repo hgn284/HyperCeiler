@@ -13,11 +13,12 @@ python tests/os4-apps/sticky.py
 
 ## 跨版本 DEX 检查
 
-使用 JADX 1.5.6 所带的 dexlib2 对已提取的手机管家、相机 APK 运行以下两条命令。两者均不需要启动 Android。
+使用 JADX 1.5.6 所带的 dexlib2 检查已提取的应用和框架文件，无需启动 Android。
 
 ```sh
 java -cp /path/to/jadx-1.5.6-all.jar tests/os4-apps/CheckBatteryTargets.java /path/to/MIUISecurityCenter.apk
 java -cp /path/to/jadx-1.5.6-all.jar tests/os4-camera-black-leica/CheckLeicaTargets.java /path/to/MiuiCamera.apk
+java -cp /path/to/jadx-1.5.6-all.jar tests/os4-apps/CheckExplorerTargets.java /path/to/com.android.fileexplorer.apk /path/to/framework.jar
 ```
 
 | OS4 样本 | 手机管家 | 电池页 / 充电保护页温度 | 今日充电次数 | 相机 | 徕卡背景 / 模式 |
@@ -45,7 +46,7 @@ java -cp /path/to/jadx-1.5.6-all.jar tests/os4-camera-black-leica/CheckLeicaTarg
 
 ## 真机复核步骤
 
-1. 在测试作用域分别开启文件名单行、长按选择，再同时开启。检查普通列表、网格、文档网格和「最近」页的列表与网格。滚动后再次长按文件名，确认关闭其中一项不会改写另一项。
+1. 分别开启文件名单行、长按选择，再同时开启。检查普通列表、网格、文档网格和「最近」页。用下载目录中无隐私的长文件名测试，滚动后长按标签内的文字，观察文本选择手柄和「复制」动作。部分选中时点「全选」，确认选择范围。取消后，长按文件图标应仍能进入文件多选。Android 17 的只读可选文字没有自定义长按监听时，无障碍节点可以显示 long-clickable=false，需按实际触摸结果判断。仅观察菜单无需读写剪贴板。
 2. 在带壳截屏配置中分别填写 `houji_PK`、`shennong_GY` 和不存在的代号。检查预览与导出是否一致，未知代号应保持系统原有选择。
 3. 开启小窗记忆后，将普通应用转为小窗，移动并缩放，退出后重新从桌面或最近任务打开。核实同应用跳转、显式全屏、系统排除项保持原行为。手动切换回全屏时检查该应用的记忆能否清除。
 4. 在不支持的天气原生镜像上保留原校验。天气主机测试只保证偏好变化时旧查询不会覆盖新配置。

@@ -65,6 +65,13 @@ target_sources(HyperCeilerNative PRIVATE targets/home/home_layout_config.cpp
     targets/home/home_layout_dart_arm64.S
     targets/home/home_back_gesture_arm64.S)
 
+# This unit searches the launcher's full executable inventory before the
+# first workspace layout. Keep debug symbols but optimize that cold path.
+if(NOT HYPERCEILER_HYOS_BACKEND)
+    set_property(SOURCE targets/home/home_layout_hooks.cpp APPEND PROPERTY
+        COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
+endif()
+
 # Launcher tweaks: the sign- and symbol-table-driven plan/apply path for the grid,
 # icon-size and recents-clear features. Its files are third-party (Apache-2.0) and keep
 # their own headers; the resolver locates every site from the image's own symbol table or

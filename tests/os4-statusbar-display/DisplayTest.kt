@@ -35,6 +35,50 @@ private class Meter : View() {
         after.getValue(name)(Param(this, skipped, failed))
 }
 
+private fun testStyleRefresh() {
+    // Real 523 dpi meter geometry, followed by a density change and a return
+    // to the original density. updateAll resets the OEM fonts and mark padding.
+    for (hideMark in listOf(false, true)) {
+        val meter = Meter()
+        val digits = meter.mBatteryPercentView
+        val mark = meter.mBatteryPercentMarkView
+        if (hideMark) BatteryDisplayOS4.installVisibility(Meter::class.java, false, false, true, false) { throw it }
+        BatteryDisplayOS4.installSwap(Meter::class.java)
+        val style = BatteryDisplayOS4.TextStyle(18f, 12f, true, hideMark, 8, 6, 16, 11)
+        BatteryDisplayOS4.installText(Meter::class.java, style) { throw it }
+        for (dpi in listOf(523, 480, 523)) {
+            digits.density = dpi / 160f
+            mark.density = digits.density
+            repeat(3) {
+                digits.size = 12.5f
+                digits.typeface = null
+                mark.size = 10f
+                mark.setPaddingRelative(0, 3, 0, 0)
+                meter.emit("updateAll")
+                check(digits.typeface === Typeface.DEFAULT_BOLD && digits.size == 18f)
+                val end = if (dpi == 523) 10 else 9
+                check(digits.paddingStart == if (dpi == 523) 13 else 12)
+                check(digits.paddingTop == if (dpi == 523) 7 else 6)
+                check(digits.paddingEnd == if (hideMark) end else 0)
+                if (hideMark) check(mark.visibility == View.GONE)
+                else check(mark.size == 12f && mark.paddingTop == -3 && mark.paddingEnd == end)
+                // Simulate an OEM relayout followed by a duplicate after-hook.
+                val icon = meter.mBatteryDigitalView
+                val text = meter.mBatteryPercentContainer
+                icon.left = 0
+                icon.right = 92
+                text.left = 92
+                text.right = if (hideMark) 213 else 248
+                val width = text.width
+                repeat(2) { meter.emit("onLayout") }
+                check(text.left == 0 && text.width == width && icon.left == width && icon.width == 92)
+            }
+        }
+        after.clear()
+    }
+    println("PASS external style refresh, density round-trip, hidden mark and repeated container swap")
+}
+
 private fun testExternalText() {
     val meter = Meter()
     val number = meter.mBatteryPercentView
@@ -75,6 +119,7 @@ private fun testExternalText() {
 }
 
 fun main() {
+    testStyleRefresh()
     testExternalText()
     check(ClockSlotsOS4.resolve("keyguard_clock") == null)
     check(ClockSlotsOS4.resolve("unknown") == null)

@@ -6145,6 +6145,18 @@ void *worker(void *) {
     prime_home_layout_first_render_locked();
     push_tweaks(config);
 
+#ifndef HYPERCEILER_HYOS_BACKEND
+    // Only this worker waits, under its existing setup lease. A busy APK
+    // mapping must pass the full inventory and source guards on a fresh
+    // read. Keep the one-shot primary bank and its normal cleanup policy.
+    home_layout::retry_workspace_mapping(config.knobs,[]{
+        return !g_dart&&!g_first_render_finished.load(std::memory_order_acquire);
+    },[]{
+        wait_layout_pass(50);
+        g_dart_discovery_retry.reset();
+        prime_home_layout_first_render_locked();
+    });
+#endif
     service_back_regions();
     prime_home_layout_first_render_locked();
     std::optional<Located> located;
