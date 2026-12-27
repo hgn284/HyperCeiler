@@ -12,6 +12,30 @@
 using namespace home_startup;
 
 static void check_first_render_safety() {
+    // A normal worker must not activate disabled icon sites found by discovery.
+    // The same worker still owns the sites after a hot switch back to stock.
+    {
+        struct Slot { bool address=true, registered=false, backend_owned=false, pending=false; };
+        std::array<Slot,13> slots{};
+        std::vector<size_t> planned{0};
+        auto append=[&](bool requested) {
+            const auto pending=[](const Slot& s){return s.pending;};
+            auto added=home_layout::append_icon_slots(slots,planned,1,6,requested,pending);
+            return added+home_layout::append_icon_slots(slots,planned,9,4,requested,pending);
+        };
+        assert(append(false)==0 && planned.size()==1);
+        slots[1].registered=true;
+        slots[5].backend_owned=true;
+        slots[12].pending=true;
+        assert(append(false)==3 && (planned==std::vector<size_t>{0,1,5,12}));
+        slots[9].address=false;
+        assert(append(true)==6 && planned.size()==10);
+        assert(append(true)==0 && append(false)==0 && planned.size()==10);
+        slots[9].address=true;
+        assert(append(false)==0);
+        assert(append(true)==1 && planned.back()==9);
+        assert(append(false)==0 && planned.size()==11);
+    }
     // Independent icons and widgets can share a narrow pass.
     // A neutral value on any enabled knob still counts as a request.
     for (bool icon : {false,true}) for (bool widget : {false,true}) {

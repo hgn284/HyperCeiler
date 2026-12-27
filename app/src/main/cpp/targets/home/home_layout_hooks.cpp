@@ -792,6 +792,7 @@ home_layout::BackWindowShape g_back_window_shape{};
 std::atomic_int g_dock_horizontal_delta{0};
 std::atomic_uint64_t g_dock_horizontal_hits{0},g_dock_horizontal_applied{0};
 std::atomic_uint64_t g_scale_request_diagnostic{UINT64_MAX};
+std::atomic_bool g_icon_scale_requested{false};
 std::atomic_int g_dock_title_requested{-1};
 std::shared_ptr<const home_layout::RecentConfig> g_recent_config;
 std::atomic_bool g_drawer_search_requested{false},g_drawer_search_ready{false};
@@ -866,6 +867,7 @@ void sync_title_config(const home_layout::Config &config) {
         return __atomic_exchange_n(target,bits,__ATOMIC_ACQ_REL)!=bits;
     };
     bool scales_changed=publish_scale(&hc_icon_scale_bits,icon_scale);
+    g_icon_scale_requested.store(config.tweaks.icon_scale_enabled,std::memory_order_release);
     scales_changed|=publish_scale(&hc_small_folder_scale_bits,config.object_scales[0].factor());
     scales_changed|=publish_scale(&hc_big_folder_scale_bits,config.object_scales[1].factor());
     scales_changed|=publish_scale(&hc_widget_scale_bits,config.object_scales[2].factor());
@@ -5543,10 +5545,11 @@ size_t arm_hooks(std::vector<size_t> &order) {
         std::find(order.begin(), order.end(), kNativeColumnsSlot) == order.end()) {
         order.push_back(kNativeColumnsSlot); ++added;
     }
-    for(size_t i=kIconRenderSlotBase;i<kIconRenderSlotBase+6;++i)
-        if(g_slots[i].address&&std::find(order.begin(),order.end(),i)==order.end()){order.push_back(i);++added;}
-    for(size_t i=kProgressIconSlotBase;i<kProgressIconSlotBase+4;++i)
-        if(g_slots[i].address&&std::find(order.begin(),order.end(),i)==order.end()){order.push_back(i);++added;}
+    const bool icons_requested=g_icon_scale_requested.load(std::memory_order_acquire);
+    const auto pending=[](const auto& slot){return nhk::slot_has_pending(slot);};
+    const auto icons=home_layout::append_icon_slots(g_slots,order,kIconRenderSlotBase,6,icons_requested,pending);
+    const auto progress=home_layout::append_icon_slots(g_slots,order,kProgressIconSlotBase,4,icons_requested,pending);
+    added+=icons+progress;
     if(g_slots[kFolderIconScaleSlot].address&&std::find(order.begin(),order.end(),kFolderIconScaleSlot)==order.end()) {
         order.push_back(kFolderIconScaleSlot);++added;
     }
@@ -6409,6 +6412,12 @@ void *worker(void *) {
         for (const KnobRuntime &knob : g_knobs) {
             if (knob_ready(knob)) ++bound;
         }
+        const auto icon_sites=std::count_if(order.begin(),order.end(),[](size_t i) {
+            return (i>=kIconRenderSlotBase && i<kIconRenderSlotBase+6)
+                || (i>=kProgressIconSlotBase && i<kProgressIconSlotBase+4);
+        });
+        __android_log_print(ANDROID_LOG_INFO, kTag,
+            "icon scale worker requested=%d planned=%zu",config.tweaks.icon_scale_enabled,size_t(icon_sites));
         __android_log_print(ANDROID_LOG_INFO, kTag,
             "layout hooks live grid=%d cell=%dx%d knobs=%zu/%zu captures=%d "
             "animation=%d/%d m%d%% r%d%% age=%llums",
@@ -8001,6 +8010,7 @@ bool adopt_layout_state() {
     for(auto& failures:g_layout_contract_declines)failures.store(0,std::memory_order_relaxed);
     for(auto& live:g_scale_live_diagnostic)live.store(2,std::memory_order_relaxed);
     g_scale_request_diagnostic.store(UINT64_MAX,std::memory_order_relaxed);
+    g_icon_scale_requested.store(false,std::memory_order_release);
     hc_folder_anim_scale0_original=hc_folder_anim_scale1_original=hc_folder_anim_scale2_original=nullptr;
     hc_folder_anim_scale3_original=hc_folder_anim_scale4_original=nullptr;
     std::fill(std::begin(hc_widget_scale_originals),std::end(hc_widget_scale_originals),nullptr);hc_widget_dispatch_entry=0;
@@ -8487,7 +8497,13 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
     const auto insets=home_layout::inset_only_first_render(config);
     const auto scale=!g_runtime_features_scanned&&!g_first_render_features_scanned
         ?home_layout::first_render_scale(config):home_layout::EarlyScale::none;
+#ifdef HYPERCEILER_DOCK_NATIVE_MOTION
+    const auto scan_started=monotonic_ms();
+#endif
     if(!ensure_runtime_features(insets,scale))return;
+#ifdef HYPERCEILER_DOCK_NATIVE_MOTION
+    const auto scan_finished=monotonic_ms();
+#endif
     // List restoration truncates to the stock maximum before the worker bank
     // exists. Publish the COMPLETE load/reset/drag/spacing bank in this loader
     // window, with page protection, before any Hotseat controller consumes it.
@@ -8613,10 +8629,19 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
             },margin_end,insets.dock_bottom);
     };
 #ifdef HYPERCEILER_DOCK_NATIVE_MOTION
+    const auto bound=monotonic_ms();
     const bool guard_ready=order.empty()||home_madvise_prepare_first_render(
         worker&&(workspace_requested||dock_end||margin_end||scale!=home_layout::EarlyScale::none)
             &&!home_layout_engine::InLoaderCallback());
+    const auto prepared=monotonic_ms();
     const bool installed=guard_ready&&!order.empty()&&install_first_render();
+    const auto finished=monotonic_ms();
+    if(scan_started && scan_started<=scan_finished && scan_finished<=bound && bound<=prepared && prepared<=finished)
+        __android_log_print(ANDROID_LOG_INFO,kTag,
+            "first-render timing worker=%d scan=%llu bind=%llu guard=%llu install=%llu ms",
+            worker,static_cast<unsigned long long>(scan_finished-scan_started),
+            static_cast<unsigned long long>(bound-scan_finished),static_cast<unsigned long long>(prepared-bound),
+            static_cast<unsigned long long>(finished-prepared));
     __android_log_print(ANDROID_LOG_INFO,kTag,"first-render bank slots=%zu valid=%d guard=%d installed=%d",order.size(),order_valid,guard_ready,installed);
 #else
     if(!order.empty())(void)install_first_render();

@@ -43,6 +43,22 @@ inline constexpr bool early_widgets(EarlyScale scale) {
     return scale == EarlyScale::widget || scale == EarlyScale::icon_and_widget;
 }
 
+// Discovery can find icon sites even on a desktop using stock sizes.
+// Do not install those sites just because the worker found them. A disabled
+// preference must still leave existing ownership and pending cleanup visible.
+template<class Slots, class Order, class Pending>
+inline std::size_t append_icon_slots(const Slots& slots, Order& order, std::size_t first,
+                                     std::size_t count, bool requested, Pending pending) {
+    const auto before = order.size();
+    for (std::size_t i = first; i < first + count; ++i) {
+        const auto& slot = slots[i];
+        if (!slot.address || (!requested && !slot.registered && !slot.backend_owned && !pending(slot)))
+            continue;
+        if (std::find(order.begin(), order.end(), i) == order.end()) order.push_back(i);
+    }
+    return order.size() - before;
+}
+
 // Both icon dimensions and widget observers can cache stock children.
 // They can share a single scan when no other first-frame consumer is requested.
 template<class Config>
