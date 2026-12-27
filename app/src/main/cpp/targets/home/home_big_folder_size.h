@@ -62,21 +62,28 @@ struct BigFolderDockGetter {
     uint32_t check_va=0, getter_va=0;
     home_dynamic::Body words;
 };
-inline bool big_folder_dock_getter(const home_dynamic::Body& check,const home_dynamic::Body& size,
-    const BigFolderDockGetter& source,int& flag,int& info) {
+// A read-only symbol root, never a splice. Unlike a normal Dart function,
+// only the late-initialization failure path establishes a frame. Validate the
+// complete leaf in both the symbol registry and the field/call-site proof.
+inline bool big_folder_hotseat_leaf(const home_dynamic::Body& g,int& info,int& type) {
     using namespace home_dynamic;
-    const auto& g=source.words;
-    int32_t type=0,size_type=0,receiver=0;
-    if(!source.check_va||!source.getter_va||check.size()<92||g.size()<27||size.size()<10
-        ||!receiver_slot(check,1,receiver)||!dart_ldur_w(g[0],1,2,&info)||!field(info)
+    if(g.size()!=27||!dart_ldur_w(g[0],1,2,&info)||!field(info)||info<7
         ||g[1]!=0x8b1c8042u||g[2]!=0xf9402370u||g[3]!=0x6b10005fu
-        ||big_folder_cond_target(g[4],4,0)!=22||!dart_ldur_x(g[5],2,1,&type)||!field(type)
-        ||g[22]!=0xa9bf79fdu||g[23]!=0xaa0f03fdu||!big_folder_late_error(g,24)
-        ||!dart_ldur_x(size[9],0,2,&size_type)||size_type!=type)return false;
+        ||big_folder_cond_target(g[4],4,0)!=22||!dart_ldur_x(g[5],2,1,&type)||!field(type)||type<7
+        ||g[22]!=0xa9bf79fdu||g[23]!=0xaa0f03fdu||(g[24]&0xffc003ffu)!=0x91400369u
+        ||(g[25]&0xffc003ffu)!=0xf9400129u||!dart_is_bl(g[26]))return false;
     constexpr uint32_t classify[]={0xb101943f,0x540000e0,0xb101983f,0x540000a0,
         0xb1019c3f,0x54000060,0xb101a43f,0x54000061,0x910082c0,0x14000006,
         0xb101a83f,0x910082d0,0x9100c2d1,0x9a910202,0xaa0203e0,0xd65f03c0};
-    if(!std::equal(std::begin(classify),std::end(classify),g.begin()+6))return false;
+    return std::equal(std::begin(classify),std::end(classify),g.begin()+6);
+}
+inline bool big_folder_dock_getter(const home_dynamic::Body& check,const home_dynamic::Body& size,
+    const BigFolderDockGetter& source,int& flag,int& info) {
+    using namespace home_dynamic;
+    int32_t type=0,size_type=0,receiver=0;
+    if(!source.check_va||!source.getter_va||check.size()<92||size.size()<10
+        ||!receiver_slot(check,1,receiver)||!big_folder_hotseat_leaf(source.words,info,type)
+        ||!dart_ldur_x(size[9],0,2,&size_type)||size_type!=type)return false;
     unsigned calls=0;
     for(size_t i=0;i<check.size();++i)
         if(dart_call_to(check[i],source.check_va+uint32_t(i*4),source.getter_va)){

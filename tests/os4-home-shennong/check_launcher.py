@@ -38,7 +38,7 @@ BIG_FOLDER = [
 ]
 
 
-def symbol_input(image, scratch):
+def symbol_input(image, scratch, runtime):
     # The launcher ships a compressed mini-symbol table. Use the next function,
     # including anonymous code between symbols, exactly as SymbolIndex::SpanFrom.
     if image[:6] != b"\x7fELF\x02\x01":
@@ -81,6 +81,18 @@ def symbol_input(image, scratch):
         va = roots[name]
         span = addresses[bisect_right(addresses, va)] - va
         rows.append(f"{va} {span} {va - text[3] + text[4]}")
+    # An ELF name by itself is insufficient. Feed exactly the spans admitted
+    # by the real registry and independently cross-check them with readelf.
+    start = len(rows) - len(DOCK) - len(BIG_FOLDER)
+    registered = subprocess.check_output([runtime, scratch / "libapp.so", *BIG_FOLDER, *ROOTS[:9]],
+                                         text=True).splitlines()
+    if registered[len(BIG_FOLDER):] != rows[:9]:
+        raise ValueError("Runtime folder title index disagrees with readelf")
+    registered = registered[:len(BIG_FOLDER)]
+    if rows[start:start+len(BIG_FOLDER)] != registered:
+        raise ValueError("Runtime symbol index disagrees with readelf")
+    rows[start:start+len(BIG_FOLDER)] = registered
+    print(f"big_folder_runtime_roots={len(registered)} cache_negative_controls=passed", flush=True)
     return "\n".join(rows) + "\n"
 
 
@@ -92,9 +104,18 @@ def main(apks):
         so = scratch / "libapp.so"
         probe = scratch / "probe"
         dispatch = scratch / "startup_dispatch_test"
+        runtime = scratch / "symbol_probe"
+        tweaks = CPP / "targets/home/tweaks"
+        (scratch / "android").mkdir()
+        (scratch / "android/log.h").write_text("#define __android_log_print(...) ((void)0)\n")
+        decoders = [tweaks / "xz" / (name + ".c") for name in
+                    ("xz_crc32", "xz_crc64", "xz_dec_lzma2", "xz_dec_stream")]
+        subprocess.run([os.environ.get("CC", "gcc"), "-O1", "-c", *decoders], cwd=scratch, check=True)
         compiler = [os.environ.get("CXX", "g++"), "-std=c++20", "-O1",
                     "-I", CPP, "-I", CPP / "targets/home"]
         subprocess.run([*compiler, HERE / "layout_probe.cpp", "-o", probe], check=True)
+        subprocess.run([*compiler, "-I", scratch, HERE / "symbol_probe.cpp", tweaks / "symtab.cpp",
+                        tweaks / "scanner.cpp", *scratch.glob("*.o"), "-o", runtime], check=True)
         subprocess.run([*compiler, "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
                         HERE / "startup_dispatch_test.cpp", "-o", dispatch], check=True)
         failed = False
@@ -105,7 +126,7 @@ def main(apks):
             print("libapp.sha256=" + digest, flush=True)
             so.write_bytes(image)
             subprocess.run([dispatch, so, digest], check=True)
-            result = subprocess.run([probe, so], text=True, input=symbol_input(image, scratch),
+            result = subprocess.run([probe, so], text=True, input=symbol_input(image, scratch, runtime),
                                     stdout=subprocess.PIPE)
             print(result.stdout, end="", flush=True)
             matches = {k: v for row in result.stdout.splitlines() if "=" in row
