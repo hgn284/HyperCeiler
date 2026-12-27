@@ -5,6 +5,24 @@
 #include <span>
 
 namespace home_layout {
+// The hotseat controller caches its Y origin before most widgets are built.
+// Only defer optional widget/icon scans if no other first-frame control needs
+// them. The worker still resolves the complete bank for later live changes.
+template<class Config>
+inline bool bottom_only_first_render(const Config& config) {
+    if (!config.knobs[0].enabled || config.grid_enabled || config.dock_horizontal
+        || config.tweaks.hotseat_unlimited || config.tweaks.icon_scale_enabled
+        || config.tweaks.folder_enabled || config.tweaks.pad_enabled || config.tweaks.fold_enabled
+        || config.drawer_hide_search || config.dock_show_title || !config.title_custom_labels.empty()
+        || config.folder_auto_close || config.folder.full_width || config.folder.title_center
+        || config.folder.padding_enabled) return false;
+    for (std::size_t i = 1; i < config.knobs.size(); ++i)
+        if (config.knobs[i].enabled) return false;
+    for (const auto& scale : config.object_scales)
+        if (scale.enabled) return false;
+    return true;
+}
+
 // A cold OS4 runtime inventory can finish hundreds of milliseconds after
 // discovery. Only the layout worker may wait once for the current owner.
 // Never wait on the loader or start a second installation on timeout.

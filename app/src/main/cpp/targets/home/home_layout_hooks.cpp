@@ -1811,7 +1811,7 @@ bool ensure_dart_library() {
     return true;
 }
 
-bool ensure_runtime_features() {
+bool ensure_runtime_features(bool bottom_only=false) {
     // General discovery belongs to the worker. Only the first-render geometry
     // dependency subset may run before it under the same setup lease; this
     // executable-only pass does not decode symbols or enter Binder/dlsym.
@@ -1846,11 +1846,19 @@ bool ensure_runtime_features() {
             g_runtime_features.indicator_slide=home_layout::features::indicator_slide_feature(*code);
         }
         g_runtime_features.icon=home_layout::features::icon_feature(*code);
+        if(g_runtime_features.icon)
+            g_runtime_features.dock_margin=home_layout::features::layout_scalar_feature(
+                *code,g_runtime_features.icon->current,true);
+        if(bottom_only) {
+            g_first_render_features_scanned=true;
+            __android_log_print(ANDROID_LOG_INFO,kTag,"first-render bottom only icon=%d margin=%d",
+                bool(g_runtime_features.icon),bool(g_runtime_features.dock_margin));
+            return true;
+        }
         if(g_runtime_features.icon) {
             const auto& icon=*g_runtime_features.icon;
             g_runtime_features.desktop=home_layout::features::desktop_icon_feature(*code,icon);
             if(g_runtime_features.desktop)g_runtime_features.progress=home_layout::features::progress_icon_feature(*code,icon,*g_runtime_features.desktop);
-            g_runtime_features.dock_margin=home_layout::features::layout_scalar_feature(*code,icon.current,true);
             g_runtime_features.dock_position=home_layout::features::dock_position_feature(*code,icon.current);
             g_runtime_features.medium_folders=home_layout::features::medium_folder_feature(*code,icon.current);
             g_runtime_features.closed_size=home_layout::features::folder_closed_size(*code);
@@ -8443,7 +8451,8 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
     // The existing worker owns recovery/adoption, including partial failures.
     discovery_scope.attempted=true;
     g_first_render_discovery=true;
-    if(!ensure_runtime_features())return;
+    const bool bottom_only=home_layout::bottom_only_first_render(config);
+    if(!ensure_runtime_features(bottom_only))return;
     // List restoration truncates to the stock maximum before the worker bank
     // exists. Publish the COMPLETE load/reset/drag/spacing bank in this loader
     // window, with page protection, before any Hotseat controller consumes it.
@@ -8455,12 +8464,14 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
     bind_indicator_first_render();
     const bool workspace_requested=config.knobs[2].enabled||config.knobs[3].enabled||config.knobs[4].enabled;
     if(workspace_requested)bind_workspace_geometry_first_render();
-    (void)bind_icon_render();(void)bind_desktop_icon_render();(void)bind_progress_icon_render();
-    (void)bind_folder_icon_scale();(void)bind_folder_animation_scale();
-    (void)bind_folder_app_return_scale();(void)bind_widget_scale();
-    (void)bind_dock_position();
-    (void)bind_drawer_search();
-    (void)bind_title_custom();
+    if(!bottom_only) {
+        (void)bind_icon_render();(void)bind_desktop_icon_render();(void)bind_progress_icon_render();
+        (void)bind_folder_icon_scale();(void)bind_folder_animation_scale();
+        (void)bind_folder_app_return_scale();(void)bind_widget_scale();
+        (void)bind_dock_position();
+        (void)bind_drawer_search();
+        (void)bind_title_custom();
+    }
     auto& knob=g_knobs[0];
     if(!knob.hook_address&&g_runtime_features.dock_margin) {
         const auto& feature=*g_runtime_features.dock_margin;

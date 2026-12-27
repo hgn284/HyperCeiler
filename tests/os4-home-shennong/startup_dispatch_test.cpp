@@ -12,6 +12,34 @@
 using namespace home_startup;
 
 static void check_first_render_safety() {
+    using home_layout::bottom_only_first_render;
+    home_layout::Config cfg{};
+    assert(!bottom_only_first_render(cfg));
+    for (int delta : {0, 40}) {
+        cfg.knobs[0].enabled=true;
+        cfg.knobs[0].delta_dp=delta;
+        assert(bottom_only_first_render(cfg));
+        for (size_t i=1; i<cfg.knobs.size(); ++i) {
+            auto other=cfg;
+            other.knobs[i].enabled=true;
+            assert(!bottom_only_first_render(other));
+        }
+        for (auto& scale : cfg.object_scales) {
+            scale.enabled=true;
+            assert(!bottom_only_first_render(cfg));
+            scale.enabled=false;
+        }
+        for (auto flag : {&cfg.grid_enabled, &cfg.tweaks.hotseat_unlimited, &cfg.tweaks.icon_scale_enabled,
+                &cfg.tweaks.folder_enabled, &cfg.tweaks.pad_enabled, &cfg.tweaks.fold_enabled,
+                &cfg.drawer_hide_search, &cfg.dock_show_title, &cfg.folder_auto_close}) {
+            *flag=true;
+            assert(!bottom_only_first_render(cfg));
+            *flag=false;
+        }
+        cfg.dock_horizontal=8;
+        assert(!bottom_only_first_render(cfg));
+        cfg.dock_horizontal=0;
+    }
     using State = home_layout::GuardStatus;
     for (bool worker : {false, true}) {
         for (auto initial : {State::blocked, State::installing, State::published}) {
