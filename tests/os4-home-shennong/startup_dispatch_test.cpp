@@ -12,6 +12,43 @@
 using namespace home_startup;
 
 static void check_first_render_safety() {
+    // Only the widget may own the narrow pass, even when another knob
+    // has a neutral value. Keep all mixed first-use dependencies intact.
+    {
+        using home_layout::widget_only_first_render;
+        home_layout::Config c{};
+        assert(!widget_only_first_render(c));
+        c.object_scales[2]={true,70};
+        assert(widget_only_first_render(c));
+        int order=0;
+        home_layout::publish_during_discovery(c,[&]{order=order*10+1;},[&]{order=order*10+2;});
+        assert(order==21);
+        for (auto& knob : c.knobs) {
+            knob.enabled=true;
+            assert(!widget_only_first_render(c));
+            knob.enabled=false;
+        }
+        for (size_t i=0; i<c.object_scales.size(); ++i) {
+            if (i==2) continue;
+            c.object_scales[i].enabled=true;
+            assert(!widget_only_first_render(c));
+            c.object_scales[i].enabled=false;
+        }
+        for (auto* flag : {&c.grid_enabled,&c.tweaks.hotseat_unlimited,&c.tweaks.icon_scale_enabled,
+                &c.tweaks.folder_enabled,&c.tweaks.pad_enabled,&c.tweaks.fold_enabled,
+                &c.drawer_hide_search,&c.dock_show_title,&c.folder_auto_close,&c.widget_allow_move,
+                &c.tweaks.recents_hide_clear,&c.tweaks.recents_no_clear,
+                &c.tweaks.animation_open_enabled,&c.tweaks.animation_recents_enabled}) {
+            *flag=true;
+            assert(!widget_only_first_render(c));
+            *flag=false;
+        }
+        c.dock_horizontal=8;
+        assert(!widget_only_first_render(c) && !home_layout::inset_only_first_render(c));
+        c.dock_horizontal=0;
+        c.title_custom_labels.emplace_back();
+        assert(!widget_only_first_render(c));
+    }
     using home_layout::inset_only_first_render;
     home_layout::Config cfg{};
     assert(!inset_only_first_render(cfg));
@@ -219,7 +256,7 @@ static void check_workspace_mapping_retry() {
         }
         for(unsigned available:{0u,1u,2u,4u,5u}) {
             unsigned attempts=0;
-            home_layout::retry_inset_mapping(bool(requested),
+            home_layout::retry_first_mapping(bool(requested),
                 [&]{return attempts<available;},[&]{++attempts;});
             // Once the image exists its contract is final, even if the
             // first-render binder refused a malformed or unknown image.

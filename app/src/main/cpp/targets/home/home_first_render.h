@@ -22,18 +22,39 @@ inline FirstRenderInsets requested_insets(const Config& config) {
             config.dock_horizontal != 0, k[0].enabled};
 }
 
+// Both narrow paths defer the same optional icon, folder and grid scans.
+template<class Config>
+inline bool needs_general_layout(const Config& config) {
+    const auto& t = config.tweaks;
+    return config.grid_enabled || t.hotseat_unlimited || t.icon_scale_enabled
+        || t.folder_enabled || t.pad_enabled || t.fold_enabled
+        || config.drawer_hide_search || config.dock_show_title || !config.title_custom_labels.empty()
+        || config.folder_auto_close || config.folder.full_width || config.folder.title_center
+        || config.folder.padding_enabled;
+}
+
+// Widget observers can cache stock children before the general worker runs.
+// A mixed request must still pass through its original discovery path.
+template<class Config>
+inline bool widget_only_first_render(const Config& config) {
+    const auto& t = config.tweaks;
+    if (!config.object_scales[2].enabled || config.dock_horizontal || config.widget_allow_move
+        || needs_general_layout(config) || t.recents_hide_clear || t.recents_no_clear
+        || t.animation_open_enabled || t.animation_recents_enabled) return false;
+    for (const auto& knob : config.knobs)
+        if (knob.enabled) return false;
+    for (std::size_t i = 0; i < config.object_scales.size(); ++i)
+        if (i != 2 && config.object_scales[i].enabled) return false;
+    return true;
+}
+
 // Workspace delegates and the hotseat cache their first layout independently.
 // Defer optional widget/icon scans only when no other first-frame feature
 // needs them. An empty plan selects the existing general discovery path.
 template<class Config>
 inline FirstRenderInsets inset_only_first_render(const Config& config) {
     const auto plan = requested_insets(config);
-    if (!plan || config.grid_enabled
-        || config.tweaks.hotseat_unlimited || config.tweaks.icon_scale_enabled
-        || config.tweaks.folder_enabled || config.tweaks.pad_enabled || config.tweaks.fold_enabled
-        || config.drawer_hide_search || config.dock_show_title || !config.title_custom_labels.empty()
-        || config.folder_auto_close || config.folder.full_width || config.folder.title_center
-        || config.folder.padding_enabled) return {};
+    if (!plan || needs_general_layout(config)) return {};
     for (std::size_t i = 1; i < config.knobs.size(); ++i)
         if ((i == 1 || i > 4) && config.knobs[i].enabled) return {};
     for (const auto& scale : config.object_scales)
@@ -47,12 +68,12 @@ inline FirstRenderInsets inset_only_first_render(const Config& config) {
 template<class Config, class Push, class Retry>
 inline void publish_during_discovery(const Config& config, Push push, Retry retry) {
     const auto& tweaks = config.tweaks;
-    const bool margin_first = inset_only_first_render(config)
+    const bool retry_first = (inset_only_first_render(config) || widget_only_first_render(config))
         && !tweaks.recents_hide_clear && !tweaks.recents_no_clear
         && !tweaks.animation_open_enabled && !tweaks.animation_recents_enabled;
-    if (margin_first) retry();
+    if (retry_first) retry();
     push();
-    if (!margin_first) retry();
+    if (!retry_first) retry();
 }
 
 // A cold OS4 runtime inventory can finish hundreds of milliseconds after

@@ -1811,7 +1811,7 @@ bool ensure_dart_library() {
     return true;
 }
 
-bool ensure_runtime_features(home_layout::FirstRenderInsets insets={}) {
+bool ensure_runtime_features(home_layout::FirstRenderInsets insets={}, bool widget_only=false) {
     // General discovery belongs to the worker. Only the first-render geometry
     // dependency subset may run before it under the same setup lease; this
     // executable-only pass does not decode symbols or enter Binder/dlsym.
@@ -1839,6 +1839,14 @@ bool ensure_runtime_features(home_layout::FirstRenderInsets insets={}) {
     // symbol/XZ lookup, Binder call or waiting on another worker. Delaying these
     // until the general bank is ready caches stock icon widgets and Dock offsets.
     if(g_first_render_discovery) {
+        if(widget_only) {
+            // Same complete dispatch/closure/allocation proof as the general bank.
+            g_runtime_features.widget=home_layout::features::widget_scale_feature(*code);
+            g_first_render_features_scanned=true;
+            __android_log_print(ANDROID_LOG_INFO,kTag,"first-render widget builders=%zu",
+                g_runtime_features.widget ? g_runtime_features.widget->builders.size() : size_t{0});
+            return true;
+        }
         if(g_capacity_requested.load(std::memory_order_acquire))
             g_runtime_features.capacity=home_layout::features::capacity_feature(*code);
         if(g_knobs[6].requested.load(std::memory_order_relaxed)||g_knobs[7].requested.load(std::memory_order_relaxed)) {
@@ -6180,7 +6188,8 @@ void *worker(void *) {
     // mapping must pass the full inventory and source guards on a fresh
     // read. Keep the one-shot primary bank and its normal cleanup policy.
     home_layout::publish_during_discovery(config,[&]{push_tweaks(config);},[&]{
-        home_layout::retry_inset_mapping(bool(home_layout::requested_insets(config)),[]{
+        home_layout::retry_first_mapping(bool(home_layout::requested_insets(config))
+            ||home_layout::widget_only_first_render(config),[]{
             return !g_dart&&!g_first_render_finished.load(std::memory_order_acquire);
         },[]{
             wait_layout_pass(50);
@@ -8460,7 +8469,9 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
     discovery_scope.attempted=true;
     g_first_render_discovery=true;
     const auto insets=home_layout::inset_only_first_render(config);
-    if(!ensure_runtime_features(insets))return;
+    const bool widget_only=!g_runtime_features_scanned&&!g_first_render_features_scanned
+        &&home_layout::widget_only_first_render(config);
+    if(!ensure_runtime_features(insets,widget_only))return;
     // List restoration truncates to the stock maximum before the worker bank
     // exists. Publish the COMPLETE load/reset/drag/spacing bank in this loader
     // window, with page protection, before any Hotseat controller consumes it.
@@ -8473,7 +8484,9 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
     const bool workspace_requested=home_layout::requested_insets(config).workspace;
     if(workspace_requested)bind_workspace_geometry_first_render();
     if(insets.dock_horizontal)(void)bind_dock_position();
-    if(!insets) {
+    if(widget_only) {
+        (void)bind_widget_scale();
+    } else if(!insets) {
         (void)bind_icon_render();(void)bind_desktop_icon_render();(void)bind_progress_icon_render();
         (void)bind_folder_icon_scale();(void)bind_folder_animation_scale();
         (void)bind_folder_app_return_scale();(void)bind_widget_scale();
@@ -8584,7 +8597,7 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
     };
 #ifdef HYPERCEILER_DOCK_NATIVE_MOTION
     const bool guard_ready=order.empty()||home_madvise_prepare_first_render(
-        worker&&(workspace_requested||dock_end||margin_end)&&!home_layout_engine::InLoaderCallback());
+        worker&&(workspace_requested||dock_end||margin_end||widget_only)&&!home_layout_engine::InLoaderCallback());
     const bool installed=guard_ready&&!order.empty()&&install_first_render();
     __android_log_print(ANDROID_LOG_INFO,kTag,"first-render bank slots=%zu valid=%d guard=%d installed=%d",order.size(),order_valid,guard_ready,installed);
 #else
