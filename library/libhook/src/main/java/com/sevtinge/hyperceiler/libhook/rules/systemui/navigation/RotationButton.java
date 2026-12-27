@@ -35,6 +35,8 @@ import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
 import com.sevtinge.hyperceiler.libhook.base.BaseHook;
 import io.github.lingqiqi5211.ezhooktool.xposed.java.IMethodHook;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 
@@ -45,6 +47,24 @@ public class RotationButton extends BaseHook {
     private static final ThreadLocal<Boolean> sForceAttachedToWindow = new ThreadLocal<>();
     private static final String STATE_NAVIGATION_BAR = "RotationButton.navigationBar";
     private static final String STATE_CONTEXT = "RotationButton.context";
+
+    /**
+     * NavigationBar / NavigationBarView 在较新的系统里被挪到了 views 子包下。
+     * 这里不按版本判断，而是把两个候选路径都试一遍，谁真的存在就用谁，
+     * 因此同一份产物在挪包前后的系统上都能拿到同一个类。
+     */
+    private static final String[] NAV_BAR_CANDIDATES = {
+        "com.android.systemui.navigationbar.views.NavigationBar",
+        "com.android.systemui.navigationbar.NavigationBar",
+    };
+    private static final String[] NAV_BAR_VIEW_CANDIDATES = {
+        "com.android.systemui.navigationbar.views.NavigationBarView",
+        "com.android.systemui.navigationbar.NavigationBarView",
+    };
+    private static final String ROTATION_CONTROLLER =
+        "com.android.systemui.shared.rotation.RotationButtonController";
+    /** 脱糖（desugar）类的编号上界：只用于限制穷举范围，不作为任何版本判据 */
+    private static final int MAX_LAMBDA_INDEX = 64;
     boolean isListen = false;
     boolean enable = PrefsBridge.getStringAsInt("system_framework_other_rotation_button_int", 0) != 1;
 
@@ -60,65 +80,21 @@ public class RotationButton extends BaseHook {
             }
         }
 
-        hookAllConstructors("com.android.systemui.navigationbar.NavigationBar",
-            new IMethodHook() {
-                @Override
-                public void after(HookParam param) {
-                    if (!enable) return;
-                    Context mContext = (Context) getObjectField(param.getThisObject(), "mContext");
-                    ensureRotationObserver(param.getThisObject(), mContext);
-                }
-            }
-        );
-
-
-        try {
-            findAndHookMethod("com.android.systemui.navigationbar.NavigationBarView",
-                "lambda$new$0",
+        Class<?> navigationBarClass = findFirstClass(NAV_BAR_CANDIDATES);
+        if (navigationBarClass != null) {
+            hookAllConstructors(navigationBarClass,
                 new IMethodHook() {
                     @Override
-                    public void before(HookParam param) {
-                        if (!enable) {
-                            return;
-                        }
-                        Context mLightContext = (Context) getObjectField(param.getThisObject(), "mLightContext");
-                        Integer intValue = switch (getScreenOrientation(mLightContext)) {
-                            case 0 -> 1;
-                            case 1 -> 0;
-                            default -> -1;
-                        };
-                        if (intValue == -1) {
-                            XposedLog.e(TAG, "Unknown parameters, unable to continue execution, execute the original method!");
-                            return;
-                        }
-                        param.setResult(intValue);
-                    }
-                }
-            );
-        } catch (Throwable e) {
-            findAndHookMethod("com.android.systemui.navigationbar.NavigationBarView$$ExternalSyntheticLambda1",
-                "get", new IMethodHook() {
-                    @Override
-                    public void before(HookParam param) {
-                        if (!enable) {
-                            return;
-                        }
-                        Object NavigationBarView = getObjectField(param.getThisObject(), "f$0");
-                        Context mLightContext = (Context) getObjectField(NavigationBarView, "mLightContext");
-                        Integer intValue = switch (getScreenOrientation(mLightContext)) {
-                            case 0 -> 1;
-                            case 1 -> 0;
-                            default -> -1;
-                        };
-                        if (intValue == -1) {
-                            XposedLog.e(TAG, "Unknown parameters, unable to continue execution, execute the original method!");
-                            return;
-                        }
-                        param.setResult(intValue);
+                    public void after(HookParam param) {
+                        if (!enable) return;
+                        Context mContext = (Context) getObjectField(param.getThisObject(), "mContext");
+                        ensureRotationObserver(param.getThisObject(), mContext);
                     }
                 }
             );
         }
+
+        hookOrientationSupplier();
 
         try {
             findAndHookMethod("com.android.systemui.statusbar.CommandQueue",
@@ -144,7 +120,7 @@ public class RotationButton extends BaseHook {
                 }
             );
 
-            findAndChainMethod("com.android.systemui.navigationbar.NavigationBar",
+            findAndChainMethod(navigationBarClass,
                 "onRotationProposal", int.class, boolean.class,
                 (XposedInterface.Hooker) chain -> {
                     if (!enable) {
@@ -172,42 +148,224 @@ public class RotationButton extends BaseHook {
                 }
             );
 
-            findAndHookMethod("com.android.systemui.navigationbar.NavigationBar",
-                "onRotationProposal", int.class, boolean.class,
-                new IMethodHook() {
-                    @Override
-                    public void before(HookParam param) {
-                        if (enable) param.setResult(null);
-                    }
-                }
-            );
+            if (navigationBarClass != null) {
+                findAndHookMethod(navigationBarClass,
+                    "onRotationProposal", int.class, boolean.class,
+                    new IMethodHook() {
+                        @Override
+                        public void before(HookParam param) {
+                            if (enable) param.setResult(null);
+                        }
+                });
+            }
         }
 
-        try {
-            findAndHookMethod("com.android.systemui.shared.rotation.RotationButtonController",
-                "onRotateSuggestionClick", View.class,
-                new IMethodHook() {
-                    @Override
-                    public void after(HookParam param) {
-                        if (enable)
-                            callMethod(param.getThisObject(), "setRotateSuggestionButtonState", false);
-                    }
+        hookRotateSuggestionClick();
+    }
+
+    /**
+     * 方向建议按钮的取值来自一个 lambda。编译器可能把它内联回宿主类（形如 lambda$new$N），
+     * 也可能脱糖成独立的 $$ExternalSyntheticLambdaN 类，两种形态的编号都会随版本漂移，
+     * 所以两种形态都按结构特征去找，而不是写死某一个名字或编号。
+     */
+    private void hookOrientationSupplier() {
+        IMethodHook forceOrientation = new IMethodHook() {
+            @Override
+            public void before(HookParam param) {
+                if (!enable) {
+                    return;
                 }
-            );
-        } catch (Throwable e) {
-            findAndHookMethod("com.android.systemui.shared.rotation.RotationButtonController$$ExternalSyntheticLambda5",
-                "onClick", View.class,
-                new IMethodHook() {
-                    @Override
-                    public void before(HookParam param) {
-                        if (enable) {
-                            Object rotationButtonController = getObjectField(param.getThisObject(), "f$0");
-                            callMethod(rotationButtonController, "setRotateSuggestionButtonState", false, true);
-                        }
-                    }
+                Context lightContext = (Context) getObjectField(param.getThisObject(), "mLightContext");
+                Integer intValue = switch (getScreenOrientation(lightContext)) {
+                    case 0 -> 1;
+                    case 1 -> 0;
+                    default -> -1;
+                };
+                if (intValue == -1) {
+                    XposedLog.e(TAG, "Unknown parameters, unable to continue execution, execute the original method!");
+                    return;
                 }
-            );
+                param.setResult(intValue);
+            }
+        };
+
+        // 形态一：lambda 仍留在宿主类里，特征是没有参数、返回 int 的合成方法
+        for (String candidate : NAV_BAR_VIEW_CANDIDATES) {
+            Class<?> viewClass = findClassIfExists(candidate);
+            if (viewClass == null) {
+                continue;
+            }
+            boolean hooked = false;
+            for (Method method : viewClass.getDeclaredMethods()) {
+                // 内联形态下 lambda 的返回类型既可能是原始类型 int，也可能是装箱后的 Integer / Object，
+                // 只认 int 会漏，所以三种都收
+                Class<?> returnType = method.getReturnType();
+                if (method.getParameterTypes().length == 0
+                        && (returnType == int.class
+                            || returnType == Integer.class
+                            || returnType == Object.class)
+                        // 不猜编号：名字带 lambda$ 前缀才算内联 lambda，避免误挂普通 getter
+                        && method.getName().startsWith("lambda$")) {
+                    hookMethod(method, forceOrientation);
+                    hooked = true;
+                }
+            }
+            if (hooked) {
+                return;
+            }
+            // 形态二：脱糖成独立类，特征是唯一无参的 get()，且捕获字段 f$0 就是宿主类实例
+            if (hookDesugaredSupplier(viewClass, "get")) {
+                return;
+            }
         }
+    }
+
+    /**
+     * 逐个试出那个脱糖（desugar）出来的 lambda 类：
+     * 它必须只有一个无参 get()，并且第一个捕获字段 f$0 的类型就是宿主类本身。
+     * 两条结构特征同时成立才挂，所以编号怎么变都能找到，也不会挂错类。
+     */
+    private boolean hookDesugaredSupplier(Class<?> ownerClass, String methodName) {
+        ClassLoader classLoader = ownerClass.getClassLoader();
+        if (classLoader == null) {
+            return false;
+        }
+        String ownerName = ownerClass.getName();
+        for (int index = 0; index < MAX_LAMBDA_INDEX; index++) {
+            Class<?> lambdaClass;
+            try {
+                lambdaClass = Class.forName(ownerName + "$$ExternalSyntheticLambda" + index, false, classLoader);
+            } catch (Throwable ignored) {
+                continue;
+            }
+            Method target = null;
+            for (Method method : lambdaClass.getDeclaredMethods()) {
+                if (method.getName().equals(methodName) && method.getParameterTypes().length == 0) {
+                    target = method;
+                }
+            }
+            if (target == null) {
+                continue;
+            }
+            // 捕获字段不一定排在 f$0，按类型找出持有宿主实例的那个
+            String capturedFieldName = findCapturedField(lambdaClass, ownerClass);
+            if (capturedFieldName == null) {
+                continue;
+            }
+            IMethodHook viaCapturedField = new IMethodHook() {
+                @Override
+                public void before(HookParam param) {
+                    Object owner = getObjectField(param.getThisObject(), capturedFieldName);
+                    if (owner == null) {
+                        return;
+                    }
+                    Context lightContext = (Context) getObjectField(owner, "mLightContext");
+                    if (lightContext == null) {
+                        return;
+                    }
+                    Integer intValue = switch (getScreenOrientation(lightContext)) {
+                        case 0 -> 1;
+                        case 1 -> 0;
+                        default -> -1;
+                    };
+                    if (intValue == -1) {
+                        XposedLog.e(TAG, "Unknown parameters, unable to continue execution, execute the original method!");
+                        return;
+                    }
+                    param.setResult(intValue);
+                }
+            };
+            hookMethod(target, viaCapturedField);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * 旋转建议按钮的点击回调：先按方法名前缀找宿主类里的真实方法，
+     * 找不到再退回脱糖出来的 onClick。两边都不写死参数表与编号。
+     */
+    private void hookRotateSuggestionClick() {
+        Class<?> controllerClass = findClassIfExists(ROTATION_CONTROLLER);
+        if (controllerClass == null) {
+            return;
+        }
+
+        IMethodHook afterClick = new IMethodHook() {
+            @Override
+            public void after(HookParam param) {
+                if (enable) {
+                    callMethod(param.getThisObject(), "setRotateSuggestionButtonState", false);
+                }
+            }
+        };
+
+        boolean hooked = false;
+        for (Method method : controllerClass.getDeclaredMethods()) {
+            if (method.getName().startsWith("onRotateSuggestionClick")
+                    && method.getParameterTypes().length > 0
+                    && method.getParameterTypes()[0] == View.class) {
+                hookMethod(method, afterClick);
+                hooked = true;
+            }
+        }
+        if (hooked) {
+            return;
+        }
+
+        for (int index = 0; index < MAX_LAMBDA_INDEX; index++) {
+            Class<?> lambdaClass;
+            try {
+                lambdaClass = Class.forName(controllerClass.getName() + "$$ExternalSyntheticLambda" + index,
+                    false, controllerClass.getClassLoader());
+            } catch (Throwable ignored) {
+                continue;
+            }
+            String capturedFieldName = findCapturedField(lambdaClass, controllerClass);
+            if (capturedFieldName == null) {
+                continue;
+            }
+            for (Method method : lambdaClass.getDeclaredMethods()) {
+                if (method.getName().equals("onClick")
+                        && method.getParameterTypes().length == 1
+                        && method.getParameterTypes()[0] == View.class) {
+                    IMethodHook clickOnLambda = new IMethodHook() {
+                        @Override
+                        public void before(HookParam param) {
+                            if (!enable) {
+                                return;
+                            }
+                            Object controller = getObjectField(param.getThisObject(), capturedFieldName);
+                            if (controller != null) {
+                                callMethod(controller, "setRotateSuggestionButtonState", false, true);
+                            }
+                        }
+                    };
+                    hookMethod(method, clickOnLambda);
+                    return;
+                }
+            }
+        }
+    }
+
+    /** 找出脱糖（desugar）出来的 lambda 类里持有宿主实例的那个字段名（f$0、f$1 都可能是） */
+    private String findCapturedField(Class<?> lambdaClass, Class<?> ownerClass) {
+        for (Field field : lambdaClass.getDeclaredFields()) {
+            if (field.getType().equals(ownerClass)) {
+                return field.getName();
+            }
+        }
+        return null;
+    }
+
+    private Class<?> findFirstClass(String... candidateNames) {
+        for (String name : candidateNames) {
+            Class<?> clazz = findClassIfExists(name);
+            if (clazz != null) {
+                return clazz;
+            }
+        }
+        return null;
     }
 
     private void ensureRotationObserver(Object navigationBar, Context context) {

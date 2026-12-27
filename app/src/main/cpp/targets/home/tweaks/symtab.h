@@ -33,6 +33,10 @@ public:
 
     bool Has(const char* needle) const;
 
+    // OS4 port: span (size) of the indexed function containing `va`, for
+    // callee-scoped scans such as CalleeContainsSdiv.
+    bool SpanFrom(uint32_t va, uint32_t* span) const;
+
     void ResetForTest();
 
 private:

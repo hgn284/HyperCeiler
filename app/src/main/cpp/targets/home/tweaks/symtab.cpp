@@ -157,6 +157,8 @@ const TargetFunction kTargets[] = {
         {"GridController.folderCellHeight", "GridController.folderCellHeight", "候选 文件夹格高"},
         {"FolderGridViewGetxController.folderCellHeight",
          "FolderGridViewGetxController.folderCellHeight", "文件夹行间距"},
+        {"FolderIconGetxController.folderIconSize",
+         "FolderIconGetxController.folderIconSize", "文件夹图标宽高基准"},
         {"GridController.folderCellWidth", "GridController.folderCellWidth", "候选 文件夹格宽"},
         {"GridController.screenMarginBottom", "GridController.screenMarginBottom",
          "候选 屏幕下边距"},
@@ -384,6 +386,10 @@ SymbolIndex& SymbolIndex::Instance() {
 }
 
 void SymbolIndex::ResetForTest() {
+    // Also called after the HYOS spawner forks the launcher. A cleared index
+    // must permit a new read in the child instead of retaining the parent's
+    // one-shot attempt flag and permanently returning loaded_ == false.
+    attempted_ = false;
     loaded_ = false;
     foundCount_ = 0;
     status_[0] = '\0';
@@ -406,6 +412,17 @@ bool SymbolIndex::Find(const char* needle, uint32_t* va, uint32_t* size) const {
         if (va != nullptr) *va = va_[i];
         if (size != nullptr) *size = size_[i];
         return true;
+    }
+    return false;
+}
+
+bool SymbolIndex::SpanFrom(uint32_t va, uint32_t* span) const {
+    if (!loaded_ || va == 0 || span == nullptr) return false;
+    for (size_t i = 0; i < kTargetCount; ++i) {
+        if (has_[i] && va_[i] == va && size_[i] >= 4) {
+            *span = size_[i];
+            return true;
+        }
     }
     return false;
 }

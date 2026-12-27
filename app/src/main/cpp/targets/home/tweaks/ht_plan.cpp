@@ -268,17 +268,62 @@ bool LocateFeature16Square(const CodeView& code, LocatedSites* out) {
         return false;
     }
 
+    // OS4 port: decode (rxField, rxValue) from GridController.currentConfig so callers
+    // where Dart AOT inlined currentConfig (ldur wR,[xB,#rxField]; add; [mov x1,xR]; bl rxValue)
+    // are recognized with the same precision as direct `bl currentConfig`.
+    auto isLdurW = [](uint32_t w, uint32_t* rt, uint32_t* rn, uint32_t* slot) -> bool {
+        if ((w & 0xffe00c00u) != 0xb8400000u) return false;
+        const uint32_t raw = (w >> 12) & 0x1ffu;
+        if ((raw & 0x100u) != 0u) return false;
+        *rt = w & 0x1fu;
+        *rn = (w >> 5) & 0x1fu;
+        *slot = raw;
+        return true;
+    };
+    uint32_t rxField = 0, rxValue = 0;
+    for (uint32_t p = cfgFn + 8; p + 4 <= cfgFn + cfgSize; p += 4) {
+        uint32_t w0 = 0, w1 = 0, w2 = 0;
+        if (!code.Word(p - 8, &w0) || !code.Word(p - 4, &w1) || !code.Word(p, &w2)) break;
+        uint32_t rt0 = 0, rn0 = 0, slot0 = 0, target0 = 0;
+        if (isLdurW(w0, &rt0, &rn0, &slot0) && rt0 == 1u && rn0 == 0u && slot0 > 0u &&
+            w1 == 0x8b1c8021u && a64::IsBl(w2) && a64::DecodeBranch(w2, p, &target0)) {
+            rxField = slot0;
+            rxValue = target0;
+            break;
+        }
+    }
+    auto isConfigProducer = [&](uint32_t callVa) -> bool {
+        uint32_t blw = 0, t = 0;
+        if (!code.Word(callVa, &blw) || !a64::IsBl(blw) || !a64::DecodeBranch(blw, callVa, &t)) {
+            return false;
+        }
+        if (t == cfgFn) return true;
+        if (rxField == 0 || rxValue == 0 || t != rxValue) return false;
+        uint32_t p1 = 0, p2 = 0, p3 = 0;
+        uint32_t rt0 = 0, rn0 = 0, slot0 = 0;
+        if (callVa >= fn + 8 && code.Word(callVa - 8, &p2) && code.Word(callVa - 4, &p1) &&
+            isLdurW(p2, &rt0, &rn0, &slot0) && rt0 == 1u && slot0 == rxField &&
+            p1 == 0x8b1c8021u) {
+            return true;
+        }
+        if (callVa >= fn + 12 && code.Word(callVa - 12, &p3) && code.Word(callVa - 8, &p2) &&
+            code.Word(callVa - 4, &p1) && isLdurW(p3, &rt0, &rn0, &slot0) &&
+            slot0 == rxField && p2 == (0x8b1c8000u | (rt0 << 5) | rt0) &&
+            p1 == (0xaa0003e1u | (rt0 << 16))) {
+            return true;
+        }
+        return false;
+    };
+
     uint32_t wideVa = 0, wideImm = 0, tallVa = 0, tallImm = 0;
     int found = 0;
     const uint32_t end = fn + fnSize;
     for (uint32_t a = fn + 4; a + 4 <= end; a += 4) {
-        uint32_t w = 0, prev = 0;
-        if (!code.Word(a, &w) || !code.Word(a - 4, &prev)) break;
+        uint32_t w = 0;
+        if (!code.Word(a, &w)) break;
         uint32_t rt = 0, rn = 0, imm = 0;
         if (!a64::IsLdurD(w, &rt, &rn, &imm) || rt != 0u || rn != 0u) continue;
-        if (!a64::IsBl(prev)) continue;
-        uint32_t t = 0;
-        if (!a64::DecodeBranch(prev, a - 4, &t) || t != cfgFn) continue;
+        if (!isConfigProducer(a - 4)) continue;
         ++found;
         if (found == 1) {
             wideVa = a;
@@ -580,6 +625,27 @@ bool LocateFeature4(const CodeView& code, LocatedSites* out) {
     return true;
 }
 
+// OS4 port: does the callee of a bl contain an sdiv/udiv? Used by the 19r
+// fallback when OS4 8.01.03+ extracted the row-count division out-of-line.
+static bool CalleeContainsSdiv(const CodeView& code, uint32_t targetVa) {
+    uint32_t span = 0;
+    const bool haveSpan = SymbolIndex::Instance().SpanFrom(targetVa, &span) && span > 0 && span <= 0x1000u;
+    if (!haveSpan) span = 0x400u;
+    uint32_t prev = 0;
+    for (uint32_t a = targetVa; a + 4 <= targetVa + span; a += 4) {
+        uint32_t w = 0;
+        if (!code.Word(a, &w)) break;
+        if (!haveSpan && a > targetVa && a64::IsStpFpLrPre(w) &&
+            (prev == 0xd65f03c0u || prev == 0xd4200000u)) {
+            uint32_t wn = 0;
+            if (code.Word(a + 4, &wn) && a64::IsMovX29X15(wn)) break;
+        }
+        if (a64::IsSdivX(w)) return true;
+        prev = w;
+    }
+    return false;
+}
+
 bool LocateFeature19(const CodeView& code, LocatedSites* out) {
     constexpr uint32_t kSlot = 19;
     uint32_t va = 0, size = 0;
@@ -632,8 +698,8 @@ bool LocateFeature19(const CodeView& code, LocatedSites* out) {
 
     uint32_t found = 0;
     static const RowTarget rowTargets[kMaxPhoneRowSites] = {
-            {"PhoneCellSizeHandler.calGridSizeByVariable", 16},
-            {"PhoneDeviceRules._calCellCountYWithGridHeightAndLayoutType", 8},
+            {"PhoneCellSizeHandler.calGridSizeByVariable", 24},
+            {"PhoneDeviceRules._calCellCountYWithGridHeightAndLayoutType", 12},
     };
     for (uint32_t t = 0; t < kMaxPhoneRowSites; ++t) {
         uint32_t fva = 0, fsize = 0;
@@ -653,8 +719,25 @@ bool LocateFeature19(const CodeView& code, LocatedSites* out) {
                 sdivRd = a64::SdivRd(w);
             }
         }
+        if (sdivCount == 0) {
+            // OS4 8.01.03+ extracted the sdiv into GridConfigUtil.calRowCount;
+            // anchor on the unique bl whose callee contains sdiv and returns quotient in x0.
+            int blCount = 0;
+            for (uint32_t a = fva; a + 4 <= fva + fsize; a += 4) {
+                uint32_t w = 0, target = 0;
+                if (!code.Word(a, &w)) break;
+                if (!a64::IsBl(w) || !a64::DecodeBranch(w, a, &target)) continue;
+                if (!CalleeContainsSdiv(code, target)) continue;
+                ++blCount;
+                if (blCount == 1) {
+                    sdivAt = a;
+                    sdivRd = 0u;
+                }
+            }
+            if (blCount == 1) sdivCount = 1;
+        }
         if (sdivCount != 1) {
-            SetWhy(out->why19r, sizeof(out->why19r), "%s：sdiv 有 %d 条（预期 1）",
+            SetWhy(out->why19r, sizeof(out->why19r), "%s：sdiv/行计算调用有 %d 处（预期 1）",
                    rowTargets[t].sig, sdivCount);
             continue;
         }
@@ -1561,7 +1644,7 @@ bool ValidateSitesImpl(const CodeView& code, LocatedSites& s) {
         if (s.ok19r) {
             for (uint32_t i = 0; i < kMaxPhoneRowSites; ++i) {
                 uint32_t w = 0;
-                if (!code.Word(s.phoneRowSdivVa[i], &w) || !a64::IsSdivX(w)) { s.ok19r = false; break; }
+                if (!code.Word(s.phoneRowSdivVa[i], &w) || (!a64::IsSdivX(w) && !a64::IsBl(w))) { s.ok19r = false; break; }
                 if (!code.Word(s.phoneRowSiteVa[i], &w)) { s.ok19r = false; break; }
                 if (a64::IsSubRegX(w)) {
                     if (a64::SubRegXRd(w) != s.phoneRowRd[i]) { s.ok19r = false; break; }
