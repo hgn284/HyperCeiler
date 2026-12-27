@@ -1737,8 +1737,9 @@ bool ensure_dart_library(std::optional<Library>* opened = nullptr) {
     }
     std::ifstream maps("/proc/self/maps");
     if (!maps) { report_layout_image_failure("maps-open"); return false; }
-    const auto all = nhk::parse_file_mappings(maps);
-    if (all.empty()) { report_layout_image_failure("maps-empty-or-over-budget"); return false; }
+    // launcher_apk still takes two fresh, independent full snapshots.
+    const auto all = home_layout::launcher_apk_inventory(maps);
+    if (all.empty()) { report_layout_image_failure("maps-no-apk-or-over-budget"); return false; }
     const auto path = launcher_apk(all);
     if (!path) return false;
     /*
@@ -6253,11 +6254,21 @@ void *worker(void *) {
     // Only this worker waits, under its existing setup lease. A busy APK
     // mapping must pass the full inventory and source guards on a fresh
     // read. Keep the one-shot primary bank and its normal cleanup policy.
-    home_layout::publish_during_discovery(config,[&]{push_tweaks(config);},[&]{
+    unsigned image_retries=0;
+    home_layout::publish_during_discovery(config,[&]{
+        const bool mapped_before_push=bool(g_dart);
+        const auto start=monotonic_ms();
+        push_tweaks(config);
+        const auto end=monotonic_ms();
+        if(start&&end>=start)__android_log_print(ANDROID_LOG_INFO,kTag,
+            "first-render image push mapped=%d retries=%u duration=%llu ms",
+            mapped_before_push,image_retries,static_cast<unsigned long long>(end-start));
+    },[&]{
         home_layout::retry_first_mapping(bool(home_layout::requested_insets(config))
             ||home_layout::first_render_scale(config)!=home_layout::EarlyScale::none,[]{
             return !g_dart&&!g_first_render_finished.load(std::memory_order_acquire);
-        },[]{
+        },[&]{
+            ++image_retries;
             wait_layout_pass(50);
             g_dart_discovery_retry.reset();
             prime_home_layout_first_render_locked(true);
@@ -8524,7 +8535,20 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
     } discovery_scope;
     init_knob_hooks();
     std::optional<Library> opened;
-    if(!ensure_dart_library(&opened))return;
+    // Distinguish time inside discovery from the gaps between attempts.
+    // Log a bounded number of cold worker probes, even on identical misses.
+    static std::atomic_uint32_t discovery_logs{0};
+    const bool measure_image=worker&&!g_dart&&discovery_logs.load(std::memory_order_relaxed)<8;
+    const auto image_begin=measure_image?monotonic_ms():0;
+    const bool image_ready=ensure_dart_library(&opened);
+    if(image_begin) {
+        const auto image_end=monotonic_ms();
+        if(image_end>=image_begin&&discovery_logs.fetch_add(1,std::memory_order_relaxed)<8)
+            __android_log_print(ANDROID_LOG_INFO,kTag,
+                "first-render image pass ready=%d duration=%llu ms",
+                image_ready,static_cast<unsigned long long>(image_end-image_begin));
+    }
+    if(!image_ready)return;
     home_layout::Config config;
     const bool have_config=home_layout::query_bootstrap_config(config);
     // A busy/missing bootstrap publication is not a disabled configuration.

@@ -4,6 +4,7 @@
 #include "home_layout_inventory.h"
 #include "nativehook/memory_read.h"
 #include <cassert>
+#include <tuple>
 
 static void check_read_regions() {
     const std::string a=" 1000-2000\tr-xp 0000a000 08:02 17 /space between words\n";
@@ -118,6 +119,26 @@ static void check_layout_inventory() {
     const std::string apk="/data/app/dir with blanks/base.apk", lib="/system/lib64/libapp.so";
     const std::string row="1000-2000 r-xp 00002000 08:01 532 "+apk+" (deleted)\n";
     constexpr size_t block=home_layout::kLayoutInventoryBlockBytes;
+    // The caller inventory must be exactly the APK subset of the full
+    // parser, before matching a source or choosing an executable window.
+    const auto compare_apks=[](const std::string& text,size_t count) {
+        std::istringstream full(text),fast(text);
+        auto all=nhk::parse_file_mappings(full);
+        std::erase_if(all,[](const auto& m){return !nhk::strip_deleted(m.path).ends_with(".apk");});
+        const auto selected=home_layout::launcher_apk_inventory(fast);
+        assert(selected.size()==count&&selected.size()==all.size());
+        const auto fields=[](const auto& m){
+            return std::tie(m.begin,m.end,m.file_offset,m.device_major,m.device_minor,
+                m.inode,m.executable,m.writable,m.path);
+        };
+        for(size_t i=0;i<count;++i)assert(fields(selected[i])==fields(all[i]));
+    };
+    const std::string sibling="2000-3000 rw-s 00003000 0a:02 533 /other/split.apk";
+    const std::string alt="3000-4000 r-xp 00000000 08:01 534 "+apk+"\n";
+    compare_apks(row+sibling+".bak\n"+alt+row+sibling,4);
+    compare_apks(row+sibling+" (deleted) (deleted)\n"+sibling+"/x.so\n",1);
+    compare_apks(row+std::string(nhk::kMaxFileInventoryLines,'\n'),0);
+    compare_apks(row+std::string(nhk::kMaxFileInventoryBytes-row.size(),'x'),0);
     const auto compare=[&](const std::string& text, size_t expected){
         std::istringstream full(text),fast(text);
         const auto old=nhk::parse_file_mappings(full);
@@ -137,6 +158,7 @@ static void check_layout_inventory() {
     // deletion marker, and newline. Also test an exact-block EOF in both forms.
     for(size_t split=0;split<=row.size();++split) {
         auto text=std::string(block-split-1,'x')+"\n"+row;
+        compare_apks(text+alt+sibling,3);
         compare(text,1);
         text.pop_back();
         compare(text,1);
@@ -177,6 +199,10 @@ static void check_layout_inventory() {
     std::istream interrupted(&broken);
     assert(home_layout::layout_inventory(interrupted,apk,lib).empty());
     assert(interrupted.bad());
+    broken.first=true;
+    interrupted.clear();
+    interrupted.seekg(0);
+    assert(home_layout::launcher_apk_inventory(interrupted).empty()&&interrupted.bad());
     std::istringstream bad(row);
     bad.setstate(std::ios::badbit);
     assert(home_layout::layout_inventory(bad,apk,lib).empty());

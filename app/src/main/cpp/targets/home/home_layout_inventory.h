@@ -64,4 +64,11 @@ inline std::vector<nhk::FileMapping> layout_inventory(std::istream& maps,
     std::istringstream selected(std::move(candidates));
     return nhk::parse_file_mappings(selected);
 }
+
+// The caller does not know which APK contains the launcher yet. Keep all
+// candidates in file order, including deleted, duplicate and writable rows.
+// Only FindImageFromMappedApks and the subsequent cross-check choose a source.
+inline std::vector<nhk::FileMapping> launcher_apk_inventory(std::istream& maps) {
+    return layout_inventory(maps, ".apk", {});
+}
 } // namespace home_layout

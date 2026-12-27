@@ -105,6 +105,13 @@ file(GLOB HYPERCEILER_TWEAKS_SOURCES
 set_source_files_properties(${HYPERCEILER_TWEAKS_SOURCES} PROPERTIES
     COMPILE_OPTIONS "-Wno-everything;-Wnon-pod-varargs;-Wformat;-Werror=format-security")
 
+# Both desktop inventories validate every mapping before the first layout.
+# Append after the third-party warning list so its options remain in force.
+if(NOT HYPERCEILER_HYOS_BACKEND)
+    set_property(SOURCE ${HYPERCEILER_TWEAKS_DIR}/image.cpp APPEND PROPERTY
+        COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
+endif()
+
 option(HYPERCEILER_DOCK_NATIVE_MOTION "Dynamically resolve OS4 native recents animation" ON)
 if(HYPERCEILER_DOCK_NATIVE_MOTION)
     target_sources(HyperCeilerNative PRIVATE
