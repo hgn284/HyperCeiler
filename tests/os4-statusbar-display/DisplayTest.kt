@@ -3,6 +3,7 @@ import android.graphics.*
 import android.view.View
 import android.widget.TextView
 import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.battery.BatteryDisplayOS4
+import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.battery.BatteryDetailStyle
 import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.clock.ClockSlotsOS4
 import io.github.lingqiqi5211.ezhooktool.xposed.dsl.*
 
@@ -118,7 +119,52 @@ private fun testExternalText() {
     println("PASS external digits and mark sizes, independent offsets, OEM padding, bold renewal and hidden mark")
 }
 
+private fun testDetailStyle() {
+    val prefix = "prefs_key_system_ui_statusbar_battery_detail_"
+    fun snapshot(vararg entries: Pair<String, Any>) =
+        BatteryDetailStyle.fromSnapshot(entries.associate { (name, value) -> prefix + name to value })
+    val defaults = checkNotNull(snapshot())
+    check(defaults == BatteryDetailStyle(1, 0, false, false, false, 13, 16, false, 1, 10, 0, 0, 40))
+    check(BatteryDetailStyle.observes(null))
+    for (name in listOf("at_right", "enable", "content_backup", "foo", "update_spacing")) {
+        check(!BatteryDetailStyle.observes(prefix + name))
+    }
+    val options = arrayOf(
+        "content" to "4", "reverse_order" to true, "hide_unit" to "2", "single_row" to true,
+        "font_size_enable" to true, "font_size" to 18, "spacing_margin" to 22, "bold" to true,
+        "align" to "4", "fixed_width" to 36, "left_margin" to 1, "right_margin" to 16,
+        "vertical_offset_v2" to 70
+    )
+    for ((key, value) in options) {
+        check(BatteryDetailStyle.observes(prefix + key))
+        check(BatteryDetailStyle.observes((prefix + key).removePrefix("prefs_key_")))
+        val changed = checkNotNull(snapshot(key to value))
+        check(changed != defaults)
+        check(changed.needsLayout(defaults) == (key !in listOf("reverse_order", "hide_unit")))
+        check(changed.needsLayout(defaults) == defaults.needsLayout(changed))
+    }
+    val all = checkNotNull(snapshot(*options))
+    check(all == BatteryDetailStyle(4, 2, true, true, true, 18, 22, true, 4, 36, 1, 16, 70))
+    val stored = options.associate { it.first to it.second }
+    check(all == BatteryDetailStyle.read(
+        { stored.getValue(it.removePrefix(prefix.removePrefix("prefs_key_"))) as Boolean },
+        { k, _ -> stored.getValue(k.substringAfter("battery_detail_")) as Int },
+        { k, _ -> (stored.getValue(k.substringAfter("battery_detail_")) as String).toInt() }
+    ))
+    for (bad in listOf(
+        "fixed_width" to 9, "fixed_width" to 151, "content" to 4, "content" to "6",
+        "hide_unit" to "bad", "font_size" to 41, "align" to "0", "left_margin" to -1,
+        "right_margin" to 17, "vertical_offset_v2" to 81, "spacing_margin" to 13,
+        "bold" to "true", "single_row" to 1
+    )) check(snapshot("reverse_order" to true, bad) == null)
+    // A -> B -> A must produce a new revision even if the fields match again.
+    val restored = checkNotNull(snapshot())
+    check(defaults == restored && defaults !== restored)
+    println("PASS battery detail defaults, 13 live keys, layout changes, invalid snapshots and reset")
+}
+
 fun main() {
+    testDetailStyle()
     testStyleRefresh()
     testExternalText()
     check(ClockSlotsOS4.resolve("keyguard_clock") == null)

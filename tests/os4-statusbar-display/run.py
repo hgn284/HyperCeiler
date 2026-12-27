@@ -106,10 +106,11 @@ def main():
                 (tmp / f"Fixture{i}.kt").write_text(body, encoding="utf-8")
         jar = tmp / "display.jar"
         subprocess.run([
-            "java", "-cp", args.kotlin_home / "lib/kotlin-compiler.jar",
+            "java", "-cp", args.kotlin_home / "lib/*",
             "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-kotlin-home", args.kotlin_home,
             "-include-runtime", "-d", jar, RULE / "battery/BatteryDisplayOS4.kt",
-            RULE / "clock/ClockSlotsOS4.kt", HERE / "DisplayTest.kt", *tmp.glob("*.kt")
+            RULE / "battery/BatteryDetailStyle.kt", RULE / "clock/ClockSlotsOS4.kt",
+            HERE / "DisplayTest.kt", *tmp.glob("*.kt")
         ], check=True)
         subprocess.run(["java", "-jar", jar], check=True)
 
