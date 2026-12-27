@@ -6072,7 +6072,11 @@ void *worker(void *) {
             g_loader_priming.clear(std::memory_order_release);
         }
 #endif
-        if (home_layout::query_config(config)) { queried = true; break; }
+        // Give a coalesced provider write (150 ms) the first two existing
+        // worker intervals. No extra wait on a live reply or in loader callbacks.
+        const auto mode = attempt < 2 ? home_layout::ConfigQuery::startup_live
+                                      : home_layout::ConfigQuery::current;
+        if (home_layout::query_config(config, mode)) { queried = true; break; }
         if (g_library_load_notified.load(std::memory_order_acquire)
             && home_layout::query_bootstrap_config(config)) {
             queried = true;
@@ -6669,7 +6673,8 @@ void *worker(void *) {
                 prime_home_layout_first_render_locked();
             }
             home_layout::Config latest;
-            if (home_layout::query_config(latest, !resume_sync)) {
+            if (home_layout::query_config(latest, resume_sync ? home_layout::ConfigQuery::current
+                                                               : home_layout::ConfigQuery::on_change)) {
                 sync_title_config(latest);
                 if (latest.grid_enabled && located && located->x != 0 && located->y != 0
                     && std::find(order.begin(), order.end(), size_t{0}) == order.end()) {

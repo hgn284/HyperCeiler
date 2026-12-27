@@ -19,7 +19,8 @@ with tempfile.TemporaryDirectory() as temp:
     sources = [*target.rglob("*.java"), LIB / "provider/HomeLayoutPrefsSnapshot.java",
                LIB / "provider/HomeGesturePrefsSnapshot.java", LIB / "provider/HomeRecentsHapticPrefs.java",
                LIB / "base/FrameworkHookGate.java", LIB / "rules/home/dock/HomeLayoutNativeEndpointOS4.java",
-               HERE / "MediumFolderRefreshTest.java"]
+               HERE / "MediumFolderRefreshTest.java", HERE / "LayoutPublicationTest.java"]
     subprocess.run(["javac", "-encoding", "UTF-8", "-d", target, *sources], check=True)
-    subprocess.run(["java", "-cp", target,
-        "com.sevtinge.hyperceiler.libhook.rules.home.dock.MediumFolderRefreshTest"], check=True)
+    for test in ("MediumFolderRefreshTest", "LayoutPublicationTest"):
+        subprocess.run(["java", "-cp", target,
+            "com.sevtinge.hyperceiler.libhook.rules.home.dock." + test], check=True, timeout=30)

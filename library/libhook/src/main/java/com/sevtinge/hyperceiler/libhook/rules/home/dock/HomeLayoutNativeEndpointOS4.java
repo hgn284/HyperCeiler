@@ -97,6 +97,9 @@ public final class HomeLayoutNativeEndpointOS4 {
     private static final String MODULE_PACKAGE = "com.sevtinge.hyperceiler";
     private static long refreshEpoch;
     private static long notificationVersion;
+    // Guarded by refresherLock. Restored/last-good data is useful for recovery,
+    // but only a provider read for this generation can answer a live HCL4 request.
+    private static long publishedVersion = -1;
     private static volatile boolean acceptsRetryRequests;
     private static boolean retryRequested;
     private static long refreshTicket;
@@ -313,6 +316,7 @@ public final class HomeLayoutNativeEndpointOS4 {
                     }
                 };
                 long retry = INITIAL_RETRY_MS;
+                long lastAttemptVersion = -1;
                 long lastQueryAtNanos = 0;
                 try {
                     for (;;) {
@@ -368,6 +372,10 @@ public final class HomeLayoutNativeEndpointOS4 {
                             retryRequested = false;
                             acceptsRetryRequests = true;
                             beforeQuery = notificationVersion;
+                            // A new write starts a new recovery budget. In particular, a
+                            // discarded slider revision is not a provider outage.
+                            if (lastAttemptVersion != beforeQuery) retry = INITIAL_RETRY_MS;
+                            lastAttemptVersion = beforeQuery;
                         }
                         final boolean success = refreshFromProvider();
                         final boolean firstFailure = !success && retry == INITIAL_RETRY_MS;
@@ -386,6 +394,11 @@ public final class HomeLayoutNativeEndpointOS4 {
                             if (!acceptsRetryRequests) retryRequested = false;
                             // A write during the query needs a new whole-file revision now.
                             if (notificationVersion != beforeQuery) continue;
+                            // The settings process can exit right after a write. Retry one
+                            // failed refresh of a known change after the normal coalescing
+                            // interval, even when no launcher has registered yet.
+                            if (firstFailure && cachedValues != null && publishedVersion != beforeQuery)
+                                retryRequested = true;
                             if (success && observer != null) {
                                 while (!paused && refreshEpoch == epoch && notificationVersion == beforeQuery) {
                                     refresherLock.wait();
@@ -448,6 +461,7 @@ public final class HomeLayoutNativeEndpointOS4 {
                 || (discardLastGood && cachedValues != null);
             if (discardLastGood) {
                 cachedValues = null;
+                publishedVersion = -1;
                 BaseHook.putHotReloadRuntimeState(RELOAD_CACHE_KEY, null);
             }
             invalidateCombinedLocked();
@@ -461,6 +475,7 @@ public final class HomeLayoutNativeEndpointOS4 {
         final Thread worker;
         synchronized (refresherLock) {
             paused = true;
+            publishedVersion = -1;
             ++refreshEpoch; // A query already in flight must not publish after retirement.
             observing = false;
             acceptsRetryRequests = false;
@@ -489,8 +504,12 @@ public final class HomeLayoutNativeEndpointOS4 {
     static Snapshot readReadyPreferences() {
         ensureRefresher();
         requestRetry();
-        if (cachedValues == null) return null;
-        return readPreferences();
+        final Map<String, Object> values;
+        synchronized (refresherLock) {
+            if (paused || publishedVersion != notificationVersion) return null;
+            values = cachedValues;
+        }
+        return values == null ? null : decodeLayout(values);
     }
 
     /** One Binder query / one physical settings revision, including an explicit empty reset. */
@@ -532,6 +551,7 @@ public final class HomeLayoutNativeEndpointOS4 {
             // Boot-classloader Map/String/Integer only; no endpoint, callback or Thread crosses reload.
             BaseHook.putHotReloadRuntimeState(RELOAD_CACHE_KEY, complete);
             cachedValues = complete;
+            publishedVersion = notificationAtQuery;
             combinedPublished = new PublishedSnapshot(complete, source.reason(), source.framework(),
                 layout, source.haptic(), combinedEpoch, ++combinedRevision, deadline, observing);
         }
@@ -1118,7 +1138,8 @@ public final class HomeLayoutNativeEndpointOS4 {
         }
         try {
             Snapshot read = preferences.read();
-            if (read == null || (read.gridEnabled() != 0 && read.gridEnabled() != 1)
+            if (read == null) return denied("no current provider revision");
+            if ((read.gridEnabled() != 0 && read.gridEnabled() != 1)
                     || read.cellX() < 3 || read.cellX() > 9
                     || read.cellY() < 4 || read.cellY() > 13
                     || read.knobEnabled().length != KNOB_ROWS.length

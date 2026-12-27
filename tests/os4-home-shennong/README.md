@@ -16,7 +16,12 @@ Java 测试需要 JDK 21 或以上及 Git。测试从提交 `56ab745524d596f6d22
 ```sh
 python3 tests/os4-home-shennong/check_refresh.py
 python3 tests/os4-home-shennong/check_home_routes.py
+python3 tests/os4-home-shennong/check_startup_config.py
 ```
+
+配置发布测试用可暂停的 Provider 游标模拟图标切换到小组件、读取期间再次写入、短暂失败、持续错误、空配置与热重载。检查旧数据在刷新期间不会作为当前配置返回，恢复查询有次数限制。
+
+启动缓存测试需要 C++20。脚本提取生产代码的缓存结构和两个读取函数，用内存替身模拟 Binder 及磁盘，分别检查加载回调先到、首次实时命中、延迟收到新设置或关闭值、离线回退、缓存缺失与本地发布。上述测试不测量真实进程调度和首屏绘制。
 
 ## 已测镜像
 

@@ -856,6 +856,9 @@ static bool query_binder(Config &result) {
 struct ProcessConfigCache {
     std::mutex mutex;
     std::optional<Config> latest;
+    // A loader signal can beat the first worker invocation. Only the worker
+    // may release disk bootstrap after its bounded live startup attempts.
+    bool awaiting_live = true;
     std::vector<uint8_t> persisted;
     bool local_owned = false;
     int local_source = 1; // Java=1, Root channel=2; selected once per process.
@@ -869,7 +872,8 @@ static ProcessConfigCache g_process_config;
 // A busy cache is not a disabled snapshot; the worker publishes after loading.
 bool query_bootstrap_config(Config &result) {
     std::unique_lock<std::mutex> lock(g_process_config.mutex, std::try_to_lock);
-    if (!lock.owns_lock()) return false;
+    if (!lock.owns_lock() || (g_process_config.awaiting_live && !g_process_config.local_owned))
+        return false;
     Config candidate;
     if (g_process_config.latest) {
         candidate = *g_process_config.latest;
@@ -994,9 +998,9 @@ bool commit_local_recent_cards(std::span<void*> groups,const cards::Plan& plan,
 #endif
 }
 
-bool query_config(Config &result, bool on_change) {
+bool query_config(Config &result, ConfigQuery mode) {
 #ifdef HYPERCEILER_HYOS_BACKEND
-    (void)on_change;
+    (void)mode;
     // Unavailable/expired authorization publishes neutral values, never an old
     // JNI/property/disk configuration or a second independent Binder revision.
     (void) hyos_control::layout_config(result);
@@ -1015,6 +1019,7 @@ bool query_config(Config &result, bool on_change) {
 #endif
     std::lock_guard<std::mutex> lock(g_process_config.mutex);
     Config candidate;
+    g_process_config.awaiting_live = false;
     if (g_process_config.local_owned) {
         if (g_process_config.latest) candidate = *g_process_config.latest;
         else if (!read_config_cache(candidate)) return false;
@@ -1026,7 +1031,8 @@ bool query_config(Config &result, bool on_change) {
     static uint64_t applied_revision = 0;
     const auto revision = config_observer_revision();
     const bool debug_override = debug_override_enabled();
-    if (on_change && revision != 0 && revision == applied_revision && !debug_override && g_process_config.latest) {
+    if (mode == ConfigQuery::on_change && revision != 0 && revision == applied_revision
+        && !debug_override && g_process_config.latest) {
         result = *g_process_config.latest;
         return true;
     }
@@ -1040,6 +1046,13 @@ bool query_config(Config &result, bool on_change) {
         return true;
     }
     if (!from_binder) {
+        // The provider can be publishing a newer revision. Do not let a
+        // loader callback consume the old disk layout between worker attempts.
+        if (mode == ConfigQuery::startup_live) {
+            g_process_config.awaiting_live = true;
+            config_diagnostic(2,ANDROID_LOG_INFO,"CONFIG_SOURCE: waiting for live startup revision");
+            return false;
+        }
         if (g_process_config.latest) {
             config_diagnostic(2,ANDROID_LOG_WARN,"CONFIG_SOURCE: in-memory fallback; live preferences unavailable, see transport diagnostic");
             result = *g_process_config.latest;

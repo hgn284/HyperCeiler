@@ -128,8 +128,10 @@ bool commit_local_recent_cards(std::span<void*> groups,const cards::Plan& plan,
  * False means unavailable/busy, not an authoritative disabled snapshot. */
 bool query_bootstrap_config(Config &result);
 
-/** Worker only: read the snapshot through the authenticated WMS Binder endpoint. */
-bool query_config(Config &result, bool on_change = false);
+enum class ConfigQuery { current, on_change, startup_live };
+/** Worker only. A startup_live miss reserves bootstrap for a bounded retry.
+ * The caller must finish with a current query if the live attempts fail. */
+bool query_config(Config &result, ConfigQuery mode = ConfigQuery::current);
 // The layout worker owns registration. Zero means retain compatibility polling.
 void refresh_config_observer();
 uint64_t config_observer_revision();
