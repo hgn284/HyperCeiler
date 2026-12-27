@@ -17,9 +17,11 @@ inline std::optional<IconFeature> icon_feature(const Code& code) {
         const auto& b=f.words;
         if(!frame_size(b))continue;
         for(size_t i=0;i+8<b.size();++i) {
+            // Test the required fixed word before decoding the call on every candidate.
+            if(b[i+2]!=0x8b1c8021u)continue;
             uint32_t current=0;
             if(!target(b[i],f.va+uint32_t(i*4),current)||!ldw(b[i+1],0,1)
-                ||b[i+2]!=0x8b1c8021u||!ldd(b[i+3],1,1)||!std_(b[i+4],29,1))continue;
+                ||!ldd(b[i+3],1,1)||!std_(b[i+4],29,1))continue;
             IconRenderSites shape;Body source;
             if(!code.body(current,source)||!frame_size(source)
                 ||!icon_render_sites(b,f.va,current,shape)
@@ -48,9 +50,10 @@ inline std::vector<MixinFeature> icon_mixins(const Code& code,const IconFeature&
     for(const auto& f:code.functions()) {
         const auto& b=f.words;uint32_t rx=0;unsigned candidates=0;
         for(size_t i=0;i+5<b.size();++i) {
+            if(b[i+2]!=0xa9460740u)continue;
             uint32_t to=0;
             if(target(b[i],f.va+uint32_t(i*4),to)&&ldd(b[i+1],0,1)
-                &&b[i+2]==0xa9460740u&&b[i+3]==0x91004000u&&b[i+4]==0xeb00003fu) {
+                &&b[i+3]==0x91004000u&&b[i+4]==0xeb00003fu) {
                 rx=to;++candidates;
             }
         }
@@ -88,9 +91,11 @@ inline std::optional<DesktopIconFeature> desktop_icon_feature(const Code& code,c
         const auto& b=f.words;uint32_t width=0,height=0;unsigned wh=0,hh=0;
         if(!frame_size(b))continue;
         for(size_t i=0;i+5<b.size();++i) {
+            // Both dimensions require this store. Reject other shapes before the map lookup.
+            if(!std_(b[i+2],29,0))continue;
             uint32_t to=0;if(!target(b[i],f.va+uint32_t(i*4),to)||!by_va.count(to))continue;
-            if(ldx(b[i+1],29,0)&&std_(b[i+2],29,0)&&ldw(b[i+3],0,1)&&b[i+4]==0x8b1c8021u){width=to;++wh;}
-            if(ldx(b[i+1],29,2)&&std_(b[i+2],29,0)&&ldw(b[i+3],2,3)&&b[i+4]==0x8b1c8063u){height=to;++hh;}
+            if(ldx(b[i+1],29,0)&&ldw(b[i+3],0,1)&&b[i+4]==0x8b1c8021u){width=to;++wh;}
+            if(ldx(b[i+1],29,2)&&ldw(b[i+3],2,3)&&b[i+4]==0x8b1c8063u){height=to;++hh;}
         }
         if(wh!=1||hh!=1||width==height)continue;
         const auto& w=by_va.at(width);const auto& h=by_va.at(height);IconRenderSites drawing;

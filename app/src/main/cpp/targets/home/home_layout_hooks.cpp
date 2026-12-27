@@ -5770,6 +5770,16 @@ static bool publish_dock_position() {
     return ready;
 }
 
+static void publish_icon_dimensions() {
+    __atomic_store_n(&hc_icon_render_enabled,
+        uint32_t(nhk::slot_ready(g_slots[kIconRenderSlotBase])&&nhk::slot_ready(g_slots[kIconRenderSlotBase+1])
+        &&hc_icon_width_original&&hc_icon_height_original
+        &&nhk::slot_ready(g_slots[kIconRenderSlotBase+2])&&nhk::slot_ready(g_slots[kIconRenderSlotBase+3])
+        &&hc_desktop_icon_width_original&&hc_desktop_icon_height_original
+        &&nhk::slot_ready(g_slots[kIconRenderSlotBase+4])&&nhk::slot_ready(g_slots[kIconRenderSlotBase+5])
+        &&hc_dock_icon_width_original&&hc_dock_icon_height_original),__ATOMIC_RELEASE);
+}
+
 size_t publish_hooks() {
     const bool infinite_ready=nhk::slot_ready(g_slots[kInfiniteSlotBase])&&nhk::slot_ready(g_slots[kInfiniteSlotBase+1])
         &&hc_infinite_originals[0]&&hc_infinite_originals[1]
@@ -5881,13 +5891,7 @@ void publish_indicator_dot_delta() {
             factor,static_cast<unsigned long long>(widget_hits),
             static_cast<unsigned long long>(__atomic_load_n(&hc_widget_scale_applied,__ATOMIC_RELAXED)));
     }
-    __atomic_store_n(&hc_icon_render_enabled,
-        uint32_t(nhk::slot_ready(g_slots[kIconRenderSlotBase])&&nhk::slot_ready(g_slots[kIconRenderSlotBase+1])
-        &&hc_icon_width_original&&hc_icon_height_original
-        &&nhk::slot_ready(g_slots[kIconRenderSlotBase+2])&&nhk::slot_ready(g_slots[kIconRenderSlotBase+3])
-        &&hc_desktop_icon_width_original&&hc_desktop_icon_height_original
-        &&nhk::slot_ready(g_slots[kIconRenderSlotBase+4])&&nhk::slot_ready(g_slots[kIconRenderSlotBase+5])
-        &&hc_dock_icon_width_original&&hc_dock_icon_height_original),__ATOMIC_RELEASE);
+    publish_icon_dimensions();
     bool progress_ready=true;
     const uint32_t return_ready=nhk::slot_ready(g_slots[kFolderReturnScaleSlotBase])
         &&nhk::slot_ready(g_slots[kFolderReturnScaleSlotBase+1])
@@ -8600,8 +8604,21 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
     const bool order_valid=nhk::valid_slot_order(g_slots,order);
     auto install_first_render=[&] {
         if(!order_valid)return false;
-        return home_layout::install_first_order(order,workspace_end,dock_end,
-            [](std::span<const size_t> part){return nhk::ensure_slots_live(g_slots,slot_host(),part);},
+        const auto ensure=[](std::span<const size_t> part){
+            return nhk::ensure_slots_live(g_slots,slot_host(),part);
+        };
+        // The hotseat can cache stock dimensions while widget builders are
+        // starting. Publish only the fully checked icon dimensions early.
+        if(scale==home_layout::EarlyScale::icon_and_widget && !workspace_end && !dock_end &&
+           !margin_end && g_runtime_features.widget) {
+            return home_layout::install_icon_widget_order(order,kIconRenderSlotBase,kProgressIconSlotBase,
+                kWidgetScaleSlot,g_runtime_features.widget->builders.size(),ensure,[]{
+                    publish_icon_dimensions();
+                    __android_log_print(ANDROID_LOG_INFO,kTag,"first-render icon dimensions ready=%u",
+                        __atomic_load_n(&hc_icon_render_enabled,__ATOMIC_ACQUIRE));
+                });
+        }
+        return home_layout::install_first_order(order,workspace_end,dock_end,ensure,
             [](std::span<const size_t> group){
                 if(group.front()==kKnobHookSlotBase){
                     g_knobs[0].hook_armed=nhk::slot_ready(g_slots[kKnobHookSlotBase]);

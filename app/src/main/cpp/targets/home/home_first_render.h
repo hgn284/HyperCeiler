@@ -134,6 +134,27 @@ bool prepare_layout_slot(Slot& slot, const Slot& wanted, bool pending) {
            slot.original_words == wanted.original_words;
 }
 
+// Only a complete icons-only prefix and a complete widget suffix can be
+// published independently. The caller validates the whole order first.
+// Keep the original single batch for any missing or extra dependencies.
+template<class Ensure, class Publish>
+bool install_icon_widget_order(std::span<const std::size_t> order,
+                               std::size_t icon, std::size_t progress, std::size_t widget,
+                               std::size_t builders, Ensure ensure, Publish publish_icons) {
+    constexpr std::size_t icon_count = 6, progress_count = 4;
+    constexpr auto prefix = icon_count + progress_count;
+    if (!builders || order.size() <= prefix || order.size() - prefix != builders)
+        return ensure(order);
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        const auto expected = i < icon_count ? icon + i :
+            (i < prefix ? progress + (i - icon_count) : widget + (i - prefix));
+        if (order[i] != expected) return ensure(order);
+    }
+    if (!ensure(order.first(prefix))) return false;
+    publish_icons();
+    return ensure(order.subspan(prefix));
+}
+
 // Caller validates the complete order first. Grid persistence is mandatory.
 // A clean refusal of an optional group must not suppress unrelated
 // first-frame controls. Never advance past an unsettled installation.
