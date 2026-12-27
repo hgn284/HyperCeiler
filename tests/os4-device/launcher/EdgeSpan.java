@@ -9,6 +9,14 @@ final class EdgeSpan {
     // internal preview icons can have stronger edges than the background.
     // Clip each sample before summing to limit the influence of isolated pixels.
     static int[] measure(int[] pixels, int width, int height, boolean vertical) {
+        return measure(pixels, width, height, vertical, 0, 0);
+    }
+
+    // The launcher's hotseat can expose overlapping touch targets. Split
+    // each shared strip in half so a neighbour's edge cannot win the search.
+    // Keep the reported positions relative to the original touch rectangle.
+    static int[] measure(int[] pixels, int width, int height, boolean vertical,
+                         int leftOverlap, int rightOverlap) {
         if (width < 32 || height < 32 || (long) width * height > pixels.length)
             return new int[] {-1, -1, 0, 0};
         int length = vertical ? height : width;
@@ -20,7 +28,9 @@ final class EdgeSpan {
         int[] peak = {-1, -1, 0, 0};
         for (int half = 0; half < 2; ++half) {
             int limit = length * 2 / 5;
-            for (int distance = 2; distance <= limit; ++distance) {
+            int overlap = half == 0 ? leftOverlap : rightOverlap;
+            int inset = vertical ? 0 : Math.max(0, Math.min(width, overlap)) / 2;
+            for (int distance = 2 + inset; distance <= limit; ++distance) {
                 int pos = half == 0 ? distance : length - distance;
                 int sum = score(pixels, pos, step, stride, from, to);
                 if (sum > peak[half + 2]) {

@@ -24,6 +24,20 @@ public final class EdgeSpanTest {
             int[] empty = EdgeSpan.measure(new int[n * n], n, n, false);
             if (empty[0] != -1 || empty[1] != -1) throw new AssertionError("Unexpected blank edge");
         }
-        System.out.println("PASS horizontal and vertical edge spans, isolated noise, blank controls");
+        // The two 42-pixel overlaps each contain a sliver of the adjacent
+        // enlarged icon. Include the first and last item with just one overlap.
+        for (int left : new int[]{0, 42}) for (int right : new int[]{0, 42}) {
+            int[] pixels = new int[w * h];
+            for (int y = 60; y < 300; ++y) {
+                for (int x = 0; x < w; ++x) {
+                    if ((x >= 35 && x < 285) || (left > 0 && x < 6) || (right > 0 && x >= 314))
+                        pixels[y * w + x] = 0xffffffff;
+                }
+            }
+            int[] span = EdgeSpan.measure(pixels, w, h, false, left, right);
+            if (Math.abs(span[0] - 35) > 1 || Math.abs(span[1] - 285) > 1)
+                throw new AssertionError("Neighbour mistaken for icon");
+        }
+        System.out.println("PASS horizontal and vertical spans, overlapping hotseat, noise and blank controls");
     }
 }

@@ -21,6 +21,7 @@ public final class Inspect extends Instrumentation {
     private boolean workspace;
     private boolean measureEdges;
     private final ArrayList<Rect> candidates = new ArrayList<>();
+    private final ArrayList<Rect> dockIcons = new ArrayList<>();
     private final StringBuilder rows = new StringBuilder();
 
     @Override public void onCreate(Bundle options) {
@@ -42,6 +43,7 @@ public final class Inspect extends Instrumentation {
                     workspace |= "workspace".equals(key);
                     if (measureEdges && ("icon_icon".equals(key) || "folder".equals(key)
                             || "widget_container".equals(key))) candidates.add(box);
+                    if (measureEdges && dock && "icon_icon".equals(key)) dockIcons.add(box);
                     rows.append("\nview ").append(dock && "icon_icon".equals(key) ? "dock_icon" : key)
                             .append(" ").append(box.left).append(" ").append(box.top)
                             .append(" ").append(box.right).append(" ").append(box.bottom);
@@ -67,9 +69,19 @@ public final class Inspect extends Instrumentation {
                         || box.bottom > frame.getHeight() || (long) w * h > 4_000_000L) continue;
                 if (pixels.length < w*h) pixels = new int[w*h];
                 frame.getPixels(pixels, 0, w, box.left, box.top, w, h);
+                int leftOverlap = 0, rightOverlap = 0;
+                if (dockIcons.contains(box)) {
+                    for (Rect other : dockIcons) {
+                        if (other.top != box.top || other.bottom != box.bottom) continue;
+                        if (other.left < box.left && other.right < box.right)
+                            leftOverlap = Math.max(leftOverlap, other.right - box.left);
+                        if (other.left > box.left && other.right > box.right)
+                            rightOverlap = Math.max(rightOverlap, box.right - other.left);
+                    }
+                }
                 rows.append("\nedge ").append(i);
                 for (boolean vertical : new boolean[]{false, true}) {
-                    for (int value : EdgeSpan.measure(pixels, w, h, vertical))
+                    for (int value : EdgeSpan.measure(pixels, w, h, vertical, leftOverlap, rightOverlap))
                         rows.append(" ").append(value);
                 }
             }
