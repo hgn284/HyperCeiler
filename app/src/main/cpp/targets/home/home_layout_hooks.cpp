@@ -5782,6 +5782,13 @@ static void publish_icon_dimensions() {
         &&hc_dock_icon_width_original&&hc_dock_icon_height_original),__ATOMIC_RELEASE);
 }
 
+static void publish_folder_dimensions() {
+    __atomic_store_n(&hc_folder_icon_scale_enabled,uint32_t(nhk::slot_ready(g_slots[kFolderIconScaleSlot])
+        &&hc_folder_icon_scale_original),__ATOMIC_RELEASE);
+    __atomic_store_n(&hc_medium_folder_ready,uint32_t(nhk::slot_ready(g_slots[kMediumFolderSlotBase])
+        &&nhk::slot_ready(g_slots[kMediumFolderSlotBase+1])&&nhk::slot_ready(g_slots[kFolderIconScaleSlot])),__ATOMIC_RELEASE);
+}
+
 static void publish_widget_scale() {
     bool widget_ready=g_runtime_features.widget&& !g_runtime_features.widget->builders.empty();
     if(widget_ready)for(size_t i=0;i<g_runtime_features.widget->builders.size();++i)
@@ -5873,10 +5880,7 @@ void publish_indicator_dot_delta() {
         haptic_ready&=nhk::slot_ready(g_slots[kRecentsHapticSlotBase+i])&&hc_recentshaptic_originals[i];
     hc_recents_haptic_ready(haptic_ready);
     publish_widget_scale();
-    __atomic_store_n(&hc_folder_icon_scale_enabled,uint32_t(nhk::slot_ready(g_slots[kFolderIconScaleSlot])
-        &&hc_folder_icon_scale_original),__ATOMIC_RELEASE);
-    __atomic_store_n(&hc_medium_folder_ready,uint32_t(nhk::slot_ready(g_slots[kMediumFolderSlotBase])
-        &&nhk::slot_ready(g_slots[kMediumFolderSlotBase+1])&&nhk::slot_ready(g_slots[kFolderIconScaleSlot])),__ATOMIC_RELEASE);
+    publish_folder_dimensions();
     const uint32_t live[]={__atomic_load_n(&hc_folder_anim_scale_enabled,__ATOMIC_ACQUIRE),
         __atomic_load_n(&hc_widget_scale_enabled,__ATOMIC_ACQUIRE),
         __atomic_load_n(&hc_folder_icon_scale_enabled,__ATOMIC_ACQUIRE)};
@@ -8530,7 +8534,7 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
     if(!insets && scale!=home_layout::EarlyScale::widget) {
         (void)bind_icon_render();(void)bind_desktop_icon_render();(void)bind_progress_icon_render();
     }
-    if(!insets&&scale==home_layout::EarlyScale::none) {
+    if(!insets&&(scale==home_layout::EarlyScale::none || scale==home_layout::EarlyScale::with_folders)) {
         (void)bind_folder_icon_scale();(void)bind_folder_animation_scale();
         (void)bind_folder_app_return_scale();(void)bind_widget_scale();
         (void)bind_dock_position();
@@ -8615,10 +8619,21 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
         };
         // Both the hotseat and off-screen widgets can cache stock dimensions
         // before progress overlays finish. Keep their readiness independent.
-        if(scale==home_layout::EarlyScale::icon_and_widget && !workspace_end && !dock_end &&
+        const bool combined=scale==home_layout::EarlyScale::with_folders;
+        if((combined || scale==home_layout::EarlyScale::icon_and_widget) && !workspace_end && !dock_end &&
            !margin_end && g_runtime_features.widget) {
-            return home_layout::install_icon_widget_order(order,kIconRenderSlotBase,kProgressIconSlotBase,
-                kWidgetScaleSlot,g_runtime_features.widget->builders.size(),ensure,[]{
+            // The full scan includes closed and animated folder sizes, return
+            // geometry and idle dock controls. Unknown plans stay one batch.
+            static_assert(kFolderAnimScaleSlotCount==5);
+            constexpr size_t folders[]={kMediumFolderSlotBase,kMediumFolderSlotBase+1,
+                kFolderClosedSizeSlot,kFolderIconScaleSlot,kFolderAnimScaleSlotBase,
+                kFolderAnimScaleSlotBase+1,kFolderAnimScaleSlotBase+2,kFolderAnimScaleSlotBase+3,
+                kFolderAnimScaleSlotBase+4,kFolderReturnScaleSlotBase,kFolderReturnScaleSlotBase+1};
+            constexpr size_t tail[]={kDockPositionSlotBase,kDockPositionSlotBase+1,kKnobHookSlotBase};
+            using Slots=std::span<const size_t>;
+            return home_layout::install_scale_order(order,kIconRenderSlotBase,kProgressIconSlotBase,
+                kWidgetScaleSlot,g_runtime_features.widget->builders.size(),
+                combined ? Slots(folders) : Slots{},combined ? Slots(tail) : Slots{},ensure,[]{
                     publish_icon_dimensions();
                     __android_log_print(ANDROID_LOG_INFO,kTag,"first-render icon dimensions ready=%u",
                         __atomic_load_n(&hc_icon_render_enabled,__ATOMIC_ACQUIRE));
@@ -8626,6 +8641,10 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
                     publish_widget_scale();
                     __android_log_print(ANDROID_LOG_INFO,kTag,"first-render widget dimensions ready=%u",
                         __atomic_load_n(&hc_widget_scale_enabled,__ATOMIC_ACQUIRE));
+                },[]{
+                    publish_folder_dimensions();
+                    __android_log_print(ANDROID_LOG_INFO,kTag,"first-render folder dimensions ready=%u",
+                        __atomic_load_n(&hc_folder_icon_scale_enabled,__ATOMIC_ACQUIRE));
                 });
         }
         return home_layout::install_first_order(order,workspace_end,dock_end,ensure,

@@ -33,7 +33,7 @@ inline bool needs_general_layout(const Config& config) {
         || config.folder.padding_enabled;
 }
 
-enum class EarlyScale { none, widget, icon, icon_and_widget };
+enum class EarlyScale { none, widget, icon, icon_and_widget, with_folders };
 
 inline constexpr bool early_icons(EarlyScale scale) {
     return scale == EarlyScale::icon || scale == EarlyScale::icon_and_widget;
@@ -71,8 +71,12 @@ inline EarlyScale first_render_scale(const Config& config) {
         || t.animation_open_enabled || t.animation_recents_enabled) return EarlyScale::none;
     for (const auto& knob : config.knobs)
         if (knob.enabled) return EarlyScale::none;
-    for (std::size_t i = 0; i < config.object_scales.size(); ++i)
-        if (i != 2 && config.object_scales[i].enabled) return EarlyScale::none;
+    for (std::size_t i = 3; i < config.object_scales.size(); ++i)
+        if (config.object_scales[i].enabled) return EarlyScale::none;
+    // Small/large folders require the general discovery pass. When combined
+    // with icons and widgets, schedule it on the same early worker as a pair.
+    if (config.object_scales[0].enabled || config.object_scales[1].enabled)
+        return widget && t.icon_scale_enabled ? EarlyScale::with_folders : EarlyScale::none;
     if (!t.icon_scale_enabled) return EarlyScale::widget;
     return widget ? EarlyScale::icon_and_widget : EarlyScale::icon;
 }
@@ -137,25 +141,38 @@ bool prepare_layout_slot(Slot& slot, const Slot& wanted, bool pending) {
 // Desktop and dock dimensions are cached independently of the install progress
 // overlay. Only split a complete, validated plan. A missing or extra dependency
 // keeps the original single batch, including its ordering.
-template<class Ensure, class PublishIcons, class PublishWidgets>
-bool install_icon_widget_order(std::span<const std::size_t> order,
-                               std::size_t icon, std::size_t progress, std::size_t widget,
-                               std::size_t builders, Ensure ensure,
-                               PublishIcons publish_icons, PublishWidgets publish_widgets) {
-    constexpr std::size_t icon_count = 6, progress_count = 4;
-    constexpr auto prefix = icon_count + progress_count;
-    if (!builders || order.size() <= prefix || order.size() - prefix != builders)
+template<class Ensure, class PublishIcons, class PublishWidgets, class PublishFolders>
+bool install_scale_order(std::span<const std::size_t> order,
+                         std::size_t icon, std::size_t progress, std::size_t widget,
+                         std::size_t builders, std::span<const std::size_t> folders,
+                         std::span<const std::size_t> tail, Ensure ensure, PublishIcons publish_icons,
+                         PublishWidgets publish_widgets, PublishFolders publish_folders) {
+    constexpr std::size_t icons = 6, overlays = 4, prefix = icons + overlays;
+    const auto fixed = prefix + folders.size() + tail.size();
+    if (!builders || order.size() <= fixed || order.size() - fixed != builders)
         return ensure(order);
-    for (std::size_t i = 0; i < order.size(); ++i) {
-        const auto expected = i < icon_count ? icon + i :
-            (i < prefix ? progress + (i - icon_count) : widget + (i - prefix));
-        if (order[i] != expected) return ensure(order);
-    }
-    if (!ensure(order.first(icon_count))) return false;
+    const auto widget_start = prefix + folders.size();
+    auto sequence = [&](std::size_t start, std::size_t base, std::size_t count) {
+        for (std::size_t i = 0; i < count; ++i)
+            if (order[start + i] != base + i) return false;
+        return true;
+    };
+    if (!sequence(0, icon, icons) || !sequence(icons, progress, overlays) ||
+        !std::equal(folders.begin(), folders.end(), order.begin() + prefix) ||
+        !sequence(widget_start, widget, builders) ||
+        !std::equal(tail.begin(), tail.end(), order.begin() + widget_start + builders))
+        return ensure(order);
+
+    if (!ensure(order.first(icons))) return false;
     publish_icons();
-    if (!ensure(order.subspan(prefix))) return false;
+    if (!folders.empty()) {
+        if (!ensure(order.subspan(prefix, folders.size()))) return false;
+        publish_folders();
+    }
+    if (!ensure(order.subspan(widget_start, builders))) return false;
     publish_widgets();
-    return ensure(order.subspan(icon_count, progress_count));
+    if (!ensure(order.subspan(icons, overlays))) return false;
+    return tail.empty() || ensure(order.last(tail.size()));
 }
 
 // Caller validates the complete order first. Grid persistence is mandatory.

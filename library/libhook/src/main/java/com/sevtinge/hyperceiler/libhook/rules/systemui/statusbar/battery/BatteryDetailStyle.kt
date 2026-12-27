@@ -15,19 +15,32 @@ internal data class BatteryDetailStyle(
     val fixedWidth: Int,
     val leftMargin: Int,
     val rightMargin: Int,
-    val verticalOffset: Int
+    val verticalOffset: Int,
+    val tempDecimal: Boolean,
+    val fixCurrentRatio: Boolean,
+    val onlyInCharge: Boolean,
+    val updateSpacing: Int
 ) {
-    // Changing the order or units only changes text. Preserve the existing
-    // typeface and layout for those frequent updates.
+    // Keep typography and layout intact when only the reading or cadence changes.
     fun needsLayout(previous: BatteryDetailStyle): Boolean =
-        copy(reverseOrder = previous.reverseOrder, hideUnit = previous.hideUnit) != previous
+        copy(
+            reverseOrder = previous.reverseOrder, hideUnit = previous.hideUnit,
+            tempDecimal = previous.tempDecimal, fixCurrentRatio = previous.fixCurrentRatio,
+            onlyInCharge = previous.onlyInCharge, updateSpacing = previous.updateSpacing
+        ) != previous
+
+    // The kernel usually reports microamps. Some devices already report milliamps.
+    fun currentMilliAmps(raw: Int): Int = -Math.round(raw / if (fixCurrentRatio) 1f else 1000f)
+
+    val intervalMs: Long get() = updateSpacing.coerceIn(1, 10) * 1000L
 
     companion object {
         private const val PREFIX = "system_ui_statusbar_battery_detail_"
         private val fields = setOf(
             "content", "hide_unit", "reverse_order", "single_row", "font_size_enable",
             "font_size", "spacing_margin", "bold", "align", "fixed_width",
-            "left_margin", "right_margin", "vertical_offset_v2"
+            "left_margin", "right_margin", "vertical_offset_v2",
+            "temp_decimal", "fix_current_ratio", "in_charge", "update_spacing"
         )
 
         fun observes(key: String?): Boolean {
@@ -53,7 +66,11 @@ internal data class BatteryDetailStyle(
             integer(PREFIX + "fixed_width", 10),
             integer(PREFIX + "left_margin", 0),
             integer(PREFIX + "right_margin", 0),
-            integer(PREFIX + "vertical_offset_v2", 40)
+            integer(PREFIX + "vertical_offset_v2", 40),
+            flag(PREFIX + "temp_decimal"),
+            flag(PREFIX + "fix_current_ratio"),
+            flag(PREFIX + "in_charge"),
+            integer(PREFIX + "update_spacing", 2)
         )
 
         // Decode one remote snapshot. Missing keys revert to their XML defaults.
@@ -79,7 +96,7 @@ internal data class BatteryDetailStyle(
                 }
             )
             return next.takeIf {
-                valid && it.content in 1..5 && it.hideUnit in 0..3 && it.align in 1..4 &&
+                valid && it.updateSpacing in 1..10 && it.content in 1..5 && it.hideUnit in 0..3 && it.align in 1..4 &&
                     it.fontSize in 8..40 && it.lineSpacing in 14..22 && it.fixedWidth in 10..150 &&
                     it.leftMargin in 0..16 && it.rightMargin in 0..16 && it.verticalOffset in 0..80
             }

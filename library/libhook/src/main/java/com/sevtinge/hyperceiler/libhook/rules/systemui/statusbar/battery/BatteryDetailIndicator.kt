@@ -149,22 +149,10 @@ object BatteryDetailIndicator : BaseHook() {
     private var tempSource: Int = 0
     @Volatile
     private var customTempPath: String = ""
-    private val tempDecimal by lazy {
-        PrefsBridge.getBoolean("system_ui_statusbar_battery_detail_temp_decimal")
-    }
     @Volatile
     private var positive: Boolean = false
     @Volatile
     private var wattPositive: Boolean = false
-    private val fixCurrentRatio by lazy {
-        PrefsBridge.getBoolean("system_ui_statusbar_battery_detail_fix_current_ratio")
-    }
-    private val inCharge by lazy {
-        PrefsBridge.getBoolean("system_ui_statusbar_battery_detail_in_charge")
-    }
-    private val updateSpacing by lazy {
-        PrefsBridge.getInt("system_ui_statusbar_battery_detail_update_spacing", 2).coerceIn(1, 10)
-    }
 
     private val textIconTagId = getFakeResId("battery_text_icon_tag")
     private val pendingClearBlurTagId = getFakeResId("battery_pending_clear_blur_tag")
@@ -198,7 +186,7 @@ object BatteryDetailIndicator : BaseHook() {
 
     private val frameTickListener = object : StatusBarRefreshClock.FrameTickListener {
         override fun getIntervalMs(): Long {
-            return if (mStatusbarTextIcons.isNotEmpty()) updateSpacing * 1000L else 0L
+            return if (mStatusbarTextIcons.isNotEmpty()) style.intervalMs else 0L
         }
 
         override fun onFrameTick(nowMs: Long, alignedBoundaryMs: Long) {
@@ -275,11 +263,14 @@ object BatteryDetailIndicator : BaseHook() {
     }
 
     private fun trackStatusbarView(view: View) {
+        val resumeTicks = screenListenerRegistered && mStatusbarTextIcons.isEmpty()
         if (!mStatusbarTextIcons.contains(view)) {
             mStatusbarTextIcons.add(view)
         }
         ensureAttachSyncListener(view)
         ensureScreenTracking(view.context)
+        // An empty group can leave the shared ticker idle while this listener stays registered.
+        if (resumeTicks) StatusBarRefreshClock.rescheduleFrameTickListener(frameTickListener)
         val latest = lastTextIconInfo
         if (latest != null) {
             applyTextIconInfoToView(view, latest)
@@ -322,12 +313,12 @@ object BatteryDetailIndicator : BaseHook() {
         }
         view.setTag(attachListenerTagId, listener)
         view.addOnAttachStateChangeListener(listener)
-        registerHotReloadCleanup {
-            view.removeOnAttachStateChangeListener(listener)
-            if (view.getTag(attachListenerTagId) === listener) {
-                view.setTag(attachListenerTagId, null)
-            }
-        }
+    }
+
+    private fun removeAttachSyncListener(view: View) {
+        val listener = view.getTag(attachListenerTagId) as? View.OnAttachStateChangeListener ?: return
+        view.removeOnAttachStateChangeListener(listener)
+        view.setTag(attachListenerTagId, null)
     }
 
     private fun untrackViewsInGroup(group: ViewGroup?) {
@@ -335,6 +326,7 @@ object BatteryDetailIndicator : BaseHook() {
         var removed = false
         for (tv in mStatusbarTextIcons) {
             if (tv.parent === group) {
+                removeAttachSyncListener(tv)
                 mStatusbarTextIcons.remove(tv)
                 dirtyStatusbarViews.remove(tv)
                 removed = true
@@ -363,6 +355,8 @@ object BatteryDetailIndicator : BaseHook() {
             }
             ensureScreenTracking(view.context)
             view.post {
+                if (!mStatusbarTextIcons.contains(view)) return@post
+                ensureAttachSyncListener(view)
                 val lp = view.layoutParams ?: LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
@@ -404,6 +398,9 @@ object BatteryDetailIndicator : BaseHook() {
         pendingSample.set(null)
         lastTextIconInfo = null
         mainHandler?.removeMessages(MSG_DATA_UPDATE)
+        if (next.intervalMs != previous.intervalMs) {
+            StatusBarRefreshClock.rescheduleFrameTickListener(frameTickListener)
+        }
         if (next.needsLayout(previous)) {
             for (view in mStatusbarTextIcons) {
                 val params = view.layoutParams ?: continue
@@ -477,6 +474,7 @@ object BatteryDetailIndicator : BaseHook() {
             nsvSetBlurRadiusMethod = null
             viewGetRenderEffectMethod = null
             helperBlurRadiusField = null
+            mStatusbarTextIcons.forEach(::removeAttachSyncListener)
             mStatusbarTextIcons.clear()
             clockCache.clear()
             cachedClockId = -1
@@ -1166,6 +1164,23 @@ object BatteryDetailIndicator : BaseHook() {
                 ?: loadClassOrNull("com.android.systemui.statusbar.phone.StatusBarIconController\$IconManager", lpparam.classLoader)
                 ?: return
 
+            // OS4 inlines removeIconGroup in the home binder and QS header.
+            // Release our views before either manager clears its child list.
+            if (liveFormatting) {
+                val dark = loadClassOrNull("com.android.systemui.statusbar.phone.ui.DarkIconManager", lpparam.classLoader)
+                for (manager in listOfNotNull(iconManagerCls, dark)) {
+                    runCatching {
+                        manager.declaredMethods.filter {
+                            it.name == "destroy" && it.parameterCount == 0 && it.returnType == Void.TYPE
+                        }.createBeforeHooks { param ->
+                            untrackViewsInGroup(param.thisObject.getObjectFieldOrNullAs<ViewGroup>(FIELD_M_GROUP))
+                        }
+                    }.onFailure {
+                        XposedLog.e(HOOK_TAG, lpparam.packageName, "Failed to hook " + manager.name + ".destroy: " + it.message)
+                    }
+                }
+            }
+
             runCatching {
                 iconManagerCls.declaredMethods.filter { it.name == "addHolder" && it.parameterCount == 4 }.createBeforeHooks { param ->
                     val iconHolder = param.args[3]
@@ -1396,7 +1411,7 @@ object BatteryDetailIndicator : BaseHook() {
             }
 
             val tii = sampleBatteryUpdate()
-            val intervalMs = updateSpacing * 1000L
+            val intervalMs = tii.style.intervalMs
             val msUntilBoundary = StatusBarRefreshClock.msUntilNextBoundary(intervalMs)
 
             if (!isImmediate && mStatusbarTextIcons.isNotEmpty() && msUntilBoundary in 5L..180L) {
@@ -1416,7 +1431,7 @@ object BatteryDetailIndicator : BaseHook() {
         private fun sampleBatteryUpdate(): TextIconInfo {
             val format = style
             val props = MetricsHelper.readBatteryUeventProps()
-            val showBatteryInfo = shouldShowBatteryInfo(props)
+            val showBatteryInfo = shouldShowBatteryInfo(props, format.onlyInCharge)
             val batteryInfo = if (showBatteryInfo && props != null) MetricsHelper.buildBatteryInfoText(props, format) else ""
 
             return TextIconInfo(
@@ -1426,7 +1441,7 @@ object BatteryDetailIndicator : BaseHook() {
             )
         }
 
-        private fun shouldShowBatteryInfo(props: Properties?): Boolean {
+        private fun shouldShowBatteryInfo(props: Properties?, inCharge: Boolean): Boolean {
             if (!inCharge) {
                 return true
             }
@@ -1543,7 +1558,7 @@ object BatteryDetailIndicator : BaseHook() {
             return readSingleTempFile(path)
         }
 
-        private fun formatTemperature(tempVal: Float): String {
+        private fun formatTemperature(tempVal: Float, tempDecimal: Boolean): String {
             return if (tempDecimal) {
                 String.format(Locale.getDefault(), "%.1f", tempVal)
             } else {
@@ -1556,7 +1571,7 @@ object BatteryDetailIndicator : BaseHook() {
             }
         }
 
-        private fun computeTemperature(props: Properties): String {
+        private fun computeTemperature(props: Properties, tempDecimal: Boolean): String {
             val tempC = when (tempSource) {
                 1 -> readMaxTempFromPaths(cpuThermalZonePaths)
                 2 -> readMaxTempFromPaths(gpuThermalZonePaths)
@@ -1565,14 +1580,13 @@ object BatteryDetailIndicator : BaseHook() {
                 else -> null
             } ?: readBatteryTemperature(props)
 
-            return formatTemperature(tempC)
+            return formatTemperature(tempC, tempDecimal)
         }
 
-        private fun computeCurrent(props: Properties): Pair<String, Int> {
-            val currentRatio = if (fixCurrentRatio) 1f else 1000f
+        private fun computeCurrent(props: Properties, format: BatteryDetailStyle): Pair<String, Int> {
             val curProp = props.getProperty(PROP_POWER_SUPPLY_CURRENT_NOW)
             val curReadVal = if (!TextUtils.isEmpty(curProp)) curProp.toIntOrNull() ?: 0 else 0
-            val signedRawCurr = -1 * Math.round(curReadVal / currentRatio)
+            val signedRawCurr = format.currentMilliAmps(curReadVal)
             val displayCurr = if (positive) Math.abs(signedRawCurr) else signedRawCurr
             val currVal = if (Math.abs(displayCurr) > 999) {
                 String.format(Locale.getDefault(), "%.2f", displayCurr / 1000f)
@@ -1596,8 +1610,8 @@ object BatteryDetailIndicator : BaseHook() {
         }
 
         fun buildBatteryInfoText(props: Properties, format: BatteryDetailStyle): String {
-            val tempStr = computeTemperature(props) + if (format.hideUnit == 1 || format.hideUnit == 2) "" else UNIT_CELSIUS
-            val (currValue, rawCurr) = computeCurrent(props)
+            val tempStr = computeTemperature(props, format.tempDecimal) + if (format.hideUnit == 1 || format.hideUnit == 2) "" else UNIT_CELSIUS
+            val (currValue, rawCurr) = computeCurrent(props, format)
             val preferred = if (Math.abs(rawCurr) > 999) UNIT_A else UNIT_MA
             val currStr = currValue + if (format.hideUnit == 1 || format.hideUnit == 3) "" else preferred
             val wattStr = computeWattage(props, rawCurr) + if (format.hideUnit == 1 || format.hideUnit == 3) "" else UNIT_WATT

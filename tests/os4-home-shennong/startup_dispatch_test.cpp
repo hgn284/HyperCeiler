@@ -19,23 +19,23 @@ static void check_first_render_safety() {
         for (size_t i=0; i<builders; ++i) slots.push_back(20+i);
         for (int fail : {0,1,2,3}) {
             std::vector<int> events;
-            const bool result=home_layout::install_icon_widget_order(slots,2,11,20,builders,
+            const bool result=home_layout::install_scale_order(slots,2,11,20,builders,{},{},
                 [&](auto group) {
                     const int phase=group.front()==2 ? 1 : group.front()==20 ? 2 : 3;
                     assert(group.data()==slots.data()+(phase==1 ? 0 : phase==2 ? 10 : 6));
                     assert(group.size()==(phase==1 ? 6 : phase==2 ? builders : 4));
                     events.push_back(phase);
                     return phase!=fail;
-                },[&]{ events.push_back(4); },[&]{ events.push_back(5); });
+                },[&]{ events.push_back(4); },[&]{ events.push_back(5); },[]{assert(false);});
             assert(result==(fail==0));
             assert(events==(fail==1 ? std::vector<int>{1} : fail==2 ? std::vector<int>{1,4,2}
                 : std::vector<int>{1,4,2,5,3}));
         }
         auto unsplit=[&](const auto& input,size_t count) {
             int calls=0;
-            assert(home_layout::install_icon_widget_order(input,2,11,20,count,
+            assert(home_layout::install_scale_order(input,2,11,20,count,{},{},
                 [&](auto part){++calls;return part.size()==input.size();},
-                []{assert(false);},[]{assert(false);}));
+                []{assert(false);},[]{assert(false);},[]{assert(false);}));
             assert(calls==1);
         };
         unsplit(slots,0);
@@ -50,6 +50,45 @@ static void check_first_render_safety() {
             copy.erase(copy.begin()+i);
             unsplit(copy,builders);
         }
+    }
+    // Fold the two legacy folder scales into the schedule only for a fully
+    // recognized plan. Missing, extra or shuffled entries keep the original order.
+    {
+        constexpr size_t folders[]={50,51,60,70,71,72,73,74,75,80,81};
+        constexpr size_t tail[]={91,92,100};
+        std::vector<size_t> slots{2,3,4,5,6,7,11,12,13,14};
+        slots.insert(slots.end(),std::begin(folders),std::end(folders));
+        for(size_t i=20;i<45;++i)slots.push_back(i);
+        slots.insert(slots.end(),std::begin(tail),std::end(tail));
+        for(size_t fail=0;fail<=5;++fail) {
+            std::vector<size_t> installed,published;
+            size_t step=0;
+            const bool ok=home_layout::install_scale_order(slots,2,11,20,25,folders,tail,
+                [&](auto part){
+                    installed.insert(installed.end(),part.begin(),part.end());
+                    return ++step!=fail;
+                },[&]{published.push_back(1);},[&]{published.push_back(3);},[&]{published.push_back(2);});
+            assert(ok==(fail==0) && step==(fail ? fail : 5));
+            assert(published.size()==(fail && fail<=3 ? fail-1 : 3));
+            for(size_t i=0;i<published.size();++i)assert(published[i]==i+1);
+            if(!fail)assert(std::is_permutation(slots.begin(),slots.end(),installed.begin(),installed.end()));
+        }
+        auto unsplit=[&](auto input){
+            int calls=0;
+            auto refuse=[]{assert(false);};
+            assert(home_layout::install_scale_order(input,2,11,20,25,folders,tail,
+                [&](auto group){++calls;return group.size()==input.size();},refuse,refuse,refuse));
+            assert(calls==1);
+        };
+        for(size_t i=0;i<slots.size();++i) {
+            auto changed=slots;
+            changed[i]=999;
+            unsplit(changed);
+            changed.erase(changed.begin()+i);
+            unsplit(changed);
+        }
+        slots.push_back(101);
+        unsplit(slots);
     }
     // A normal worker must not activate disabled icon sites found by discovery.
     // The same worker still owns the sites after a hot switch back to stock.
@@ -99,7 +138,9 @@ static void check_first_render_safety() {
         for (size_t i=0; i<c.object_scales.size(); ++i) {
             if (i==2) continue;
             c.object_scales[i].enabled=true;
-            assert(first_render_scale(c)==EarlyScale::none);
+            const auto plan=first_render_scale(c);
+            assert(plan==(icon && widget && i<2 ? EarlyScale::with_folders : EarlyScale::none));
+            assert(!home_layout::early_icons(plan) && !home_layout::early_widgets(plan));
             c.object_scales[i].enabled=false;
         }
         for (auto* flag : {&c.grid_enabled,&c.tweaks.hotseat_unlimited,
@@ -122,6 +163,21 @@ static void check_first_render_safety() {
         c.dock_horizontal=0;
         c.title_custom_labels.emplace_back();
         assert(first_render_scale(c)==EarlyScale::none);
+    }
+    {
+        home_layout::Config c{};
+        c.tweaks.icon_scale_enabled=true;
+        for (size_t i=0;i<3;++i)c.object_scales[i]={true,80};
+        assert(home_layout::first_render_scale(c)==home_layout::EarlyScale::with_folders);
+        int order=0;
+        home_layout::publish_during_discovery(c,[&]{order=order*10+1;},[&]{order=order*10+2;});
+        assert(order==21);
+        for (auto* flag : {&c.object_scales[3].enabled,&c.object_scales[4].enabled,
+                           &c.grid_enabled,&c.knobs[2].enabled,&c.tweaks.animation_open_enabled}) {
+            *flag=true;
+            assert(home_layout::first_render_scale(c)==home_layout::EarlyScale::none);
+            *flag=false;
+        }
     }
     using home_layout::inset_only_first_render;
     home_layout::Config cfg{};

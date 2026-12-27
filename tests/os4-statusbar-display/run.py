@@ -53,6 +53,9 @@ def verify(index):
                     raise ValueError((owner, name, desc))
                 targets.append(name)
 
+    check(prefix + "statusbar.phone.ui.IconManager",
+          {"mGroup": "Landroid/view/ViewGroup;"}, {"destroy": "()V"})
+    check(prefix + "statusbar.phone.ui.DarkIconManager", methods={"destroy": "()V"})
     views = prefix + "statusbar.views."
     meter = views + "MiuiBatteryMeterView"
     icon = views + "MiuiBatteryMeterIconView"
@@ -88,6 +91,29 @@ def verify(index):
     print(f'PASS {index.name}: {len(targets)} static signatures, not device behavior')
 
 
+def lifecycle_fixture(tmp):
+    # Compile the scheduler, registration and view-tracking methods against a deterministic UI loop.
+    clock = (RULE / "StatusBarRefreshClock.kt").read_text(encoding="utf-8")
+    detail = (RULE / "battery/BatteryDetailIndicator.kt").read_text(encoding="utf-8")
+
+    def section(code, start, stop):
+        offset = code.index(start)
+        return code[offset:code.index(stop, offset)]
+
+    body = (HERE / "DetailLifecycle.kt.in").read_text(encoding="utf-8")
+    body = body.replace("// PRODUCTION_CLOCK",
+                        section(clock, "private val masterFrameCallback", "private fun runOnMainThread") +
+                        section(clock, "private fun scheduleNextAtOnMainThread", "    /**") +
+                        section(clock, "fun registerFrameTickListener", "    @JvmStatic\n    fun registerScreenListener"))
+    body = body.replace("// PRODUCTION_INDICATOR",
+                        section(detail, "private val frameTickListener", "private val screenStateListener") +
+                        section(detail, "private fun trackStatusbarView", "    // Remote callbacks"))
+    cleanup = section(detail, "private fun setupHotReloadCleanup", "private fun findFieldInHierarchy")
+    body = body.replace("// PRODUCTION_VIEW_CLEANUP", "\n".join(
+        line for line in cleanup.splitlines() if "mStatusbarTextIcons." in line))
+    (tmp / "DetailLifecycle.kt").write_text(body, encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kotlin-home", type=Path, default=os.getenv("KOTLIN_HOME"))
@@ -104,6 +130,7 @@ def main():
         for i, body in enumerate(re.split(r"(?m)(?=^package )", fixtures)):
             if body.strip():
                 (tmp / f"Fixture{i}.kt").write_text(body, encoding="utf-8")
+        lifecycle_fixture(tmp)
         jar = tmp / "display.jar"
         subprocess.run([
             "java", "-cp", args.kotlin_home / "lib/*",
