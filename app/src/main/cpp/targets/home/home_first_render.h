@@ -23,6 +23,20 @@ inline bool bottom_only_first_render(const Config& config) {
     return true;
 }
 
+// Publishing to the layout engine can wait on the initial Rust inventory.
+// Move the existing bounded retry ahead of that wait only when the engine
+// has no first-use changes of its own. Always publish exactly once.
+template<class Config, class Push, class Retry>
+inline void publish_during_discovery(const Config& config, Push push, Retry retry) {
+    const auto& tweaks = config.tweaks;
+    const bool margin_first = bottom_only_first_render(config)
+        && !tweaks.recents_hide_clear && !tweaks.recents_no_clear
+        && !tweaks.animation_open_enabled && !tweaks.animation_recents_enabled;
+    if (margin_first) retry();
+    push();
+    if (!margin_first) retry();
+}
+
 // A cold OS4 runtime inventory can finish hundreds of milliseconds after
 // discovery. Only the layout worker may wait once for the current owner.
 // Never wait on the loader or start a second installation on timeout.

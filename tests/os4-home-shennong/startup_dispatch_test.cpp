@@ -19,10 +19,23 @@ static void check_first_render_safety() {
         cfg.knobs[0].enabled=true;
         cfg.knobs[0].delta_dp=delta;
         assert(bottom_only_first_render(cfg));
+        auto sequence=[](const home_layout::Config& c) {
+            int order=0;
+            home_layout::publish_during_discovery(c,[&]{order=order*10+1;},[&]{order=order*10+2;});
+            return order;
+        };
+        assert(sequence(cfg)==21);
+        for (auto flag : {&cfg.tweaks.recents_hide_clear, &cfg.tweaks.recents_no_clear,
+                &cfg.tweaks.animation_open_enabled, &cfg.tweaks.animation_recents_enabled}) {
+            *flag=true;
+            assert(sequence(cfg)==12);
+            *flag=false;
+        }
         for (size_t i=1; i<cfg.knobs.size(); ++i) {
             auto other=cfg;
             other.knobs[i].enabled=true;
             assert(!bottom_only_first_render(other));
+            assert(sequence(other)==12);
         }
         for (auto& scale : cfg.object_scales) {
             scale.enabled=true;

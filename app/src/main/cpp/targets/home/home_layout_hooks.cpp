@@ -6169,19 +6169,21 @@ void *worker(void *) {
     g_cell_y.store(config.cell_y, std::memory_order_relaxed);
     publish_animation_rate(config.tweaks);
     prime_home_layout_first_render_locked(true);
-    push_tweaks(config);
-
 #ifndef HYPERCEILER_HYOS_BACKEND
     // Only this worker waits, under its existing setup lease. A busy APK
     // mapping must pass the full inventory and source guards on a fresh
     // read. Keep the one-shot primary bank and its normal cleanup policy.
-    home_layout::retry_workspace_mapping(config.knobs,[]{
-        return !g_dart&&!g_first_render_finished.load(std::memory_order_acquire);
-    },[]{
-        wait_layout_pass(50);
-        g_dart_discovery_retry.reset();
-        prime_home_layout_first_render_locked(true);
+    home_layout::publish_during_discovery(config,[&]{push_tweaks(config);},[&]{
+        home_layout::retry_workspace_mapping(config.knobs,[]{
+            return !g_dart&&!g_first_render_finished.load(std::memory_order_acquire);
+        },[]{
+            wait_layout_pass(50);
+            g_dart_discovery_retry.reset();
+            prime_home_layout_first_render_locked(true);
+        });
     });
+#else
+    push_tweaks(config);
 #endif
     service_back_regions();
     prime_home_layout_first_render_locked(true);
