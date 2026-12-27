@@ -1811,7 +1811,7 @@ bool ensure_dart_library() {
     return true;
 }
 
-bool ensure_runtime_features(bool bottom_only=false) {
+bool ensure_runtime_features(home_layout::FirstRenderInsets insets={}) {
     // General discovery belongs to the worker. Only the first-render geometry
     // dependency subset may run before it under the same setup lease; this
     // executable-only pass does not decode symbols or enter Binder/dlsym.
@@ -1845,14 +1845,20 @@ bool ensure_runtime_features(bool bottom_only=false) {
             g_runtime_features.indicator_policy=home_layout::features::indicator_policy_feature(*code);
             g_runtime_features.indicator_slide=home_layout::features::indicator_slide_feature(*code);
         }
-        g_runtime_features.icon=home_layout::features::icon_feature(*code);
-        if(g_runtime_features.icon)
+        if(!insets || insets.dock_bottom || insets.dock_horizontal)
+            g_runtime_features.icon=home_layout::features::icon_feature(*code);
+        if(g_runtime_features.icon && (!insets || insets.dock_bottom))
             g_runtime_features.dock_margin=home_layout::features::layout_scalar_feature(
                 *code,g_runtime_features.icon->current,true);
-        if(bottom_only) {
+        if(insets) {
+            if(insets.workspace)
+                g_runtime_features.geometry=home_layout::features::grid_geometry_feature(*code);
+            if(insets.dock_horizontal && g_runtime_features.icon)
+                g_runtime_features.dock_position=home_layout::features::dock_position_feature(
+                    *code,g_runtime_features.icon->current);
             g_first_render_features_scanned=true;
-            __android_log_print(ANDROID_LOG_INFO,kTag,"first-render bottom only icon=%d margin=%d",
-                bool(g_runtime_features.icon),bool(g_runtime_features.dock_margin));
+            __android_log_print(ANDROID_LOG_INFO,kTag,"first-render insets workspace=%d dock=%d margin=%d",
+                bool(g_runtime_features.geometry),bool(g_runtime_features.dock_position),bool(g_runtime_features.dock_margin));
             return true;
         }
         if(g_runtime_features.icon) {
@@ -6174,7 +6180,7 @@ void *worker(void *) {
     // mapping must pass the full inventory and source guards on a fresh
     // read. Keep the one-shot primary bank and its normal cleanup policy.
     home_layout::publish_during_discovery(config,[&]{push_tweaks(config);},[&]{
-        home_layout::retry_workspace_mapping(config.knobs,[]{
+        home_layout::retry_inset_mapping(bool(home_layout::requested_insets(config)),[]{
             return !g_dart&&!g_first_render_finished.load(std::memory_order_acquire);
         },[]{
             wait_layout_pass(50);
@@ -8453,8 +8459,8 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
     // The existing worker owns recovery/adoption, including partial failures.
     discovery_scope.attempted=true;
     g_first_render_discovery=true;
-    const bool bottom_only=home_layout::bottom_only_first_render(config);
-    if(!ensure_runtime_features(bottom_only))return;
+    const auto insets=home_layout::inset_only_first_render(config);
+    if(!ensure_runtime_features(insets))return;
     // List restoration truncates to the stock maximum before the worker bank
     // exists. Publish the COMPLETE load/reset/drag/spacing bank in this loader
     // window, with page protection, before any Hotseat controller consumes it.
@@ -8464,9 +8470,10 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
     // grid unchanged. Include the persistence guards in this same early bank.
     if(config.grid_enabled){(void)bind_dart_columns();(void)bind_grid_autofit();}
     bind_indicator_first_render();
-    const bool workspace_requested=config.knobs[2].enabled||config.knobs[3].enabled||config.knobs[4].enabled;
+    const bool workspace_requested=home_layout::requested_insets(config).workspace;
     if(workspace_requested)bind_workspace_geometry_first_render();
-    if(!bottom_only) {
+    if(insets.dock_horizontal)(void)bind_dock_position();
+    if(!insets) {
         (void)bind_icon_render();(void)bind_desktop_icon_render();(void)bind_progress_icon_render();
         (void)bind_folder_icon_scale();(void)bind_folder_animation_scale();
         (void)bind_folder_app_return_scale();(void)bind_widget_scale();

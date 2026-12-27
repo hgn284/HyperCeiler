@@ -12,13 +12,13 @@
 using namespace home_startup;
 
 static void check_first_render_safety() {
-    using home_layout::bottom_only_first_render;
+    using home_layout::inset_only_first_render;
     home_layout::Config cfg{};
-    assert(!bottom_only_first_render(cfg));
+    assert(!inset_only_first_render(cfg));
     for (int delta : {0, 40}) {
         cfg.knobs[0].enabled=true;
         cfg.knobs[0].delta_dp=delta;
-        assert(bottom_only_first_render(cfg));
+        assert(inset_only_first_render(cfg).dock_bottom);
         auto sequence=[](const home_layout::Config& c) {
             int order=0;
             home_layout::publish_during_discovery(c,[&]{order=order*10+1;},[&]{order=order*10+2;});
@@ -34,23 +34,31 @@ static void check_first_render_safety() {
         for (size_t i=1; i<cfg.knobs.size(); ++i) {
             auto other=cfg;
             other.knobs[i].enabled=true;
-            assert(!bottom_only_first_render(other));
-            assert(sequence(other)==12);
+            const bool workspace=i>=2 && i<=4;
+            assert(bool(inset_only_first_render(other))==workspace);
+            assert(sequence(other)==(workspace ? 21 : 12));
         }
         for (auto& scale : cfg.object_scales) {
             scale.enabled=true;
-            assert(!bottom_only_first_render(cfg));
+            assert(!inset_only_first_render(cfg));
             scale.enabled=false;
         }
         for (auto flag : {&cfg.grid_enabled, &cfg.tweaks.hotseat_unlimited, &cfg.tweaks.icon_scale_enabled,
                 &cfg.tweaks.folder_enabled, &cfg.tweaks.pad_enabled, &cfg.tweaks.fold_enabled,
                 &cfg.drawer_hide_search, &cfg.dock_show_title, &cfg.folder_auto_close}) {
             *flag=true;
-            assert(!bottom_only_first_render(cfg));
+            assert(!inset_only_first_render(cfg));
             *flag=false;
         }
         cfg.dock_horizontal=8;
-        assert(!bottom_only_first_render(cfg));
+        assert(inset_only_first_render(cfg).dock_horizontal);
+        assert(inset_only_first_render(cfg).dock_bottom);
+        assert(sequence(cfg)==21);
+        for (auto flag : {&cfg.folder.full_width, &cfg.folder.title_center, &cfg.folder.padding_enabled}) {
+            *flag=1;
+            assert(!inset_only_first_render(cfg));
+            *flag=0;
+        }
         cfg.dock_horizontal=0;
     }
     using State = home_layout::GuardStatus;
@@ -170,19 +178,30 @@ static void check_first_render_safety() {
 }
 
 static void check_workspace_mapping_retry() {
-    for(unsigned mask=0;mask<256;++mask) {
+    for(int dock : {-8,0,8}) for(unsigned mask=0;mask<256;++mask) {
         home_layout::Config config;
+        config.dock_horizontal=dock;
         for(unsigned i=0;i<config.knobs.size();++i)config.knobs[i].enabled=mask&(1u<<i);
+        const auto requested=home_layout::requested_insets(config);
+        const auto plan=home_layout::inset_only_first_render(config);
+        const bool insets=(mask&0x1d) || dock!=0;
+        assert(bool(requested)==insets);
+        assert(bool(plan)==(insets && !(mask&~0x1du)));
+        if(plan) {
+            assert(plan.workspace==bool(mask&0x1c));
+            assert(plan.dock_horizontal==(dock!=0));
+            assert(plan.dock_bottom==bool(mask&1));
+        }
         for(unsigned available:{0u,1u,2u,4u,5u}) {
             unsigned attempts=0;
-            home_layout::retry_workspace_mapping(config.knobs,
+            home_layout::retry_inset_mapping(bool(requested),
                 [&]{return attempts<available;},[&]{++attempts;});
             // Once the image exists its contract is final, even if the
             // first-render binder refused a malformed or unknown image.
-            assert(attempts==((mask&0x1d)?std::min(4u,available):0u));
+            assert(attempts==(insets?std::min(4u,available):0u));
         }
     }
-    std::cout<<"workspace_mapping_retry_cases=1280\n";
+    std::cout<<"workspace_mapping_retry_cases=3840\n";
 }
 
 template<class Word>

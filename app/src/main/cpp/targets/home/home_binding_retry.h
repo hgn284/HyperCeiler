@@ -7,9 +7,9 @@ namespace home_layout {
 // mapped. Give requested dock and workspace insets a short chance to join the
 // original first-render bank before moving on to the slower Rust scan.
 // A loaded Dart image (including a refused contract) ends discovery.
-template<class Knobs,class Missing,class Retry>
-inline void retry_workspace_mapping(const Knobs& knobs,Missing missing,Retry retry) {
-    if(!knobs[0].enabled&&!knobs[2].enabled&&!knobs[3].enabled&&!knobs[4].enabled)return;
+template<class Missing,class Retry>
+inline void retry_inset_mapping(bool requested,Missing missing,Retry retry) {
+    if(!requested)return;
     for(unsigned attempt=0;attempt<4&&missing();++attempt)retry();
 }
 

@@ -5,22 +5,39 @@
 #include <span>
 
 namespace home_layout {
-// The hotseat controller caches its Y origin before most widgets are built.
-// Only defer optional widget/icon scans if no other first-frame control needs
-// them. The worker still resolves the complete bank for later live changes.
+struct FirstRenderInsets {
+    bool workspace = false;
+    bool dock_horizontal = false;
+    bool dock_bottom = false;
+    constexpr explicit operator bool() const { return workspace || dock_horizontal || dock_bottom; }
+};
+
+// A nonzero horizontal offset is a request in its own right. Conversely the
+// 70 dp bottom setting has a zero delta and must use its explicit enable bit.
 template<class Config>
-inline bool bottom_only_first_render(const Config& config) {
-    if (!config.knobs[0].enabled || config.grid_enabled || config.dock_horizontal
+inline FirstRenderInsets requested_insets(const Config& config) {
+    const auto& k = config.knobs;
+    return {k[2].enabled || k[3].enabled || k[4].enabled,
+            config.dock_horizontal != 0, k[0].enabled};
+}
+
+// Workspace delegates and the hotseat cache their first layout independently.
+// Defer optional widget/icon scans only when no other first-frame feature
+// needs them. An empty plan selects the existing general discovery path.
+template<class Config>
+inline FirstRenderInsets inset_only_first_render(const Config& config) {
+    const auto plan = requested_insets(config);
+    if (!plan || config.grid_enabled
         || config.tweaks.hotseat_unlimited || config.tweaks.icon_scale_enabled
         || config.tweaks.folder_enabled || config.tweaks.pad_enabled || config.tweaks.fold_enabled
         || config.drawer_hide_search || config.dock_show_title || !config.title_custom_labels.empty()
         || config.folder_auto_close || config.folder.full_width || config.folder.title_center
-        || config.folder.padding_enabled) return false;
+        || config.folder.padding_enabled) return {};
     for (std::size_t i = 1; i < config.knobs.size(); ++i)
-        if (config.knobs[i].enabled) return false;
+        if ((i == 1 || i > 4) && config.knobs[i].enabled) return {};
     for (const auto& scale : config.object_scales)
-        if (scale.enabled) return false;
-    return true;
+        if (scale.enabled) return {};
+    return plan;
 }
 
 // Publishing to the layout engine can wait on the initial Rust inventory.
@@ -29,7 +46,7 @@ inline bool bottom_only_first_render(const Config& config) {
 template<class Config, class Push, class Retry>
 inline void publish_during_discovery(const Config& config, Push push, Retry retry) {
     const auto& tweaks = config.tweaks;
-    const bool margin_first = bottom_only_first_render(config)
+    const bool margin_first = inset_only_first_render(config)
         && !tweaks.recents_hide_clear && !tweaks.recents_no_clear
         && !tweaks.animation_open_enabled && !tweaks.animation_recents_enabled;
     if (margin_first) retry();
