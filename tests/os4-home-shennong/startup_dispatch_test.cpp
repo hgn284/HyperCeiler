@@ -12,16 +12,19 @@
 using namespace home_startup;
 
 static void check_first_render_safety() {
-    // Exactly one independent render family may own the narrow pass.
+    // Independent icons and widgets can share a narrow pass.
     // A neutral value on any enabled knob still counts as a request.
-    for (bool icon : {false,true}) {
+    for (bool icon : {false,true}) for (bool widget : {false,true}) {
         using home_layout::first_render_scale;
         using home_layout::EarlyScale;
         home_layout::Config c{};
         assert(first_render_scale(c)==EarlyScale::none);
-        c.object_scales[2]={!icon,70};
+        if (!icon && !widget) continue;
+        c.object_scales[2]={widget,70};
         c.tweaks.icon_scale_enabled=icon;
-        assert(first_render_scale(c)==(icon ? EarlyScale::icon : EarlyScale::widget));
+        assert(home_layout::early_icons(first_render_scale(c))==icon);
+        assert(home_layout::early_widgets(first_render_scale(c))==widget);
+        if (icon && widget) assert(first_render_scale(c)==EarlyScale::icon_and_widget);
         int order=0;
         home_layout::publish_during_discovery(c,[&]{order=order*10+1;},[&]{order=order*10+2;});
         assert(order==21);
@@ -31,12 +34,12 @@ static void check_first_render_safety() {
             knob.enabled=false;
         }
         for (size_t i=0; i<c.object_scales.size(); ++i) {
-            if (i==2 && !icon) continue;
+            if (i==2) continue;
             c.object_scales[i].enabled=true;
             assert(first_render_scale(c)==EarlyScale::none);
             c.object_scales[i].enabled=false;
         }
-        for (auto* flag : {&c.grid_enabled,&c.tweaks.hotseat_unlimited,&c.tweaks.icon_scale_enabled,
+        for (auto* flag : {&c.grid_enabled,&c.tweaks.hotseat_unlimited,
                 &c.tweaks.folder_enabled,&c.tweaks.pad_enabled,&c.tweaks.fold_enabled,
                 &c.drawer_hide_search,&c.dock_show_title,&c.folder_auto_close,&c.widget_allow_move,
                 &c.tweaks.recents_hide_clear,&c.tweaks.recents_no_clear,
@@ -45,6 +48,11 @@ static void check_first_render_safety() {
             *flag=true;
             assert(first_render_scale(c)==EarlyScale::none);
             *flag=false;
+        }
+        for (auto *flag : {&c.folder.full_width,&c.folder.title_center,&c.folder.padding_enabled}) {
+            *flag=1;
+            assert(first_render_scale(c)==EarlyScale::none);
+            *flag=0;
         }
         c.dock_horizontal=8;
         assert(first_render_scale(c)==EarlyScale::none && !home_layout::inset_only_first_render(c));

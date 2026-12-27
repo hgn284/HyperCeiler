@@ -33,14 +33,23 @@ inline bool needs_general_layout(const Config& config) {
         || config.folder.padding_enabled;
 }
 
-enum class EarlyScale { none, widget, icon };
+enum class EarlyScale { none, widget, icon, icon_and_widget };
+
+inline constexpr bool early_icons(EarlyScale scale) {
+    return scale == EarlyScale::icon || scale == EarlyScale::icon_and_widget;
+}
+
+inline constexpr bool early_widgets(EarlyScale scale) {
+    return scale == EarlyScale::widget || scale == EarlyScale::icon_and_widget;
+}
 
 // Both icon dimensions and widget observers can cache stock children.
-// A mixed request must still pass through its original discovery path.
+// They can share a single scan when no other first-frame consumer is requested.
 template<class Config>
 inline EarlyScale first_render_scale(const Config& config) {
     const auto& t = config.tweaks;
-    if (config.object_scales[2].enabled == t.icon_scale_enabled
+    const bool widget = config.object_scales[2].enabled;
+    if ((!widget && !t.icon_scale_enabled)
         || config.dock_horizontal || config.widget_allow_move
         || needs_general_layout(config) || t.recents_hide_clear || t.recents_no_clear
         || t.animation_open_enabled || t.animation_recents_enabled) return EarlyScale::none;
@@ -48,7 +57,8 @@ inline EarlyScale first_render_scale(const Config& config) {
         if (knob.enabled) return EarlyScale::none;
     for (std::size_t i = 0; i < config.object_scales.size(); ++i)
         if (i != 2 && config.object_scales[i].enabled) return EarlyScale::none;
-    return t.icon_scale_enabled ? EarlyScale::icon : EarlyScale::widget;
+    if (!t.icon_scale_enabled) return EarlyScale::widget;
+    return widget ? EarlyScale::icon_and_widget : EarlyScale::icon;
 }
 
 // Workspace delegates and the hotseat cache their first layout independently.

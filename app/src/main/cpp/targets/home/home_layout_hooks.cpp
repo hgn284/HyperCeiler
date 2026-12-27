@@ -1840,13 +1840,15 @@ bool ensure_runtime_features(home_layout::FirstRenderInsets insets={},
     // symbol/XZ lookup, Binder call or waiting on another worker. Delaying these
     // until the general bank is ready caches stock icon widgets and Dock offsets.
     if(g_first_render_discovery) {
-        if(scale==home_layout::EarlyScale::widget) {
+        if(home_layout::early_widgets(scale)) {
             // Same complete dispatch/closure/allocation proof as the general bank.
             g_runtime_features.widget=home_layout::features::widget_scale_feature(*code);
-            g_first_render_features_scanned=true;
             __android_log_print(ANDROID_LOG_INFO,kTag,"first-render widget builders=%zu",
                 g_runtime_features.widget ? g_runtime_features.widget->builders.size() : size_t{0});
-            return true;
+            if(!home_layout::early_icons(scale)) {
+                g_first_render_features_scanned=true;
+                return true;
+            }
         }
         if(g_capacity_requested.load(std::memory_order_acquire))
             g_runtime_features.capacity=home_layout::features::capacity_feature(*code);
@@ -1856,7 +1858,7 @@ bool ensure_runtime_features(home_layout::FirstRenderInsets insets={},
         }
         if(!insets || insets.dock_bottom || insets.dock_horizontal)
             g_runtime_features.icon=home_layout::features::icon_feature(*code);
-        if(g_runtime_features.icon && scale!=home_layout::EarlyScale::icon && (!insets || insets.dock_bottom))
+        if(g_runtime_features.icon && !home_layout::early_icons(scale) && (!insets || insets.dock_bottom))
             g_runtime_features.dock_margin=home_layout::features::layout_scalar_feature(
                 *code,g_runtime_features.icon->current,true);
         if(insets) {
@@ -1874,9 +1876,9 @@ bool ensure_runtime_features(home_layout::FirstRenderInsets insets={},
             const auto& icon=*g_runtime_features.icon;
             g_runtime_features.desktop=home_layout::features::desktop_icon_feature(*code,icon);
             if(g_runtime_features.desktop)g_runtime_features.progress=home_layout::features::progress_icon_feature(*code,icon,*g_runtime_features.desktop);
-            if(scale==home_layout::EarlyScale::icon) {
+            if(home_layout::early_icons(scale)) {
                 // Keep the full AppIcon, desktop, hotseat and progress checks.
-                // No folder, widget or grid consumer needs to block them.
+                // Any requested widget was checked in this same image above.
                 g_first_render_features_scanned=true;
                 __android_log_print(ANDROID_LOG_INFO,kTag,"first-render icons desktop=%d progress=%d",
                     bool(g_runtime_features.desktop),bool(g_runtime_features.progress));
@@ -8498,9 +8500,8 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
     const bool workspace_requested=home_layout::requested_insets(config).workspace;
     if(workspace_requested)bind_workspace_geometry_first_render();
     if(insets.dock_horizontal)(void)bind_dock_position();
-    if(scale==home_layout::EarlyScale::widget) {
-        (void)bind_widget_scale();
-    } else if(!insets) {
+    if(home_layout::early_widgets(scale)) (void)bind_widget_scale();
+    if(!insets && scale!=home_layout::EarlyScale::widget) {
         (void)bind_icon_render();(void)bind_desktop_icon_render();(void)bind_progress_icon_render();
     }
     if(!insets&&scale==home_layout::EarlyScale::none) {
