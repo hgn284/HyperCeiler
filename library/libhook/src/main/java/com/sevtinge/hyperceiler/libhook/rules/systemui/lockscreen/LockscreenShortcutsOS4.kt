@@ -25,6 +25,8 @@ import java.lang.ref.WeakReference
 
 /** Android 17 binds both buttons independently and reuses them after state changes. */
 object LockscreenShortcutsOS4 : BaseHook() {
+    private const val MIUI_HOST = "LockscreenShortcutsOS4.miuiController"
+
     override fun init() {
         val leftMode = PrefsBridge.getStringAsInt("system_ui_lock_screen_bottom_left_button", 0)
         val hideRight = PrefsBridge.getBoolean("system_ui_lock_screen_hide_camera")
@@ -95,8 +97,11 @@ object LockscreenShortcutsOS4 : BaseHook() {
         var left: Shortcut? = null
         var right: Shortcut? = null
         var active = true
+        var host = getHotReloadRuntimeState(MIUI_HOST, WeakReference::class.java)
         val loaders = mutableSetOf<ClassLoader>()
         val ready = mutableSetOf<ClassLoader>()
+
+        fun currentPlugin() = host?.get()?.getObjectFieldOrNull("miuiShortcutPlugin")
 
         fun release() {
             left?.restore()
@@ -115,6 +120,7 @@ object LockscreenShortcutsOS4 : BaseHook() {
                 return Shortcut(image, parent, if (side == "Left") left else right)
             }
             if (hideRight) read("Right")?.let {
+                if (right?.icon !== it.icon) right?.restore()
                 if (changed != null || right?.icon !== it.icon) right = it
                 it.hide()
             }
@@ -154,11 +160,15 @@ object LockscreenShortcutsOS4 : BaseHook() {
                 }
                 updateView.createAfterHook {
                     if (active && loader in ready && !it.hasThrowable && !it.isSkipped) runCatching {
+                        if (currentPlugin()?.getObjectFieldOrNull("shortcutViewLayoutController") !== it.thisObject) {
+                            return@runCatching
+                        }
                         update(it.thisObject, it.args[1] as? ImageView)
                     }.onFailure { error -> debugCallbackError("MIUI shortcut data", error) }
                 }
                 plugin.javaClass.getDeclaredMethod("inflateShortcutViews").createAfterHook {
                     if (active && loader in ready && !it.hasThrowable && !it.isSkipped) runCatching {
+                        if (currentPlugin() !== it.thisObject) return@runCatching
                         it.thisObject.getObjectFieldOrNull("shortcutViewLayoutController")?.let { layout -> update(layout) }
                     }.onFailure { error -> debugCallbackError("MIUI shortcut inflation", error) }
                 }
@@ -170,17 +180,31 @@ object LockscreenShortcutsOS4 : BaseHook() {
 
         visibility.createAfterHook {
             if (!active || it.hasThrowable || it.isSkipped) return@createAfterHook
-            val plugin = it.thisObject.getObjectFieldOrNull("miuiShortcutPlugin") ?: return@createAfterHook
-            runCatching { connect(plugin) }.onFailure { error -> debugCallbackError("MIUI shortcut plugin", error) }
+            if (host?.get() !== it.thisObject) {
+                host = WeakReference(it.thisObject)
+                putHotReloadRuntimeState(MIUI_HOST, host)
+            }
+            runCatching { currentPlugin()?.let(::connect) }
+                .onFailure { error -> debugCallbackError("MIUI shortcut plugin", error) }
         }
         controller.getDeclaredMethod("onPluginUnloaded", findClass("com.android.systemui.plugins.Plugin"),
             findClass("com.android.systemui.plugins.PluginLifecycleManager")).createAfterHook {
-            if (active) release()
+            if (active && host?.get() === it.thisObject) {
+                host = null
+                putHotReloadRuntimeState(MIUI_HOST, null)
+                release()
+            }
         }
         registerHotReloadCleanup {
             active = false
             if (Looper.myLooper() === Looper.getMainLooper()) release()
             else Handler(Looper.getMainLooper()).post { release() }
+        }
+        // A live SystemUI controller does not replay the visibility callback on hot reload.
+        // Queue behind the previous generation's view cleanup, then read the current plugin.
+        if (host != null) Handler(Looper.getMainLooper()).post {
+            if (active) runCatching { currentPlugin()?.let(::connect) }
+                .onFailure { error -> debugCallbackError("MIUI shortcut reload", error) }
         }
         if (leftMode == 2) {
             findClass("com.android.systemui.controlcenter.policy.MiuiFlashlightControllerImpl")

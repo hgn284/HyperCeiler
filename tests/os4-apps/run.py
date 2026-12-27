@@ -11,20 +11,42 @@ HERE = Path(__file__).resolve().parent
 SRC = HERE.parents[1] / 'library/libhook/src/main/java/com/sevtinge/hyperceiler/libhook'
 KOTLIN = {
     'android.os': '''object Build { const val DEVICE = "shennong" }
+class Message
+open class Handler { open fun handleMessage(message: Message) {} }
 object BatteryManager { const val EXTRA_TEMPERATURE = "temperature" }''',
     'android.content': '''class IntentFilter(val action: String)
-class Intent(private val temperature: Int?) {
+abstract class BroadcastReceiver {
+    abstract fun onReceive(context: Context, intent: Intent)
+}
+class Intent(private val temperature: Int?, val action: String = ACTION_BATTERY_CHANGED) {
     companion object { const val ACTION_BATTERY_CHANGED = "android.intent.action.BATTERY_CHANGED" }
+    var whileReading: (() -> Unit)? = null
     fun getIntExtra(name: String, default: Int): Int {
         check(name == "temperature")
+        whileReading?.invoke()
         return temperature ?: default
     }
 }
 class Context(var battery: Intent? = null, var denied: Boolean = false) {
-    fun registerReceiver(receiver: Any?, filter: IntentFilter): Intent? {
+    companion object { const val RECEIVER_NOT_EXPORTED = 4 }
+    val receivers = mutableSetOf<BroadcastReceiver>()
+    var registrations = 0
+    var removals = 0
+    fun registerReceiver(receiver: BroadcastReceiver?, filter: IntentFilter): Intent? {
         check(receiver == null && filter.action == Intent.ACTION_BATTERY_CHANGED)
         if (denied) throw SecurityException()
         return battery
+    }
+    fun registerReceiver(receiver: BroadcastReceiver, filter: IntentFilter, flags: Int): Intent? {
+        check(flags == RECEIVER_NOT_EXPORTED && filter.action == Intent.ACTION_BATTERY_CHANGED)
+        if (denied) throw SecurityException()
+        check(receivers.add(receiver))
+        registrations++
+        return battery
+    }
+    fun unregisterReceiver(receiver: BroadcastReceiver) {
+        removals++
+        if (!receivers.remove(receiver)) throw IllegalArgumentException()
     }
 }''',
     'com.miui.powercenter': '''import android.content.Context
@@ -167,7 +189,10 @@ def main():
         for i, (package, source) in enumerate(KOTLIN.items()):
             (tmp / f'Adapter{i}.kt').write_text(f'package {package}\n{source}\n', encoding='utf-8')
         run(compiler, *tmp.glob('*.kt'), HERE / 'AppHooksTest.kt', HERE / 'BatteryTemperatureTest.kt',
+            HERE / 'MoreBatteryInfoTest.kt', HERE / 'ChargeTemperatureUpdatesTest.kt',
             SRC / 'rules/securitycenter/battery/BatteryTemperature.kt',
+            SRC / 'rules/securitycenter/battery/ChargeInfoRefresh.kt',
+            SRC / 'rules/securitycenter/battery/ChargeTemperatureUpdates.kt',
             SRC / 'rules/fileexplorer/SelectName.kt', SRC / 'rules/screenshot/DeviceShellCustomize.kt',
             '-include-runtime', '-d', tmp / 'hooks.jar')
         run(jdk / 'java', '-jar', tmp / 'hooks.jar')

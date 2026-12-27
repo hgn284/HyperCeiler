@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Compile alongside MoreBatteryInfoNew.kt, or use -Xfriend-paths=<compiled libhook jar>.
+import android.os.Handler
+import android.os.Message
 import com.sevtinge.hyperceiler.libhook.rules.securitycenter.battery.ChargeInfoRefresh
 import java.lang.ref.WeakReference
 
-private class ChargeHandler(fragment: Any) {
+private class ChargeHandler(fragment: Any) : Handler() {
+    override fun handleMessage(message: Message) {}
     val owner = WeakReference(fragment)
     var chargeUpdates = 0
     private fun a(flag: Any, fragment: Any) { error("health must remain system-owned") }
@@ -14,10 +16,21 @@ private class ChargeHandler(fragment: Any) {
     companion object { @JvmStatic private fun wrongStatic() { error("static callback") } }
 }
 
-fun main() {
+private class OlderChargeHandler : Handler() {
+    override fun handleMessage(message: Message) {}
+}
+private class OtherHandler : Handler()
+
+fun testMoreBatteryInfo() {
     val fragment = Any()
     val handler = ChargeHandler(fragment)
     val owner = handler.javaClass
+    val older = OlderChargeHandler::class.java
+    val other = OtherHandler::class.java
+    check(ChargeInfoRefresh.selectHandler(listOf(Runnable::class.java, owner)) == owner)
+    check(ChargeInfoRefresh.selectHandler(listOf(older, other)) == older)
+    check(ChargeInfoRefresh.selectHandler(listOf(older, owner)) == null)
+    check(ChargeInfoRefresh.selectHandler(listOf(Any::class.java, other)) == null)
     val methods = owner.declaredMethods.associateBy { it.name }
     val noise = listOf("a", "wrongReturn", "wrongStatic").map { methods.getValue(it) }
     val count = methods.getValue("c")

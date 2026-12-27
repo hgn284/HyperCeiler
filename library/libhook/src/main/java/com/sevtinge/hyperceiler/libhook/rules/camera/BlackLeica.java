@@ -64,7 +64,7 @@ public class BlackLeica extends BaseHook {
 
     @Override
     protected boolean initDexKit() {
-        // Camera 6.7 uses one flag for both the MIVI frame and the contrasting
+        // Camera 6.6/6.7 uses one flag for both the MIVI frame and the contrasting
         // version text. Its old WaterMakerLeica code only edits instant photos.
         mIsWhiteBackground = optionalMember("WhiteWatermarkBackgroundV1", bridge ->
             bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create()

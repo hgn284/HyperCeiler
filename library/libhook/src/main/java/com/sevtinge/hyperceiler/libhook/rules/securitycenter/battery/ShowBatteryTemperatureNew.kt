@@ -19,15 +19,10 @@
 package com.sevtinge.hyperceiler.libhook.rules.securitycenter.battery
 
 import android.annotation.SuppressLint
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Typeface
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -42,10 +37,8 @@ import io.github.lingqiqi5211.ezhooktool.core.findMethod
 import io.github.lingqiqi5211.ezhooktool.xposed.dsl.getObjectFieldAs
 import io.github.lingqiqi5211.ezhooktool.xposed.EzXposed
 import io.github.lingqiqi5211.ezhooktool.xposed.dsl.createHook
-import java.lang.ref.WeakReference
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
-import java.util.IdentityHashMap
 
 object ShowBatteryTemperatureNew : BaseHook() {
     override fun useDexKit() = true
@@ -132,50 +125,28 @@ object ShowBatteryTemperatureNew : BaseHook() {
     private fun bindUpdates(fragmentClass: Class<*>) {
         val create = fragmentClass.getDeclaredMethod("onCreatePreferences", Bundle::class.java, String::class.java)
         val destroy = fragmentClass.getDeclaredMethod("onDestroy")
-        val subscriptions = IdentityHashMap<Any, () -> Unit>()
-        var active = true
+        val updates = ChargeTemperatureUpdates(
+            update = { row, label ->
+                if (row.callMethod("getText")?.toString() != label) row.callMethod("setText", label)
+            },
+            onError = { debugCallbackError("Update charge temperature", it) }
+        )
+        registerHotReloadCleanup { updates.close() }
         destroy.createHook {
-            before { param -> subscriptions.remove(param.thisObject)?.invoke() }
+            before { param -> updates.unbind(param.thisObject) }
         }
         create.createHook {
+            before { param -> updates.unbind(param.thisObject) }
             after { param ->
-                if (!active || param.hasThrowable || param.isSkipped) return@after
-                val fragment = param.thisObject ?: return@after
-                subscriptions.remove(fragment)?.invoke()
+                if (param.hasThrowable || param.isSkipped) return@after
+                val fragment = param.thisObject
                 runCatching {
                     val context = (fragment.callMethod("getContext") as? Context)?.applicationContext
                         ?: return@runCatching
-                    val pref = WeakReference(fragment.callMethod("findPreference", "reference_current_temp")
-                        ?: return@runCatching)
-                    var listening = true
-                    val receiver = object : BroadcastReceiver() {
-                        override fun onReceive(context: Context, intent: Intent) {
-                            if (!active || !listening || intent.action != Intent.ACTION_BATTERY_CHANGED) return
-                            val row = pref.get() ?: return
-                            runCatching {
-                                val reading = BatteryTemperature.fromBattery(intent) ?: return
-                                val label = BatteryTemperature.display(reading)
-                                if (row.callMethod("getText")?.toString() != label) row.callMethod("setText", label)
-                            }.onFailure { debugCallbackError("Update charge temperature", it) }
-                        }
-                    }
-                    context.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), Context.RECEIVER_NOT_EXPORTED)
-                    subscriptions[fragment] = {
-                        listening = false
-                        runCatching { context.unregisterReceiver(receiver) }
-                        Unit
-                    }
+                    val row = fragment.callMethod("findPreference", "reference_current_temp") ?: return@runCatching
+                    updates.bind(fragment, context, row)
                 }.onFailure { debugCallbackError("Bind charge temperature", it) }
             }
-        }
-        registerHotReloadCleanup {
-            val cleanup = Runnable {
-                active = false
-                subscriptions.values.forEach { it() }
-                subscriptions.clear()
-            }
-            if (Looper.myLooper() === Looper.getMainLooper()) cleanup.run()
-            else Handler(Looper.getMainLooper()).post(cleanup)
         }
     }
 

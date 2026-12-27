@@ -38,7 +38,6 @@ import com.sevtinge.hyperceiler.libhook.utils.hookapi.tool.AppsTool
 import io.github.lingqiqi5211.ezhooktool.core.callMethod
 import io.github.lingqiqi5211.ezhooktool.xposed.dsl.interceptHookMethod
 import java.io.File
-import java.lang.ref.WeakReference
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.text.SimpleDateFormat
@@ -66,12 +65,13 @@ object MoreBatteryInfoNew : BaseHook() {
         fullCapacityMethod?.let { it.isAccessible = true }
         designCapacityMethod?.let { it.isAccessible = true }
 
-        // 13.8.1 renamed the charge-count formatter to c(). Its sibling a(Object,
-        // ChargeProtectFragment) updates health, and b() updates cycles and dates.
-        chargeCountCallbacks = optionalMemberList("TodayChargeCountCallbacks") { bridge ->
+        // The formatter moved from ChargeProtectFragment$c.d() in 13.5.8 to
+        // ChargeProtectFragment$d.c() in 13.8.1. Both call the same plural resource API.
+        val handlerName = chargeHandlerClass?.name ?: return true
+        chargeCountCallbacks = optionalMemberList("TodayChargeCountCallbacks.$handlerName") { bridge ->
             bridge.findMethod {
                 matcher {
-                    declaredClass = CHARGE_PROTECT_HANDLER_CLASS
+                    declaredClass = handlerName
                     modifiers = Modifier.PRIVATE
                     paramCount = 0
                     returnType = "void"
@@ -162,8 +162,11 @@ object MoreBatteryInfoNew : BaseHook() {
 
     private const val CHARGE_PROTECT_FRAGMENT_CLASS =
         "com.miui.powercenter.nightcharge.ChargeProtectFragment"
-    private const val CHARGE_PROTECT_HANDLER_CLASS =
-        "com.miui.powercenter.nightcharge.ChargeProtectFragment\$d"
+    private val chargeHandlerClass by lazy {
+        ChargeInfoRefresh.selectHandler(listOf("c", "d").mapNotNull {
+            findClassIfExists("$CHARGE_PROTECT_FRAGMENT_CLASS\$$it")
+        })
+    }
     private const val BATTERY_HEALTH_KEY = "reference_battery_health"
     private const val CURRENT_TEMP_KEY = "reference_current_temp"
     private const val TODAY_CHARGE_KEY = "reference_toady_charge_time"
@@ -298,6 +301,17 @@ object MoreBatteryInfoNew : BaseHook() {
         val fragmentClass = findClassIfExists(CHARGE_PROTECT_FRAGMENT_CLASS) ?: return
         val preferenceClass = findClassIfExists("androidx.preference.Preference")
 
+        // Only release the captured screen if this is still the current fragment.
+        registerHotReloadCleanup { clearCapturedPreferences() }
+        if (fragmentClass.declaredMethods.any { it.name == "onDestroy" && it.parameterCount == 0 }) {
+            runCatching {
+                fragmentClass.interceptHookMethod("onDestroy") { chain ->
+                    if (batteryFragment === chain.thisObject) clearCapturedPreferences()
+                    chain.proceed()
+                }
+            }.onFailure { debugCallbackError("Release battery preferences", it) }
+        }
+
         runCatching {
             fragmentClass.interceptHookMethod("onCreatePreferences", Bundle::class.java, String::class.java) { chain ->
                 clearCapturedPreferences()
@@ -380,7 +394,7 @@ object MoreBatteryInfoNew : BaseHook() {
     }
 
     private fun hookChargeProtectHandler() {
-        val handlerClass = findClassIfExists(CHARGE_PROTECT_HANDLER_CLASS) ?: return
+        val handlerClass = chargeHandlerClass ?: return
 
         runCatching {
             val refresh = ChargeInfoRefresh(handlerClass, chargeCountCallbacks)
@@ -412,7 +426,7 @@ object MoreBatteryInfoNew : BaseHook() {
             }
         }.onFailure {
             XposedLog.e(TAG,
-                packageName, "Failed to hook $CHARGE_PROTECT_HANDLER_CLASS#handleMessage", it)
+                packageName, "Failed to hook ${handlerClass.name}#handleMessage", it)
         }
     }
 
@@ -1294,35 +1308,5 @@ object MoreBatteryInfoNew : BaseHook() {
         } catch (_: Throwable) {
             null
         }
-    }
-}
-
-/** Private Handler callbacks are valid only for the fragment that posted the message. */
-internal class ChargeInfoRefresh(handlerClass: Class<*>, countCandidates: List<Method>) {
-    private val fragmentRef = handlerClass.declaredFields.singleOrNull {
-        !Modifier.isStatic(it.modifiers) && it.type == WeakReference::class.java
-    }?.apply { isAccessible = true }
-
-    private val chargeCount = countCandidates.singleOrNull {
-        it.declaringClass == handlerClass && Modifier.isPrivate(it.modifiers) &&
-            !Modifier.isStatic(it.modifiers) && !it.isSynthetic &&
-            it.parameterCount == 0 && it.returnType == Void.TYPE
-    }?.apply { isAccessible = true }
-
-    fun isCurrent(handler: Any, fragment: Any): Boolean =
-        (fragmentRef?.get(handler) as? WeakReference<*>)?.get() === fragment
-
-    fun fillMissing(
-        handler: Any,
-        what: Int,
-        value: Any?,
-        showTemperature: (String) -> Unit,
-        needsChargeCount: () -> Boolean
-    ) {
-        // Message 1 carries the formatter output (including ShowBatteryTemperatureNew).
-        // Message 2 carries the health flag and must never overwrite a temperature.
-        if (what != 1 || value !is String || value.isBlank()) return
-        showTemperature(value)
-        if (chargeCount != null && needsChargeCount()) chargeCount.invoke(handler)
     }
 }

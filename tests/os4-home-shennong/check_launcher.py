@@ -12,11 +12,6 @@ import zipfile
 
 HERE = Path(__file__).resolve().parent
 CPP = HERE.parents[1] / "app/src/main/cpp"
-KNOWN_GAPS = {
-    "83b9b818ca00f896edffee283e77cf2ec165e1e86b95b50922475a1f2235e3d0":
-        {"dock_capacity"},
-    "a37339e922e0dbebda37d0e10aba599bdec449a0bb8d170305b6cb7d5cfec992": set(),
-}
 ROOTS = [
     "AndroidAttributeUtils.convertTextAlignment",
     "_FlutterTextViewState._resolveEffectiveTextAlign",
@@ -27,7 +22,12 @@ ROOTS = [
     "FolderHeaderWidget._buildEditor",
     "FolderHeaderWidget._buildText",
     "FolderHeaderWidget._textStyle",
+    # Independent oracle for the symbol-free capacity resolver.
+    "HotseatDragHandler._isSeatsFull",
+    "HotSeatsConstants2.hotseatMaxFixedCount",
+    "DeviceConfig.hotSeatMaxCount",
 ]
+ANIMATION = ["AnimatedVectorDrawable.setCurrentPlayTime", "AnimatedVectorDrawable.getTotalDuration"]
 
 
 def symbol_input(image, scratch):
@@ -46,6 +46,7 @@ def symbol_input(image, scratch):
     symbols = scratch / "symbols.elf"
     symbols.write_bytes(lzma.decompress(image[debug[4]:debug[4]+debug[5]], memlimit=128 << 20))
     output = subprocess.check_output(["readelf", "-Ws", symbols], text=True)
+    names = ROOTS + ANIMATION
     addresses, roots = set(), {}
     for row in output.splitlines():
         cells = row.split()
@@ -55,14 +56,19 @@ def symbol_input(image, scratch):
         if not text[3] <= va < text[3] + text[5]:
             continue
         addresses.add(va)
-        if cells[7] in ROOTS and roots.setdefault(cells[7], va) != va:
+        if cells[7] in names and roots.setdefault(cells[7], va) != va:
             raise ValueError(f"Ambiguous root: {cells[7]}")
     addresses = sorted(addresses)
     rows = []
-    for name in ROOTS:
+    has_animation = all(name in roots for name in ANIMATION)
+    for name in ROOTS + (ANIMATION if has_animation else []):
+        if name == ANIMATION[0]:
+            rows.append("1")
         va = roots[name]
         span = addresses[bisect_right(addresses, va)] - va
         rows.append(f"{va} {span} {va - text[3] + text[4]}")
+    if not has_animation:
+        rows.append("0")
     return "\n".join(rows) + "\n"
 
 
@@ -93,8 +99,7 @@ def main(apks):
             matches = {k: v for row in result.stdout.splitlines() if "=" in row
                        for k, v in [row.split("=", 1)] if v in {"matched", "unresolved"}}
             gaps = {k for k, v in matches.items() if v == "unresolved"}
-            unexpected = gaps - KNOWN_GAPS.get(digest, set())
-            failed |= result.returncode != 0 or len(matches) != 30 or bool(unexpected)
+            failed |= result.returncode != 0 or len(matches) != 30 or bool(gaps)
         return int(failed)
 
 

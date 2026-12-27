@@ -9,6 +9,24 @@ python tests/os4-apps/sticky.py
 
 两个脚本在临时目录中编译仓库的生产代码，使用宿主机夹具模拟 Android、系统服务和 Hook 回调。不会连接、写入或重启手机。它们验证了回调逻辑，实际 Hook 是否安装、系统是否调用以及最终的交互效果均需在设备上复核。
 
+`run.py` 会直接编译 `ChargeInfoRefresh.kt` 和 `ChargeTemperatureUpdates.kt`，一并运行 `MoreBatteryInfoTest.kt` 与温度监听测试，无需预编译的模块 JAR。测试会反复创建、替换和销毁 50 轮页面，检查后台热重载、旧广播延迟送达以及注册被拒绝后再次绑定。测试结束时，模拟环境的注册和注销次数必须一致，接收器数量必须为零。
+
+## 跨版本 DEX 检查
+
+使用 JADX 1.5.6 所带的 dexlib2 对已提取的手机管家、相机 APK 运行以下两条命令。两者均不需要启动 Android。
+
+```sh
+java -cp /path/to/jadx-1.5.6-all.jar tests/os4-apps/CheckBatteryTargets.java /path/to/MIUISecurityCenter.apk
+java -cp /path/to/jadx-1.5.6-all.jar tests/os4-camera-black-leica/CheckLeicaTargets.java /path/to/MiuiCamera.apk
+```
+
+| OS4 样本 | 手机管家 | 电池页 / 充电保护页温度 | 今日充电次数 | 相机 | 徕卡背景 / 模式 |
+| --- | --- | --- | --- | --- | --- |
+| 小米 17 Pro Max 固件 | 13.5.8-260908.0.1 | N0 / M0 | ChargeProtectFragment$c.d() | 6.6.000570.5 | v.J0 / v.E |
+| 小米 14 Pro Ti 设备 | 13.8.1-261023.0.1 | N0 / N0 | ChargeProtectFragment$d.c() | 6.7.000620.4 | w.O0 / w.F |
+
+两份样本的 DEX 都匹配以上入口。方法名是核验结果，模块依照调用关系和方法签名识别回调。静态检查无法验证实际拍摄结果或页面交互。
+
 ## 已核对的设备组件
 
 基于 shennong，HyperOS OS4.0.2.0.XNBCNXM，Android 17。标识列为对应 APK 或 JAR 的 SHA-256 前 16 位。
@@ -31,4 +49,4 @@ python tests/os4-apps/sticky.py
 2. 在带壳截屏配置中分别填写 `houji_PK`、`shennong_GY` 和不存在的代号。检查预览与导出是否一致，未知代号应保持系统原有选择。
 3. 开启小窗记忆后，将普通应用转为小窗，移动并缩放，退出后重新从桌面或最近任务打开。核实同应用跳转、显式全屏、系统排除项保持原行为。手动切换回全屏时检查该应用的记忆能否清除。
 4. 在不支持的天气原生镜像上保留原校验。天气主机测试只保证偏好变化时旧查询不会覆盖新配置。
-5. 开启手机管家电池温度显示后，重启手机管家，检查电池和充电保护页面。温度应与同一时刻 `adb shell dumpsys battery` 的 temperature 除以 10 取整一致，并只带一个 ℃。关闭功能并重启手机管家，应恢复原有的温度描述。JVM 测试覆盖已选方法的二次筛选与广播读取，DexKit 扫描仍需通过设备验证。
+5. 开启手机管家电池温度显示后，重启手机管家，检查电池和充电保护页面。13.8.1 上的温度应与同一时刻 `adb shell dumpsys battery` 的 temperature 除以 10 一致，保留一位小数并只带一个 ℃。反复进入充电保护页，确认温度在广播送达后继续更新。关闭功能并重启手机管家，应恢复原有的温度描述。DexKit 扫描、手机管家实际生命周期及热重载后的接收器数量仍需通过设备验证。

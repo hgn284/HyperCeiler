@@ -192,6 +192,74 @@ static void check_drop_replay(const Code& code,const GridGeometryFeature& geomet
     }
 }
 
+static void check_capacity(const Code& code,const CapacityFeature& bank,std::vector<std::byte>& image) {
+    using namespace home_layout;
+    struct Symbol {uint32_t va,span;size_t offset;};
+    auto symbol=[&](){
+        Symbol s{};
+        assert(std::cin>>s.va>>s.span>>s.offset);
+        assert(s.offset<image.size()&&s.span<=image.size()-s.offset);
+        return s;
+    };
+    const auto drag=symbol(),fixed=symbol(),maximum=symbol();
+    const auto& site=bank.sites[3];
+    assert(site.owner==drag.va && site.word.offset+4<=drag.span);
+    assert(capacity_drag_source(code,site,fixed.va,maximum.va));
+    bool has_animation=false;
+    assert(std::cin>>has_animation);
+    Symbol animation{},duration{};
+    if(has_animation) {
+        animation=symbol();duration=symbol();
+        home_dynamic::Body unrelated;
+        CapacityResolved false_positive;
+        assert(code.body(animation.va,unrelated));
+        assert(capacity_site(unrelated,animation.va,3,maximum.va,duration.va,false_positive));
+        assert(!capacity_drag_source(code,{animation.va,false_positive},duration.va,maximum.va));
+        for(const auto& candidate:bank.sites)assert(candidate.owner!=animation.va);
+    }
+    // Keep both four-word comparisons intact. A damaged phone-mode call or
+    // saved count reload must reject the whole bank without falling through
+    // to the animation's comparison. Changes exist only in the input buffer.
+    assert(fixed.span>=24*4 && site.word.offset>=7*4);
+    for(size_t offset:{fixed.offset+23*4,drag.offset+site.word.offset-7*4}) {
+        image[offset]^=std::byte{1};
+        const auto broken=Code::parse(image);
+        image[offset]^=std::byte{1};
+        assert(broken&&!capacity_feature(*broken));
+    }
+    // A changed build-id alone must not affect the structural proof.
+    // Remove the real comparison as well and leave the false match intact.
+    const auto segments=nhk::elf::parse_program_segments(image);
+    assert(segments);
+    bool changed=false;
+    for(const auto& p:*segments)if(p.type==4&&p.filesz>=17) {
+        assert(p.offset+16<image.size());
+        image[p.offset+16]^=std::byte{1};
+        {
+            const auto unknown=Code::parse(image);
+            assert(unknown);
+            const auto same=capacity_feature(*unknown);
+            assert(same&&same->sites[3].owner==drag.va);
+        }
+        image[drag.offset+site.word.offset]^=std::byte{1};
+        const auto broken=Code::parse(image);
+        image[drag.offset+site.word.offset]^=std::byte{1};
+        image[p.offset+16]^=std::byte{1};
+        assert(broken&&!capacity_feature(*broken));
+        home_dynamic::Body owner;
+        CapacityResolved word;
+        assert(broken->body(drag.va,owner));
+        assert(!capacity_site(owner,drag.va,3,maximum.va,fixed.va,word));
+        if(has_animation) {
+            assert(broken->body(animation.va,owner));
+            assert(capacity_site(owner,animation.va,3,maximum.va,duration.va,word));
+        }
+        changed=true;
+    }
+    assert(changed);
+    std::cout<<"capacity_drag_owner=HotseatDragHandler._isSeatsFull unknown_build_controls=passed\n";
+}
+
 int main(int argc, char** argv) {
     check_center_guards();
     if (argc != 2) return 2;
@@ -210,7 +278,8 @@ int main(int argc, char** argv) {
     check("workspace_geometry", bool(geometry));
     if(geometry)check_drop_replay(code,*geometry,image);
     check("grid_autofit", bool(grid_autofit_feature(code)));
-    check("dock_capacity", bool(capacity_feature(code)));
+    const auto capacity=capacity_feature(code);
+    check("dock_capacity", bool(capacity));
     check("drawer", bool(drawer::resolve(code)));
     check("indicator_margin", bool(indicator_margin_feature(code)));
     check("indicator_policy", bool(indicator_policy_feature(code)));
@@ -260,6 +329,7 @@ int main(int argc, char** argv) {
             std::memcpy(roots[i].data(), image.data() + offset, span[i]);
         }
     }
+    if(capacity)check_capacity(code,*capacity,image);
     uint32_t a = 0, b = 0;
     check("folder_center_agreement", home_layout::folder_center_pool(roots[1], a)
         && home_layout::folder_text_alignment_center_pool(roots[0], b) && a == b);
