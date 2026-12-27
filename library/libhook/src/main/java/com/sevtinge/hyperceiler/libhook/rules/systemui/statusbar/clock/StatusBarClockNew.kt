@@ -77,7 +77,10 @@ object StatusBarClockNew : BaseHook() {
         val id = textView.id
         if (id == View.NO_ID) return null
         clockEntryNameCache[id]?.let { return it }
-        val resolved = runCatching { textView.resources.getResourceEntryName(id) }.getOrNull() ?: return null
+        val entry = runCatching { textView.resources.getResourceEntryName(id) }.getOrNull() ?: return null
+        val resolved = if (isMoreHyperOSVersion(4f)) {
+            ClockSlotsOS4.resolve(entry) ?: return null
+        } else entry
         clockEntryNameCache[id] = resolved
         return resolved
     }
@@ -302,9 +305,9 @@ object StatusBarClockNew : BaseHook() {
             }.first().createAfterHook { param ->
                 runCatching {
                     val miuiClock = param.thisObject as TextView
-                    trackClockView(miuiClock)
                     val miuiClockName = getClockEntryName(miuiClock)
                         ?: return@createAfterHook
+                    trackClockView(miuiClock)
 
                     val isSec = isSecondClock(miuiClockName)
 
@@ -505,9 +508,9 @@ object StatusBarClockNew : BaseHook() {
 
     private fun applyMiuiClockStyleAndFormat(hook: HookParam) {
         val textV = hook.thisObject as TextView
+        val miuiClockName = getClockEntryName(textV) ?: return
         trackClockView(textV)
         val context = textV.context
-        val miuiClockName = getClockEntryName(textV) ?: return
         val isHide =
             (isHidePClock && miuiClockName == "pad_clock") || miuiClockName == "normal_control_center_date_view"
         val isEmpty =
@@ -519,8 +522,7 @@ object StatusBarClockNew : BaseHook() {
         setMiuiClockStyle(miuiClockName, textV)
 
         if (isEmpty) return
-        setMiuiClockFormat(context, miuiClockName, textV)
-        hook.result = null
+        if (setMiuiClockFormat(context, miuiClockName, textV)) hook.result = null
     }
 
     private fun setMiuiClockStyle(name: String, text: TextView) {
@@ -633,8 +635,8 @@ object StatusBarClockNew : BaseHook() {
         }
     }
 
-    private fun setMiuiClockFormat(context: Context?, name: String, textV: TextView?) {
-        if (context == null || textV == null) return
+    private fun setMiuiClockFormat(context: Context?, name: String, textV: TextView?): Boolean {
+        if (context == null || textV == null) return false
 
         // 尝试从缓存获取 controller / calendar / method
         val cached = clockDataCache[textV]
@@ -651,6 +653,12 @@ object StatusBarClockNew : BaseHook() {
                 "format",
                 Context::class.java,
                 StringBuilder::class.java,
+                CharSequence::class.java
+            ) ?: findMethodInHierarchy(
+                calClass,
+                "format",
+                Context::class.java,
+                StringBuilder::class.java,
                 StringBuilder::class.java
             )
             val cd = CachedClockData(
@@ -662,7 +670,7 @@ object StatusBarClockNew : BaseHook() {
             )
             clockDataCache[textV] = cd
             cd
-        }.getOrNull() ?: return
+        }.getOrNull() ?: return false
 
         val pattern = when (name) {
             "clock" -> sClockName
@@ -670,10 +678,11 @@ object StatusBarClockNew : BaseHook() {
             "pad_clock" -> safeFormatP
             else -> safeFormatN
         }
+        if (pattern.isBlank()) return false
 
         val calendarObj = cachedData.calendarRef.get() ?: run {
             clockDataCache.remove(textV)
-            return
+            return false
         }
         val setTimeMethod = cachedData.setTimeMethod
         val formatMethod = cachedData.formatMethod
@@ -684,7 +693,7 @@ object StatusBarClockNew : BaseHook() {
                     clockDataCache.remove(textV)
                 }
             ) {
-                return
+                return true
             }
         }
 
@@ -709,13 +718,15 @@ object StatusBarClockNew : BaseHook() {
                         now = now
                     ).also { mainFormatCache[pattern] = it }
                 }
+                if (finalText.isBlank()) return false
                 if (!TextUtils.equals(textV.text, finalText)) {
                     StatusBarRefreshClock.setTextPreservingLayout(textV, finalText)
                 }
             } catch (_: Throwable) {
                 clockDataCache.remove(textV)
+                return false
             }
-            return
+            return true
         }
 
         val localFormatSb = StringBuilder(pattern)
@@ -738,7 +749,7 @@ object StatusBarClockNew : BaseHook() {
                 }
                 val finalText = tb.toString()
                 textV.post {
-                    if (!TextUtils.equals(textV.text, finalText)) {
+                    if (finalText.isNotBlank() && !TextUtils.equals(textV.text, finalText)) {
                         StatusBarRefreshClock.setTextPreservingLayout(textV, finalText)
                     }
                 }
@@ -746,6 +757,7 @@ object StatusBarClockNew : BaseHook() {
                 clockDataCache.remove(textV)
             }
         }
+        return true
     }
 
 

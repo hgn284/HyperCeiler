@@ -439,12 +439,16 @@ public final class WeatherNativeEndpointOS4 {
             }, values::framework);
     }
 
+    boolean verifiedWeatherCaller(int uid, int pid) {
+        return !retired && uid >= 10000 && pid > 0 && verifier.isWeather(uid, pid);
+    }
+
     public Snapshot receive(Parcel data, int flags) {
         data.enforceInterface("android.view.IWindowManager");
         if ((flags & IBinder.FLAG_ONEWAY) != 0 || data.dataAvail() != 0) return unavailable(null);
         int uid = Binder.getCallingUid();
         int pid = Binder.getCallingPid();
-        if (uid < 10000 || pid <= 0 || !verifier.isWeather(uid, pid)) return unavailable(null);
+        if (!verifiedWeatherCaller(uid, pid)) return unavailable(null);
         requestRefresh(pid);
         return readSnapshot(pid);
     }

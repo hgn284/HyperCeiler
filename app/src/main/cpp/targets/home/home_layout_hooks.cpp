@@ -947,7 +947,8 @@ extern "C" void hc_back_gesture_body(std::byte *saved) {
     const auto packed=back_gesture_config();
     const auto integer=[&](unsigned reg){int32_t value;std::memcpy(&value,saved+reg*8,4);return value;};
     float width;std::memcpy(&width,saved+256+8*16,4); // native S8 (not Dart register roles)
-    home_layout::BackGestureInputs in{integer(8),integer(21),integer(24),integer(28),integer(22),width};
+    const bool paired=g_back_window_shape.absolute_rect;
+    home_layout::BackGestureInputs in{integer(8),integer(21),integer(paired?26:24),integer(paired?27:28),integer(22),width};
     const bool valid = home_layout::back_gesture_geometry(in, {}).has_value();
     if (!g_back_stock_writer.test_and_set(std::memory_order_acquire)) {
         g_back_stock_sequence.fetch_add(1, std::memory_order_acq_rel);
@@ -995,13 +996,21 @@ extern "C" void hc_back_window_body(std::byte *saved){
         int32_t(stock_width >> 32), width_dp,
     };
     uintptr_t receiver=0;std::memcpy(&receiver,saved+20*8,8);if(!receiver)return;
-    unsigned char side=0;std::memcpy(&side,reinterpret_cast<const void*>(receiver+g_back_window_shape.side_field),1);if(side>1)return;
+    auto *scratch=saved+784+g_back_window_shape.rect_sp;
+    home_layout::BackWindowRect current{};std::memcpy(&current,scratch,16);
+    unsigned char side=0;
+    if(g_back_window_shape.absolute_rect) {
+        const auto edge=home_layout::back_absolute_side(current,input.screen_width);
+        if(!edge)return;
+        side=static_cast<unsigned char>(*edge);
+    } else {
+        std::memcpy(&side,reinterpret_cast<const void*>(receiver+g_back_window_shape.side_field),1);
+        if(side>1)return;
+    }
     const auto packed=back_gesture_config();
     if (packed != sampled_config && packed != kStockBackConfig) return;
     const auto desired=home_layout::back_window_rect(input,side,{int(packed&0xffffu),int(packed>>16)});
     if(!desired)return;
-    auto *scratch=saved+784+g_back_window_shape.rect_sp;
-    home_layout::BackWindowRect current{};std::memcpy(&current,scratch,16);
     const auto nominal=home_layout::back_window_rect(input,side,{});
     auto &window = g_back_windows[side];
     std::unique_lock lock(window.mutex, std::try_to_lock);
@@ -2354,7 +2363,8 @@ bool bind_back_regions(const Library &library) {
     const auto core_shape = home_layout::resolve_back_gesture(*image);
     const auto window_shape = home_layout::resolve_back_window(*image);
     Slot core_target{}, window_target{}, update{};
-    if (!core_shape || !window_shape || core_shape->splice == window_shape->splice
+    if (!core_shape || !window_shape || core_shape->paired_screen != window_shape->absolute_rect
+            || core_shape->splice == window_shape->splice
             || !bind_target(library, core_shape->splice, core_target.address,
                 core_target.source, core_target.original_words)
             || !bind_target(library, window_shape->splice, window_target.address,
@@ -3471,20 +3481,20 @@ bool bind_big_folder_size() {
             ||!dartscan::function_span(helper_vas[i],&helper_span)
             ||!dart_function_words(helper_vas[i],helper_span,helpers[i]))return false;
     }
+    home_layout::BigFolderDockGetter dock;
+    dock.check_va=check;
+    const bool has_getter=home_layout_engine::HomeLayoutEngineFindSymbol(
+        "FolderIconGetxController.isInHotseat",&dock.getter_va,&ignored)
+        &&dartscan::function_span(dock.getter_va,&span)&&dart_function_words(dock.getter_va,span,dock.words);
     g_big_folder_size_checked=true;
     home_layout::BigFolderSizeSites fields;
-    if(!home_layout::big_folder_size_sites(bodies,check_body,g_grid_field,fields)
+    if(!home_layout::big_folder_size_sites(bodies,check_body,g_grid_field,fields,has_getter?&dock:nullptr)
         ||!home_layout::big_folder_preview_sites(bodies[0],vas[0],helpers,helper_vas,fields))
         return layout_contract_declined(8,20,"strategy/preview producer-consumer fields or live frame roles could not be proved");
     // Prove each grid receiver is the named currentConfig result, and the reactive
     // getter is the named Rx implementation. Keep all these original BL PCs untouched.
-    for(unsigned i=1;i<5;++i){const unsigned owner=i<=2?1:2;const uint32_t off=fields.site[i];
-        if(off<4||!home_layout::dart_call_to(bodies[owner][off/4-1],vas[owner]+off-4,vas[3]))return false;}
-    unsigned rx_calls=0,base_calls=0;
-    for(size_t i=0;i<bodies[3].size();++i)rx_calls+=home_layout::dart_call_to(bodies[3][i],vas[3]+uint32_t(i*4),vas[4]);
-    for(size_t i=0;i<bodies[0].size();++i)base_calls+=home_layout::dart_call_to(bodies[0][i],vas[0]+uint32_t(i*4),vas[1]);
-    if(rx_calls!=1||base_calls!=1||fields.base_return<4
-        ||!home_layout::dart_call_to(bodies[0][fields.base_return/4-1],vas[0]+fields.base_return-4,vas[1]))return false;
+    if(!home_layout::big_folder_callers(bodies,vas,fields))
+        return layout_contract_declined(8,21,"grid config, reactive value or parent call does not match");
     void* entries[]={reinterpret_cast<void*>(hc_big_folder_size_0_entry),reinterpret_cast<void*>(hc_big_folder_size_1_entry),
         reinterpret_cast<void*>(hc_big_folder_size_2_entry),reinterpret_cast<void*>(hc_big_folder_size_3_entry),reinterpret_cast<void*>(hc_big_folder_size_4_entry),reinterpret_cast<void*>(hc_big_folder_size_5_entry),
         reinterpret_cast<void*>(hc_big_folder_size_6_entry)};

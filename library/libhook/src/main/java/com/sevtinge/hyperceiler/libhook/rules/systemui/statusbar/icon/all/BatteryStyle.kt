@@ -26,6 +26,7 @@ import com.sevtinge.hyperceiler.common.utils.PrefsBridge
 import com.sevtinge.hyperceiler.libhook.base.BaseHook
 import com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isMoreHyperOSVersion
 import com.sevtinge.hyperceiler.libhook.utils.api.DisplayUtils.dp2px
+import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.battery.BatteryDisplayOS4
 import io.github.lingqiqi5211.ezhooktool.core.findMethodOrNull
 import io.github.lingqiqi5211.ezhooktool.core.loadClass
 import io.github.lingqiqi5211.ezhooktool.xposed.common.HookParam
@@ -41,7 +42,7 @@ object BatteryStyle : BaseHook() {
         PrefsBridge.getInt("system_ui_status_bar_battery_style_font_mark_size", 15) * 0.5f
     }
     private val verticalOffset by lazy {
-        PrefsBridge.getInt("system_ui_status_bar_battery_style_vertical_offset", 8)
+        PrefsBridge.getInt("system_ui_status_bar_battery_style_vertical_offset", 12)
     }
     private val verticalOffsetMark by lazy {
         PrefsBridge.getInt("system_ui_status_bar_battery_style_vertical_offset_mark", 27)
@@ -67,6 +68,12 @@ object BatteryStyle : BaseHook() {
     }
 
     override fun init() {
+        if (isMoreHyperOSVersion(4f) && isChangeLocation && !isHideText &&
+            !PrefsBridge.getBoolean("system_ui_status_bar_battery_icon")) {
+            runCatching { BatteryDisplayOS4.installSwap(mBatteryMeterViewClass) }
+                .onFailure { debugCallbackError("Swap external battery percentage", it) }
+        }
+        if (isMoreHyperOSVersion(4f) && !isEnableCustom) return
         // 更新路径按名候选：旧 ROM 的 lambda 名 updateAll$1 在三版目标 ROM 中均已不存在，
         // 稳定的结构锚点是 updateAll（三版在位）。命中哪个挂哪个，都不存在则跳过（只降级）。
         val updateMethod = mBatteryMeterViewClass.findMethodOrNull { name("updateAll$1") }
@@ -155,7 +162,7 @@ object BatteryStyle : BaseHook() {
                 setBatterySize(mBatteryTextDigitView, fontSize)
                 setBatterySize(mBatteryPercentView, fontSize)
             }
-            if (fontSizeMark > 7.5) {
+            if (fontSizeMark > 7.5 && !isEnableBatteryMark) {
                 setBatterySize(mBatteryPercentMarkView, fontSizeMark)
             }
 

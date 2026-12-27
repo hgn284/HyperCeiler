@@ -1,7 +1,10 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 package com.sevtinge.hyperceiler.libhook.rules.weather;
 
+import android.content.AttributionSource;
+import android.os.Bundle;
 import android.os.Parcel;
+import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
 import com.sevtinge.hyperceiler.libhook.base.BaseHook;
 import io.github.lingqiqi5211.ezhooktool.xposed.common.HookParam;
 import io.github.lingqiqi5211.ezhooktool.xposed.java.IMethodHook;
@@ -35,5 +38,23 @@ public final class WeatherNativeBridgeOS4 extends BaseHook {
             });
         registerHotReloadCleanup(endpoint::retire);
         endpoint.activate();
+        try {
+            if (WeatherDisplayLevelOS4.selected(PrefsBridge.getAll()) == 3) return;
+            findAndHookMethod("android.content.ContentProvider$Transport", "call",
+                AttributionSource.class, String.class, String.class, String.class, Bundle.class,
+                new IMethodHook() {
+                    @Override public void after(HookParam param) {
+                        if (param.getHasThrowable() || param.isSkipped()) return;
+                        try {
+                            Bundle copy = WeatherDisplayLevelOS4.forWeather(param.getArgs(), param.getResult(), endpoint);
+                            if (copy != null) param.setResult(copy);
+                        } catch (RuntimeException | LinkageError unavailable) {
+                            debugCallbackError("Weather display hint unavailable", unavailable);
+                        }
+                    }
+                });
+        } catch (RuntimeException | LinkageError unavailable) {
+            debugCallbackError("Weather display hint not installed", unavailable);
+        }
     }
 }
