@@ -1,5 +1,5 @@
-"""Verify OEM DEX contract from dex_inventory JSON, and test pure Kotlin formatting."""
-import json, os, subprocess, sys, tempfile
+"""Verify OEM DEX signatures, then run the real charging rule against JVM stand-ins."""
+import json, os, re, subprocess, sys, tempfile
 from pathlib import Path
 root = Path(__file__).resolve().parents[2]
 tests = Path(__file__).resolve().parent
@@ -17,6 +17,7 @@ key = "statusbar.KeyguardIndicationController"
 match(key, "methods", "updateDeviceEntryIndication", "(Z)V")
 for f in ["mPowerPluggedIn", "mVisible", "mDozing", "mPowerCharged", "mBatteryDefender"]:
     match(key, "fields", f, "Z")
+match(key, "fields", "mBatteryLevel", "I")
 match(key, "fields", "mRotateTextViewController", "Lcom/android/systemui/keyguard/KeyguardIndicationRotateTextViewController;")
 match(key, "fields", "mLockScreenIndicationView", "Lcom/android/systemui/statusbar/phone/KeyguardIndicationTextView;")
 match("keyguard.KeyguardIndicationRotateTextViewController", "methods", "updateIndication", "(ILcom/android/systemui/keyguard/KeyguardIndication;Z)V")
@@ -34,5 +35,12 @@ for m,sig in [("dispatchListeners","(IZ)V"),("isEnabled","()Z"),("isAvailable","
 print("PASS",count,"SystemUI member signatures (static only)")
 with tempfile.TemporaryDirectory() as tmp:
     jar = Path(tmp) / "charge.jar"
-    subprocess.run([os.environ.get("KOTLINC","kotlinc"),src / "ChargeReadingOS4.kt",tests / "ChargeReadingTest.kt","-include-runtime","-d",jar],check=True)
+    fixtures = (tests / "charge-fixtures.txt").read_text(encoding="utf-8")
+    for i, body in enumerate(re.split(r"(?m)(?=^package )", fixtures)):
+        if body.strip():
+            (Path(tmp) / f"Fixture{i}.kt").write_text(body, encoding="utf-8")
+    subprocess.run([os.environ.get("KOTLINC","kotlinc"), src / "ChargeReadingOS4.kt",
+                    src / "ChargingInfoOS4.kt", tests / "ChargeReadingTest.kt",
+                    tests / "ChargingInfoTest.kt", *Path(tmp).glob("*.kt"),
+                    "-include-runtime","-d",jar],check=True)
     subprocess.run(["java","-jar",jar],check=True)

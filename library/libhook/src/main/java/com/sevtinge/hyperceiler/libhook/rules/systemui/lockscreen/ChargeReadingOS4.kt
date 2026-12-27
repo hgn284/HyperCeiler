@@ -9,13 +9,18 @@ import kotlin.math.abs
 internal object ChargeReadingOS4 {
     fun intervalMillis(steps: Int) = steps.coerceIn(2, 10) * 500L
 
+    fun isChargingHint(level: Int?, charged: Boolean) =
+        if (level != null && level in 0..100) level < 100 else !charged
+
     // BatteryManager reports microamps. The sticky battery broadcast reports
     // millivolts and tenths of a degree Celsius. OEMs disagree about the sign.
     fun append(
         stock: String, microamps: Int, millivolts: Int, temperature: Int?,
         showMilliamps: Boolean, locale: Locale = Locale.getDefault()
     ): String {
-        if (stock.isBlank() || microamps == 0 || microamps == Int.MIN_VALUE ||
+        // Near the charge limit current can drop to zero. Only MIN_VALUE
+        // denotes an unavailable BatteryManager integer reading on OS4.
+        if (stock.isBlank() || microamps == Int.MIN_VALUE ||
             millivolts <= 0 || millivolts > 20000
         ) return stock
         val amps = abs(microamps) / 1_000_000.0

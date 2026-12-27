@@ -26,6 +26,10 @@ object ChargingInfoOS4 : BaseHook() {
         val visible = controller.field("mVisible")
         val dozing = controller.field("mDozing")
         val charged = controller.field("mPowerCharged")
+        // OS4 selects "charged" by level, while mPowerCharged also includes
+        // STATUS_FULL. Some controllers report the latter below 100 percent.
+        val level = runCatching { controller.field("mBatteryLevel") }.getOrNull()
+            ?.takeIf { it.type == Int::class.javaPrimitiveType }
         val defender = controller.field("mBatteryDefender")
         val view = controller.field("mLockScreenIndicationView")
         val rotation = controller.field("mRotateTextViewController")
@@ -44,7 +48,8 @@ object ChargingInfoOS4 : BaseHook() {
         var lastItem = WeakReference<Any>(null)
         var stopped = false
         fun active(owner: Any) = visible.getBoolean(owner) && !dozing.getBoolean(owner) &&
-            plugged.getBoolean(owner) && !charged.getBoolean(owner) && !defender.getBoolean(owner)
+            plugged.getBoolean(owner) && !defender.getBoolean(owner) &&
+            ChargeReadingOS4.isChargingHint(level?.getInt(owner), charged.getBoolean(owner))
 
         val refresh = Runnable {
             val owner = current.get() ?: return@Runnable
