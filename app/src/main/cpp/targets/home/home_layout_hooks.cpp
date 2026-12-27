@@ -8580,7 +8580,7 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
                     if(nhk::slot_has_pending(slot)||(slot.backend_owned&&!nhk::slot_ready(slot)))return false;
                 }
                 return true;
-            },margin_end);
+            },margin_end,insets.dock_bottom);
     };
 #ifdef HYPERCEILER_DOCK_NATIVE_MOTION
     const bool guard_ready=order.empty()||home_madvise_prepare_first_render(

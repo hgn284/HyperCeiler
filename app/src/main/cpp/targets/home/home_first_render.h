@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <span>
@@ -89,9 +90,9 @@ bool prepare_layout_slot(Slot& slot, const Slot& wanted, bool pending) {
 template<class Ensure, class Publish, class Settled>
 bool install_first_order(std::span<const std::size_t> slots, std::size_t workspace_end,
                          std::size_t dock_end, Ensure ensure, Publish publish, Settled settled,
-                         std::size_t margin_end = 0) {
+                         std::size_t margin_end = 0, bool margin_first = false) {
     struct Group { std::size_t end, width; };
-    const Group groups[]={{workspace_end,2},{dock_end,2},{margin_end,1}};
+    Group groups[]={{workspace_end,2},{dock_end,2},{margin_end,1}};
     std::size_t prefix=0, last=0;
     for (auto [end,width] : groups) {
         if (!end) continue;
@@ -101,6 +102,10 @@ bool install_first_order(std::span<const std::size_t> slots, std::size_t workspa
     }
     if (!last) return ensure(slots);
     if (prefix && !ensure(slots.first(prefix))) return false;
+    // Hotseat initialization caches the total margin before either delegate
+    // lays out its cells. Change dispatch order only after validating all
+    // ranges and installing the mandatory prefix. Keep both pairs intact.
+    if (margin_first && margin_end) std::rotate(groups, groups + 2, groups + 3);
     bool ready = true;
     for (auto [end,width] : groups) {
         if (!end) continue;

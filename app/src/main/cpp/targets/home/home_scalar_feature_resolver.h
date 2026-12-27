@@ -193,7 +193,10 @@ inline std::optional<LayoutScalarFeature> layout_scalar_feature(const Code& code
     }
     if(margin&&result) {
         unsigned totals=0;
-        for(const auto& f:code.functions())for(size_t i=0;i<f.words.size();++i) {
+        // A total-margin consumer must save D0 immediately after the call.
+        // Reject other words before decoding a branch. Keep the complete proof below.
+        for(const auto& f:code.functions())for(size_t i=0;i+10<f.words.size();++i) {
+            if(!std_(f.words[i+1],29,0))continue;
             uint32_t to=0;
             if(target(f.words[i],f.va+uint32_t(i*4),to)&&to==result->source.target&&dock_total_consumer(f,i)) {
                 result->total_margin_caller=f.va+uint32_t((i+1)*4);
@@ -220,6 +223,8 @@ inline std::optional<LayoutScalarFeature> layout_scalar_feature(const Code& code
         if(heights.size()==1)for(const auto& f:code.functions()) {
             const auto& b=f.words;
             for(size_t i=0;i+4<b.size();++i){uint32_t to=0;
+                // Both forms below require a move from D0 into D1 or D3.
+                if(b[i+1]!=0x4ea01c01u&&b[i+1]!=0x4ea01c03u)continue;
                 if(!target(b[i],f.va+uint32_t(i*4),to)||to!=result->source.target)continue;
                 bool origin=false,center=false;
                 if(b[i+1]==0x4ea01c01u&&ldd(b[i+2],29,0)&&frame_slot(b,imm9(b[i+2]))
@@ -269,6 +274,8 @@ inline std::optional<LayoutScalarFeature> layout_scalar_feature(const Code& code
             const auto& b=f.words;
             for(size_t i=0;i+10<b.size();++i) {
                 uint32_t to=0;
+                // Both forms below require a move from D0 into D1 or D3.
+                if(b[i+1]!=0x4ea01c01u&&b[i+1]!=0x4ea01c03u)continue;
                 if(!target(b[i],f.va+uint32_t(i*4),to)||to!=result->source.target)continue;
                 bool origin=false,center=false;
                 if(b[i+1]==0x4ea01c01u&&ldd(b[i+2],29,0)&&frame_slot(b,imm9(b[i+2]))

@@ -174,6 +174,31 @@ static void check_first_render_safety() {
             [](auto){assert(false);return false;},margin));
         assert((published==std::vector<size_t>{margin-1}));
     }
+    // Grid persistence first, then bottom, workspace pair, horizontal pair
+    // and optional tail. A pending failure must block every later group.
+    const std::array<size_t,7> mixed{0,1,2,3,4,5,6};
+    for (int failure : {-1,0,5,1,3,6}) for (bool clean : {false,true}) {
+        std::vector<int> actual, expected;
+        const bool live=home_layout::install_first_order(mixed,3,5,
+            [&](auto part){
+                const int id=static_cast<int>(part.front());
+                assert(part.size()==((id==1||id==3)?2:1));
+                actual.push_back(id);
+                return id!=failure;
+            },[&](auto part){actual.push_back(10+part.front());},
+            [&](auto part){assert(int(part.front())==failure);return clean;},6,true);
+        for (int id : {0,5,1,3,6}) {
+            expected.push_back(id);
+            if (id==failure && (!clean||!id)) break;
+            if (id!=failure && id!=0 && id!=6) expected.push_back(10+id);
+        }
+        assert(actual==expected && live==(failure==-1));
+    }
+    for (size_t invalid : {1,2,3,4,5,7,8}) {
+        assert(!home_layout::install_first_order(mixed,3,5,
+            [](auto){assert(false);return false;},[](auto){assert(false);},
+            [](auto){assert(false);return false;},invalid,true));
+    }
     std::cout << "first_render_safety=ok\n";
 }
 

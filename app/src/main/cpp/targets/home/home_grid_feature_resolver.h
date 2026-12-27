@@ -235,10 +235,20 @@ inline std::optional<GridGeometryFeature> grid_geometry_feature(const Code& code
     std::vector<Counts> counts;
     for(const auto& f:code.functions()) {
         const auto& b=f.words;if(!frame_size(b))continue;
-        GeometryFrame frame;uint32_t patch=0;
-        if(workspace_frame(b,false,frame,patch)&&geometry_frame_safe(f,frame,patch))cells.push_back({&f,frame,patch});
-        if(workspace_frame(b,true,frame,patch)&&geometry_frame_safe(f,frame,patch))occupied.push_back({&f,frame,patch});
-        if(hotseat_frame(b,frame,patch)&&geometry_frame_safe(f,frame,patch))hotseats.push_back({&f,frame,patch});
+        // All three delegates require the same first four masked bounds
+        // instructions. Avoid rescanning unrelated functions three times.
+        bool has_bounds=false;
+        for(size_t i=0;i+3<b.size();++i) {
+            if(ldd(b[i],29,0)&&stx(b[i+1],29,0)&&std_(b[i+2],0,0)&&std_(b[i+3],0,0)) {
+                has_bounds=true;break;
+            }
+        }
+        if(has_bounds) {
+            GeometryFrame frame;uint32_t patch=0;
+            if(workspace_frame(b,false,frame,patch)&&geometry_frame_safe(f,frame,patch))cells.push_back({&f,frame,patch});
+            if(workspace_frame(b,true,frame,patch)&&geometry_frame_safe(f,frame,patch))occupied.push_back({&f,frame,patch});
+            if(hotseat_frame(b,frame,patch)&&geometry_frame_safe(f,frame,patch))hotseats.push_back({&f,frame,patch});
+        }
         int32_t receiver=0,column=0,row=0;
         if(receiver_slot(b,1,receiver)&&receiver_slot(b,2,column)&&receiver_slot(b,3,row)) {
             bool candidate=read_grid_field_offsets(b).origin>0;
@@ -248,9 +258,9 @@ inline std::optional<GridGeometryFeature> grid_geometry_feature(const Code& code
         }
         for(size_t i=0;i+4<b.size();++i) {
             uint32_t current=0;
-            if(!target(b[i],f.va+uint32_t(i*4),current)||!ldx(b[i+1],0,1)
-                ||!ldx(b[i+2],29,0)||b[i+3]!=0xeb01001fu
-                ||(b[i+4]&0xff00001fu)!=0x5400000au)continue;
+            if(b[i+3]!=0xeb01001fu||(b[i+4]&0xff00001fu)!=0x5400000au
+                ||!ldx(b[i+1],0,1)||!ldx(b[i+2],29,0)
+                ||!target(b[i],f.va+uint32_t(i*4),current))continue;
             GridFieldOffsets fields;
             if(read_grid_counts(b,f.va,current,fields))counts.push_back({&f,current,fields});
         }
