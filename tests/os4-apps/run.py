@@ -153,6 +153,7 @@ JAVA = {
     'android.content.ContentResolver': '''public static Runnable duringQuery;
         public static int level = 2;
         public static boolean allow = true;
+        public static final java.util.Map<String, Object> weather = new java.util.HashMap<>();
         public static android.database.ContentObserver observer;
         public void registerContentObserver(android.net.Uri uri, boolean subtree, android.database.ContentObserver o) {
             observer = o;
@@ -161,8 +162,11 @@ JAVA = {
         public android.database.Cursor query(android.net.Uri uri, Object a, Object b, Object c, Object d) {
             var prefs = new SharedPreferences() {
                 public java.util.Map<String, ?> getAll() {
-                    return java.util.Map.of("prefs_key_weather_device_level", String.valueOf(level),
-                        "prefs_key_allow_hook", allow);
+                    var values = new java.util.HashMap<String, Object>();
+                    values.put("prefs_key_weather_device_level", String.valueOf(level));
+                    values.put("prefs_key_allow_hook", allow);
+                    values.putAll(weather);
+                    return values;
                 }
             };
             var cursor = com.sevtinge.hyperceiler.libhook.provider.WeatherPrefsSnapshot.cursor(prefs);
