@@ -118,31 +118,88 @@ bool matches(uintptr_t base, uintptr_t offset, const std::array<T, N> &expected)
 }
 
 bool verified_runtime(uintptr_t base) {
-    return matches(base, hyos_guard::kRuntimeNoteVa, hyos_guard::kRuntimeBuildIdNote)
-        && matches(base, hyos_guard::kDlsymWindowVa, hyos_guard::kDlsymWords)
-        && matches(base, hyos_guard::kEntryWindowVa, hyos_guard::kEntryCallWords);
+    // One-shot v0.1.3 diagnostics: report which exact sub-guard rejects the
+    // first candidate base, and confirm the first accepted base. The three
+    // windows are read independently; matches() is side-effect free, so the
+    // short-circuit order of the original expression is preserved semantically.
+    const bool note_ok = matches(base, hyos_guard::kRuntimeNoteVa, hyos_guard::kRuntimeBuildIdNote);
+    const bool dlsym_ok = matches(base, hyos_guard::kDlsymWindowVa, hyos_guard::kDlsymWords);
+    const bool entry_ok = matches(base, hyos_guard::kEntryWindowVa, hyos_guard::kEntryCallWords);
+    if (!(note_ok && dlsym_ok && entry_ok)) {
+        static std::atomic_bool diag{false};
+        if (!diag.exchange(true, std::memory_order_acq_rel)) {
+            __android_log_print(ANDROID_LOG_WARN, kLogTag,
+                "diag verified_runtime reject base=%#lx note=%d dlsym=%d entry=%d",
+                base, note_ok, dlsym_ok, entry_ok);
+        }
+        return false;
+    }
+    static std::atomic_bool diag_ok{false};
+    if (!diag_ok.exchange(true, std::memory_order_acq_rel)) {
+        __android_log_print(ANDROID_LOG_WARN, kLogTag,
+            "diag verified_runtime accept base=%#lx", base);
+    }
+    return true;
 }
 
 void *consider_entry(void *target, const void *caller) {
     const uintptr_t source = reinterpret_cast<uintptr_t>(caller);
     const uintptr_t entry = reinterpret_cast<uintptr_t>(target);
     const uintptr_t entry_va = home_child() ? hyos_guard::kHomeEntryVa : weather_guard::kWeatherEntryVa;
-    if (source < hyos_guard::kDlsymReturnVa || entry < entry_va) return target;
+    if (source < hyos_guard::kDlsymReturnVa || entry < entry_va) {
+        static std::atomic_bool diag{false};
+        if (!diag.exchange(true, std::memory_order_acq_rel)) {
+            __android_log_print(ANDROID_LOG_WARN, kLogTag,
+                "diag consider_entry floor reject src=%#lx entry=%#lx floor=%#lx entry_va=%#lx",
+                source, entry, hyos_guard::kDlsymReturnVa, entry_va);
+        }
+        return target;
+    }
     const uintptr_t base = source - hyos_guard::kDlsymReturnVa;
-    if (!verified_runtime(base)) return target;
+    if (!verified_runtime(base)) return target; // verified_runtime logs its own reject.
     const bool application_matches = home_child()
         ? matches(entry - entry_va, entry_va, hyos_guard::kHomeEntryWords)
         : weather_child() && weather_binding::verify_weather(entry - entry_va,
             [](uintptr_t at, std::span<std::byte> bytes) { return boundary_read(at, bytes.data(), bytes.size()); });
-    if (!application_matches) return target;
+    if (!application_matches) {
+        static std::atomic_bool diag{false};
+        if (!diag.exchange(true, std::memory_order_acq_rel)) {
+            __android_log_print(ANDROID_LOG_WARN, kLogTag,
+                "diag consider_entry app reject src=%#lx entry=%#lx base=%#lx home=%d weather=%d",
+                source, entry, base, home_child(), weather_child());
+        }
+        return target;
+    }
     // Publish one immutable pair without a post-fork lock. Different images
     // are declined rather than changing the target of a live tail wrapper.
     uintptr_t old_base = 0;
     if (!g_runtime_base.compare_exchange_strong(old_base, base, std::memory_order_acq_rel)
-        && old_base != base) return target;
+        && old_base != base) {
+        static std::atomic_bool diag{false};
+        if (!diag.exchange(true, std::memory_order_acq_rel)) {
+            __android_log_print(ANDROID_LOG_WARN, kLogTag,
+                "diag consider_entry base CAS reject src=%#lx entry=%#lx base=%#lx old=%#lx",
+                source, entry, base, old_base);
+        }
+        return target;
+    }
     void *old_entry = nullptr;
     if (!g_app_entry.compare_exchange_strong(old_entry, target, std::memory_order_acq_rel)
-        && old_entry != target) return target;
+        && old_entry != target) {
+        static std::atomic_bool diag{false};
+        if (!diag.exchange(true, std::memory_order_acq_rel)) {
+            __android_log_print(ANDROID_LOG_WARN, kLogTag,
+                "diag consider_entry entry CAS reject src=%#lx entry=%#lx old=%p",
+                source, entry, old_entry);
+        }
+        return target;
+    }
+    static std::atomic_bool diag_ok{false};
+    if (!diag_ok.exchange(true, std::memory_order_acq_rel)) {
+        __android_log_print(ANDROID_LOG_WARN, kLogTag,
+            "diag consider_entry accept src=%#lx entry=%#lx base=%#lx",
+            source, entry, base);
+    }
     return reinterpret_cast<void *>(hc_hyos_app_entry);
 }
 
@@ -308,7 +365,23 @@ void *hooked_dlsym(void *handle, const char *symbol, const void *scope, const vo
     void *result = target;
     if (target != nullptr && (home_child() || weather_child()) && symbol != nullptr
         && std::strcmp(symbol, "app_entry_point") == 0) result = consider_entry(target, caller);
-    else observe_snapshot(handle, symbol, target, caller);
+    else {
+        // One-shot v0.1.3 diagnostic: an app_entry_point lookup outside the
+        // Home/Weather child route explains a silent entry chain (for example
+        // a lookup before specialization, or an unmatched package filter).
+        if (target != nullptr && symbol != nullptr
+            && std::strcmp(symbol, "app_entry_point") == 0) {
+            static std::atomic_bool diag{false};
+            if (!diag.exchange(true, std::memory_order_acq_rel)) {
+                __android_log_print(ANDROID_LOG_WARN, kLogTag,
+                    "diag dlsym app_entry_point without child route caller=%#lx reg=%d home=%d weather=%d",
+                    reinterpret_cast<uintptr_t>(caller),
+                    g_registered.load(std::memory_order_acquire),
+                    home_child(), weather_child());
+            }
+        }
+        observe_snapshot(handle, symbol, target, caller);
+    }
     if (weather_child()) weather_runtime::observe_snapshot(symbol, target);
     // Keep the original result, namespace caller and loader error state. No
     // dlerror()/extra dlsym is issued by the snapshot observer.
@@ -351,6 +424,30 @@ void app_specialized(const ZnHyosAppSpecializeArgs *args) {
         && std::strcmp(args->package_name, "com.miui.weather2") == 0
         && std::strcmp(args->process_name, "com.miui.weather2") == 0;
     g_weather_child.store(weather, std::memory_order_release);
+    {
+        // One-shot v0.1.3 diagnostics: prove the post-fork specialization
+        // callback runs at all, and reveal the first Home/Weather package.
+        static std::atomic_bool diag_first{false};
+        if (!diag_first.exchange(true, std::memory_order_acq_rel)) {
+            const char *pkg = (args != nullptr && args->package_name != nullptr)
+                ? args->package_name : "-";
+            const char *proc = (args != nullptr && args->process_name != nullptr)
+                ? args->process_name : "-";
+            __android_log_print(ANDROID_LOG_WARN, kLogTag,
+                "diag app_specialized first pid=%d pkg=%s proc=%s home=%d weather=%d",
+                getpid(), pkg, proc, home, weather);
+        }
+        if (home || weather) {
+            static std::atomic_bool diag_route{false};
+            if (!diag_route.exchange(true, std::memory_order_acq_rel)) {
+                const char *pkg = (args != nullptr && args->package_name != nullptr)
+                    ? args->package_name : "-";
+                __android_log_print(ANDROID_LOG_WARN, kLogTag,
+                    "diag app_specialized route pid=%d home=%d weather=%d pkg=%s",
+                    getpid(), home, weather, pkg);
+            }
+        }
+    }
     weather_card_lifetime::after_specialization(weather);
 }
 const ZygiskNextHyosModule kHyosModule{ZYGISK_NEXT_HYOS_API_VERSION, app_specialized};
