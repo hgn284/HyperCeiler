@@ -1,6 +1,7 @@
 #include "nativehook/android_diagnostics.h"
 extern "C" void hc_home_diagnostic_sample();
 #include "home_icon_render.h"
+#include "home_layout_inventory.h"
 #include "home_widget_scale.h"
 #include "home_runtime_layout_contracts.h"
 #include "home_icon_feature_resolver.h"
@@ -18,6 +19,7 @@ extern "C" void hc_home_diagnostic_sample();
 #include "home_dock_position_feature.h"
 #include "home_infinite_scroll.h"
 #include "home_binding_retry.h"
+#include "home_first_render.h"
 #include "home_scalar_feature_resolver.h"
 #include "home_columns_feature_resolver.h"
 #include "home_indicator_feature_resolver.h"
@@ -114,7 +116,7 @@ bool refresh_dock_screen_state();
 bool dock_motion_screen_active();
 // The dock translation unit owns the madvise guard used by every launcher
 // code patch. It checks readiness and registers the range atomically.
-bool home_madvise_prepare_first_render();
+bool home_madvise_prepare_first_render(bool worker);
 bool home_madvise_protect_range(uintptr_t address, size_t bytes, bool first_render);
 #endif
 
@@ -141,7 +143,7 @@ bool home_madvise_protect_range(uintptr_t address, size_t bytes, bool first_rend
 #include <unistd.h>
 #include <vector>
 
-void prime_home_layout_first_render_locked();
+void prime_home_layout_first_render_locked(bool worker = false);
 
 /*
  * The launcher's geometry values live in shared configuration objects, and Dart AOT inlines a getter
@@ -1261,7 +1263,7 @@ void init_knob_hooks() {
 std::optional<std::vector<nhk::ExecutableMapping>> current_mappings() {
     std::ifstream maps("/proc/self/maps");
     if (!maps) return {};
-    const auto all = nhk::parse_file_mappings(maps);
+    const auto all = home_layout::layout_inventory(maps, g_container_path, g_dart_container_path);
     std::vector<nhk::ExecutableMapping> owned;
     const auto collect = [&](const std::string &path, uint64_t begin, uint64_t end) {
         if (path.empty() || end <= begin) return;
@@ -5627,9 +5629,10 @@ size_t arm_hooks(std::vector<size_t> &order) {
             knob.hook_entry = reinterpret_cast<void *>(hc_layout_indicator_slide_only_entry);
         }
         const size_t slot = kKnobHookSlotBase + index;
-        g_slots[slot] = {knob.hook_address, knob.hook_entry, knob.hook_original, knob.hook_source,
-            knob.hook_words};
-        order.push_back(slot);
+        if (!home_layout::prepare_layout_slot(g_slots[slot],
+                Slot{knob.hook_address, knob.hook_entry, knob.hook_original, knob.hook_source, knob.hook_words},
+                nhk::slot_has_pending(g_slots[slot]))) continue;
+        if (std::find(order.begin(), order.end(), slot) == order.end()) order.push_back(slot);
         knob.hook_armed = true;
         ++added;
     }
@@ -5639,13 +5642,15 @@ size_t arm_hooks(std::vector<size_t> &order) {
      * knob is only coherent if both hooks are live.
      */
     if (hc_layout_dart_IndicatorDot_address != 0 && !hc_layout_dart_IndicatorDot_armed) {
-        g_slots[kIndicatorDotSlot] = {hc_layout_dart_IndicatorDot_address,
-            reinterpret_cast<void *>(hc_layout_indicator_edit_result_entry),
-            &hc_layout_dart_IndicatorDot_original, hc_layout_dart_IndicatorDot_source,
-            hc_layout_dart_IndicatorDot_words};
-        order.push_back(kIndicatorDotSlot);
-        hc_layout_dart_IndicatorDot_armed = true;
-        ++added;
+        auto& slot = g_slots[kIndicatorDotSlot];
+        if (home_layout::prepare_layout_slot(slot,
+                Slot{hc_layout_dart_IndicatorDot_address,
+                     reinterpret_cast<void *>(hc_layout_indicator_edit_result_entry),
+                     &hc_layout_dart_IndicatorDot_original, hc_layout_dart_IndicatorDot_source,
+                     hc_layout_dart_IndicatorDot_words}, nhk::slot_has_pending(slot))) {
+            hc_layout_dart_IndicatorDot_armed = true;
+            ++added;
+        }
     }
     if (hc_layout_dart_IndicatorDot_armed
         && std::find(order.begin(), order.end(), kIndicatorDotSlot) == order.end()) {
@@ -5680,6 +5685,42 @@ void publish_indicator_dot_delta();
 // may already have observed the previous enabled byte when a setting is disabled.
 static int requested_knob_delta(const home_layout::KnobConfig &config) {
     return config.enabled ? config.delta_dp : 0;
+}
+
+static size_t publish_knob_range(size_t first, size_t last, bool folder_ready, bool drop_ready) {
+    const bool workspace_ready=nhk::slot_ready(g_slots[kKnobHookSlotBase+2])
+        &&nhk::slot_ready(g_slots[kKnobHookSlotBase+3]);
+    size_t live = 0;
+    for (size_t index = first; index < last; ++index) {
+        KnobRuntime &knob = g_knobs[index];
+        if (!knob.hook_mode || knob.hook_enabled == nullptr || knob.hook_delta == nullptr) continue;
+        const int delta = knob.delta_dp.load(std::memory_order_relaxed);
+        double margin = 0;
+        const bool absolute_margin = index == 0 && home_layout::hotseat_margin_value(
+            knob.requested.load(std::memory_order_relaxed), delta, margin);
+        // Once the complete folder bank is available, also observe stock (zero
+        // inset) layouts. Otherwise off/on can reuse a stale rendered margin.
+        const bool workspace_active = (index == 2 || index == 3)
+            && (folder_ready || drop_ready || g_knobs[2].delta_dp.load(std::memory_order_relaxed) != 0
+            || g_knobs[3].delta_dp.load(std::memory_order_relaxed) != 0
+            || g_knobs[4].delta_dp.load(std::memory_order_relaxed) != 0);
+        if (((index==2||index==3)&&!workspace_ready)
+            || (index == 0 ? !absolute_margin : (!workspace_active && delta == 0)) || !knob.hook_armed
+            || !nhk::slot_ready(g_slots[kKnobHookSlotBase + index])) {
+            __atomic_store_n(knob.hook_delta, uint64_t{0}, __ATOMIC_RELEASE);
+            __atomic_store_n(knob.hook_enabled, uint8_t{0}, __ATOMIC_RELEASE);
+            continue;
+        }
+        // The slider is in the user's units; the accessor is not always, so the gain is what makes a
+        // step read the way the label says (see kKnobDeltaGain).
+        const double value = absolute_margin ? margin : static_cast<double>(delta) * kKnobDeltaGain[index];
+        uint64_t bits = 0;
+        std::memcpy(&bits, &value, sizeof(bits));
+        __atomic_store_n(knob.hook_delta, bits, __ATOMIC_RELEASE);
+        __atomic_store_n(knob.hook_enabled, uint8_t{1}, __ATOMIC_RELEASE);
+        ++live;
+    }
+    return live;
 }
 
 size_t publish_hooks() {
@@ -5736,38 +5777,7 @@ size_t publish_hooks() {
         && nhk::slot_ready(g_slots[kDropGeometrySlotBase + 1])
         && nhk::slot_ready(g_slots[kKnobHookSlotBase + 2])
         && nhk::slot_ready(g_slots[kKnobHookSlotBase + 3]);
-    const bool workspace_ready=nhk::slot_ready(g_slots[kKnobHookSlotBase+2])
-        &&nhk::slot_ready(g_slots[kKnobHookSlotBase+3]);
-    size_t live = 0;
-    for (size_t index = 0; index < g_knobs.size(); ++index) {
-        KnobRuntime &knob = g_knobs[index];
-        if (!knob.hook_mode || knob.hook_enabled == nullptr || knob.hook_delta == nullptr) continue;
-        const int delta = knob.delta_dp.load(std::memory_order_relaxed);
-        double margin = 0;
-        const bool absolute_margin = index == 0 && home_layout::hotseat_margin_value(
-            knob.requested.load(std::memory_order_relaxed), delta, margin);
-        // Once the complete folder bank is available, also observe stock (zero
-        // inset) layouts. Otherwise off/on can reuse a stale rendered margin.
-        const bool workspace_active = (index == 2 || index == 3)
-            && (folder_ready || drop_ready || g_knobs[2].delta_dp.load(std::memory_order_relaxed) != 0
-            || g_knobs[3].delta_dp.load(std::memory_order_relaxed) != 0
-            || g_knobs[4].delta_dp.load(std::memory_order_relaxed) != 0);
-        if (((index==2||index==3)&&!workspace_ready)
-            || (index == 0 ? !absolute_margin : (!workspace_active && delta == 0)) || !knob.hook_armed
-            || !nhk::slot_ready(g_slots[kKnobHookSlotBase + index])) {
-            __atomic_store_n(knob.hook_delta, uint64_t{0}, __ATOMIC_RELEASE);
-            __atomic_store_n(knob.hook_enabled, uint8_t{0}, __ATOMIC_RELEASE);
-            continue;
-        }
-        // The slider is in the user's units; the accessor is not always, so the gain is what makes a
-        // step read the way the label says (see kKnobDeltaGain).
-        const double value = absolute_margin ? margin : static_cast<double>(delta) * kKnobDeltaGain[index];
-        uint64_t bits = 0;
-        std::memcpy(&bits, &value, sizeof(bits));
-        __atomic_store_n(knob.hook_delta, bits, __ATOMIC_RELEASE);
-        __atomic_store_n(knob.hook_enabled, uint8_t{1}, __ATOMIC_RELEASE);
-        ++live;
-    }
+    const size_t live=publish_knob_range(0,g_knobs.size(),folder_ready,drop_ready);
     __atomic_store_n(&hc_layout_dock_horizontal_enabled,uint8_t(
         g_dock_horizontal_delta.load(std::memory_order_acquire)!=0
         && nhk::slot_ready(g_slots[kKnobHookSlotBase+4])),__ATOMIC_RELEASE);
@@ -6142,7 +6152,7 @@ void *worker(void *) {
     g_cell_x.store(config.cell_x, std::memory_order_relaxed);
     g_cell_y.store(config.cell_y, std::memory_order_relaxed);
     publish_animation_rate(config.tweaks);
-    prime_home_layout_first_render_locked();
+    prime_home_layout_first_render_locked(true);
     push_tweaks(config);
 
 #ifndef HYPERCEILER_HYOS_BACKEND
@@ -6154,17 +6164,17 @@ void *worker(void *) {
     },[]{
         wait_layout_pass(50);
         g_dart_discovery_retry.reset();
-        prime_home_layout_first_render_locked();
+        prime_home_layout_first_render_locked(true);
     });
 #endif
     service_back_regions();
-    prime_home_layout_first_render_locked();
+    prime_home_layout_first_render_locked(true);
     std::optional<Located> located;
     for (int attempt = 0; attempt < 60; ++attempt) {
         // A late Dart mapping is discovered and primed here, off the loader and
         // input threads. Keep waiting for it when the Rust image appears first.
         if (attempt != 0) service_back_regions();
-        if(!g_first_render_finished.load(std::memory_order_acquire))prime_home_layout_first_render_locked();
+        if(!g_first_render_finished.load(std::memory_order_acquire))prime_home_layout_first_render_locked(true);
         located = locate();
         if (located) break;
         if (g_library_load_notified.exchange(false, std::memory_order_acq_rel)) continue;
@@ -8412,7 +8422,7 @@ void bind_indicator_first_render() {
         &hc_layout_dart_IndicatorDot_original,hc_layout_dart_IndicatorDot_source,hc_layout_dart_IndicatorDot_words};
 }
 
-void prime_home_layout_first_render_locked() {
+void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
     if (nhk::home_safe_mode::decision().blocked) return;
     if(g_first_render_finished.load(std::memory_order_acquire))return;
     struct DiscoveryScope {
@@ -8512,24 +8522,30 @@ void prime_home_layout_first_render_locked() {
     if(g_slots[kCustomTitleDrawerSlot].address)order.push_back(kCustomTitleDrawerSlot);
     if(knob.hook_address)order.push_back(kKnobHookSlotBase);
     for(size_t i=kDrawerSearchSlot;i<kDrawerSearchSlot+2;++i)if(g_slots[i].address)order.push_back(i);
-    // Reject overlaps across the *whole* order before installing either
-    // segment. Retain the original per-slot ownership and recovery checks.
+    // Reject overlaps across the whole order before installing any segment.
+    const bool order_valid=nhk::valid_slot_order(g_slots,order);
     auto install_first_render=[&] {
-        if(!nhk::valid_slot_order(g_slots,order))return false;
-        const std::span<const size_t> slots(order);
-        if(workspace_end){
-            if(!nhk::ensure_slots_live(g_slots,slot_host(),slots.first(workspace_end)))return false;
+        if(!order_valid)return false;
+        return home_layout::install_first_order(order,workspace_end,
+            [](std::span<const size_t> part){return nhk::ensure_slots_live(g_slots,slot_host(),part);},
+            []{
             for(size_t i=2;i<=3;++i)
                 g_knobs[i].hook_armed=nhk::slot_ready(g_slots[kKnobHookSlotBase+i]);
-            (void)publish_hooks();
+            // No gesture startup, indicator publication or unrelated locks here.
+            (void)publish_knob_range(2,4,false,false);
             __android_log_print(ANDROID_LOG_INFO,kTag,"first-render workspace pair ready=%d",
                 int(g_knobs[2].hook_armed&&g_knobs[3].hook_armed));
-        }
-        return nhk::ensure_slots_live(g_slots,slot_host(),slots.subspan(workspace_end));
+            }, [](std::span<const size_t> pair){
+                for(auto i:pair) {
+                    const auto& slot=g_slots[i];
+                    if(nhk::slot_has_pending(slot)||(slot.backend_owned&&!nhk::slot_ready(slot)))return false;
+                }
+                return true;
+            });
     };
 #ifdef HYPERCEILER_DOCK_NATIVE_MOTION
-    const bool guard_ready=order.empty()||home_madvise_prepare_first_render();
-    const bool order_valid=nhk::valid_slot_order(g_slots,order);
+    const bool guard_ready=order.empty()||home_madvise_prepare_first_render(
+        worker&&workspace_requested&&!home_layout_engine::InLoaderCallback());
     const bool installed=guard_ready&&!order.empty()&&install_first_render();
     __android_log_print(ANDROID_LOG_INFO,kTag,"first-render bank slots=%zu valid=%d guard=%d installed=%d",order.size(),order_valid,guard_ready,installed);
 #else

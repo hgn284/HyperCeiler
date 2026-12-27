@@ -184,16 +184,21 @@ inline std::optional<FolderCloseFeature> folder_close_feature(const Code& code,c
         return b;
     };
     std::optional<FolderCloseFeature> out;
+    // Both contracts require the boxed-double allocation sequence. observed()
+    // rewrites only direct BLs, so it cannot introduce this non-call word.
+    const auto possible=[](const auto& b){
+        return frame_size(b)&&std::find(b.begin(),b.end(),0xa9460740u)!=b.end();
+    };
     for(const auto& f:code.functions()) {
         std::array<uint32_t,3> sites{};
-        if(!frame_size(f.words))continue;
+        if(!possible(f.words))continue;
         const auto b=observed(f);
         if(!folder_animation_scale_sites(b,f.va,icon.current,sites))continue;
         if(sites[0]<12||imm9(b[sites[0]/4-3])!=icon.render.grid
             ||imm9(b[sites[0]/4-1])!=icon.render.value)continue;
         for(const auto& c:code.functions()) {
             std::array<uint32_t,2> cached{};
-            if(!frame_size(c.words)||!folder_animation_cache_sites(observed(c),c.va,icon.current,icon.render.grid,icon.render.value,cached))continue;
+            if(!possible(c.words)||!folder_animation_cache_sites(observed(c),c.va,icon.current,icon.render.grid,icon.render.value,cached))continue;
             if(out)return {};
             out=FolderCloseFeature{f.va,c.va,sites,cached};
         }

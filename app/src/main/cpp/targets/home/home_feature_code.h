@@ -3,6 +3,7 @@
 #include "home_dynamic_layout.h"
 #include "nativehook/elf_image.h"
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <optional>
 #include <span>
@@ -47,7 +48,11 @@ public:
     static std::optional<Code> parse(std::span<const std::byte> image) {
         const auto segments = nhk::elf::parse_program_segments(image);
         if (!segments) return {};
-        struct Range { uint32_t va; std::span<const std::byte> bytes; };
+        struct Range {
+            uint32_t va;
+            std::span<const std::byte> bytes;
+            std::vector<uint64_t> starts;
+        };
         std::vector<Range> ranges;
         size_t total = 0;
         for (const auto& p : *segments) {
@@ -58,35 +63,53 @@ public:
                 || p.filesz > 64u * 1024 * 1024 - total) return {};
             total += static_cast<size_t>(p.filesz);
             ranges.push_back({static_cast<uint32_t>(p.vaddr),
-                image.subspan(static_cast<size_t>(p.offset),static_cast<size_t>(p.filesz))});
+                image.subspan(static_cast<size_t>(p.offset),static_cast<size_t>(p.filesz)),{}});
         }
         if (ranges.empty()) return {};
         std::sort(ranges.begin(), ranges.end(), [](const auto& a, const auto& b) {return a.va < b.va;});
         for (size_t i = 1; i < ranges.size(); ++i)
             if (uint64_t(ranges[i-1].va) + ranges[i-1].bytes.size() > ranges[i].va) return {};
-        const auto executable = [&](uint32_t va) {
-            return std::any_of(ranges.begin(), ranges.end(), [&](const auto& r) {
-                return va >= r.va && uint64_t(va) + 4 <= uint64_t(r.va) + r.bytes.size();
-            });
+        // A bit per executable word yields the same sorted, unique boundaries
+        // without sorting every repeated BL. Size by PT_LOAD bytes, never the
+        // distance between segments. Keep both original evidence budgets.
+        for (auto& range : ranges) range.starts.resize((range.bytes.size()/4+63)/64);
+        size_t evidence=0, distinct=0;
+        const auto mark = [&](Range& range, uint32_t va) {
+            ++evidence;
+            const size_t i=(va-range.va)/4;
+            auto& block=range.starts[i/64];
+            const uint64_t bit=uint64_t{1}<<(i%64);
+            if (!(block&bit)) ++distinct;
+            block|=bit;
         };
-        std::vector<uint32_t> entries;
-        for (const auto& range : ranges) {
-            entries.push_back(range.va);
+        for (auto& range : ranges) {
+            mark(range,range.va);
             for (size_t i = 0; i < range.bytes.size() / 4; ++i) {
                 const uint32_t va = range.va + static_cast<uint32_t>(i * 4);
                 const uint32_t word=nhk::load_le32(range.bytes.data()+i*4);
                 if ((i+1)*4<range.bytes.size() && word == 0xa9bf79fdu
-                    && nhk::load_le32(range.bytes.data()+(i+1)*4) == 0xaa0f03fdu) entries.push_back(va);
+                    && nhk::load_le32(range.bytes.data()+(i+1)*4) == 0xaa0f03fdu) mark(range,va);
                 uint32_t callee = 0;
-                if (home_dynamic::target(word, va, callee) && executable(callee))
-                    entries.push_back(callee);
-                if(entries.size()>2000000)return {}; // Bound duplicate call evidence before sorting.
+                if (home_dynamic::target(word, va, callee)) {
+                    for (auto& owner : ranges) {
+                        if (callee<owner.va || uint64_t(callee)+4>uint64_t(owner.va)+owner.bytes.size()) continue;
+                        mark(owner,callee);
+                        break;
+                    }
+                }
+                if(evidence>2000000 || distinct>400000)return {};
             }
         }
-        std::sort(entries.begin(), entries.end());
-        entries.erase(std::unique(entries.begin(), entries.end()), entries.end());
-        if (entries.size() > 400000) return {};
+        std::vector<uint32_t> entries;
+        entries.reserve(distinct);
+        for (const auto& range : ranges) {
+            for (size_t i=0;i<range.starts.size();++i) {
+                for (auto bits=range.starts[i];bits;bits&=bits-1)
+                    entries.push_back(range.va+static_cast<uint32_t>((i*64+std::countr_zero(bits))*4));
+            }
+        }
         Code result;
+        result.functions_.reserve(distinct);
         // The dedicated workspace-padding replay is verified only for the
         // 8.01.03.343 launcher. Its read-only GNU build-id is an additional
         // restriction, never a substitute for producer and consumer checks.

@@ -25,6 +25,7 @@
 #include "home_hotseat_capacity_feature.h"
 #include "big_folder_probe.h"
 #include "folder_geometry_probe.h"
+#include "first_render_probe.h"
 
 using namespace home_layout::features;
 
@@ -318,6 +319,10 @@ int main(int argc, char** argv) {
     const auto parsed = Code::parse(image);
     if (!parsed) return 2;
     const Code& code = *parsed;
+    check_executable_inventory(image,code);
+    check_boundary_budgets();
+    check_layout_inventory();
+    std::cout << "first-render inventory equivalence and rejection guards passed\n";
     std::cout << "functions=" << code.functions().size() << '\n';
     const auto icon = icon_feature(code);
     const auto geometry = grid_geometry_feature(code);

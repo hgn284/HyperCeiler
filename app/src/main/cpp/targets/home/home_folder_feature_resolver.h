@@ -49,6 +49,8 @@ inline bool preview_owner(const Code& code,const Function& function,const std::s
     // The current builder moves the receiver before the first call, then roots
     // it in the frame. receiver_slot checks the original frame bound as well.
     if(!receiver_slot(b,1,receiver))return false;
+    // No rectangle or allocator proof can compensate for a missing division.
+    if(std::none_of(b.begin(),b.end(),[](uint32_t w){return (w&0xffe0fc00u)==0x9ac00c00u;}))return false;
     std::set<int32_t> used;
     unsigned divs=0,remainders=0,multiplies=0,rectangles=0;
     size_t rectangle=0;bool loop=false;

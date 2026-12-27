@@ -2,12 +2,89 @@
 // Isolate the plan selector. The linked test has no runtime hook backend.
 #include "home_startup.cpp"
 #include "home_binding_retry.h"
+#include "home_first_render.h"
+#include <array>
 #include <cassert>
 #include <fstream>
 #include <iostream>
 #include <vector>
 
 using namespace home_startup;
+
+static void check_first_render_safety() {
+    using State = home_layout::GuardStatus;
+    for (bool worker : {false, true}) {
+        for (auto terminal : {State::blocked, State::published}) {
+            for (unsigned at = 0; at <= 5; ++at) {
+                unsigned sleeps = 0, reads = 0;
+                const bool live = home_layout::await_existing_guard(worker, [&] {
+                    ++reads;
+                    return sleeps < at ? State::installing : terminal;
+                }, [&] { ++sleeps; });
+                assert(live == (worker && at <= 4 && terminal == State::published));
+                assert(sleeps == (worker ? std::min(at, 4U) : 0U));
+                assert(reads == (worker ? sleeps + 1 : 0U));
+            }
+        }
+    }
+    struct Record {
+        int address, source, original, replacement, original_words;
+        bool backend_owned, registered, patch_known;
+        bool operator==(const Record&) const = default;
+    };
+    Record slot{};
+    const Record target{1, 2, 3, 4, 5, false, false, false};
+    using home_layout::prepare_layout_slot;
+    assert(!prepare_layout_slot(slot, target, true) && slot == Record{});
+    assert(!prepare_layout_slot(slot, Record{}, false));
+    assert(prepare_layout_slot(slot, target, false) && slot == target);
+    slot.backend_owned = slot.registered = slot.patch_known = true;
+    const Record active = slot;
+    assert(!prepare_layout_slot(slot, target, true) && slot == active);
+    assert(prepare_layout_slot(slot, target, false) && slot == active);
+    for (auto field : {&Record::address, &Record::source, &Record::original,
+                       &Record::replacement, &Record::original_words}) {
+        auto changed = target;
+        ++(changed.*field);
+        assert(!prepare_layout_slot(slot, changed, false) && slot == active);
+    }
+    for (auto flag : {&Record::backend_owned, &Record::registered, &Record::patch_known}) {
+        Record stale{};
+        stale.*flag = true;
+        assert(!prepare_layout_slot(stale, target, false) && stale.*flag);
+    }
+    const std::array<size_t, 6> order{0, 1, 2, 3, 4, 5};
+    for (int failure : {-1, 0, 2, 4}) {
+        for (bool clean : {false, true}) {
+            std::vector<int> calls;
+            const auto live = home_layout::install_first_order(order, 4,
+                [&](auto part) {
+                    assert(part.size() == 2 && part[1] == part[0] + 1);
+                    calls.push_back(static_cast<int>(part[0]));
+                    return calls.back() != failure;
+                }, [&] { calls.push_back(6); }, [&](auto pair) {
+                    assert(pair[0] == 2 && pair[1] == 3);
+                    calls.push_back(7);
+                    return clean;
+                });
+            std::vector<int> expected{0};
+            if (failure != 0) {
+                expected.push_back(2);
+                expected.push_back(failure == 2 ? 7 : 6);
+                if (failure != 2 || clean) expected.push_back(4);
+            }
+            assert(calls == expected && live == (failure == -1));
+        }
+    }
+    for (size_t end : {0, 1, 7}) {
+        int count = 0;
+        const auto live = home_layout::install_first_order(order, end,
+            [&](auto part) { ++count; return part.size() == order.size(); },
+            [] { assert(false); }, [](auto) { assert(false); return true; });
+        assert(live == (end == 0) && count == (end == 0));
+    }
+    std::cout << "first_render_safety=ok\n";
+}
 
 static void check_workspace_mapping_retry() {
     for(unsigned mask=0;mask<256;++mask) {
@@ -40,6 +117,7 @@ static void check_guards(const std::vector<unsigned char>& image) {
 
 int main(int argc, char **argv) {
     check_workspace_mapping_retry();
+    check_first_render_safety();
     image_identity::Identity identity;
     assert(select_variant(identity) == PlanVariant::Unknown);
     identity.label = "device";

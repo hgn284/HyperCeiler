@@ -130,8 +130,10 @@ inline std::optional<LayoutScalarFeature> layout_scalar_feature(const Code& code
         const auto& b=f.words;if(!frame_size(b))continue;
         unsigned hits=0;Source candidate{};
         for(size_t j=0;j+6<b.size();++j) {
-            if(!scalar_config_read(f,j,config,root)||!ldw(b[j+1],0,1)
-                ||!field(imm9(b[j+1]))||b[j+2]!=0x8b1c8021u||!ldd(b[j+3],1,0)||!field(imm9(b[j+3])))continue;
+            // Prove the fixed field-read shape before walking an inlined
+            // config producer. Every matching read still needs the full proof.
+            if(b[j+2]!=0x8b1c8021u||!ldw(b[j+1],0,1)||!field(imm9(b[j+1]))
+                ||!ldd(b[j+3],1,0)||!field(imm9(b[j+3]))||!scalar_config_read(f,j,config,root))continue;
             bool returns=!margin&&runtime_contract::epilogue(b,j+4);int32_t local=0;
             uint32_t screen=0;
             if(margin&&j+15<b.size()&&target(b[j+15],f.va+uint32_t((j+15)*4),screen)) {

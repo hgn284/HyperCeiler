@@ -1,0 +1,122 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+#pragma once
+#include "home_feature_code.h"
+#include "home_layout_inventory.h"
+#include <cassert>
+
+static void check_boundary_budgets() {
+    using home_layout::features::Code;
+    constexpr size_t offset=0x1000;
+    std::vector<std::byte> image(offset+2000000*4);
+    const auto put=[&](size_t at,uint32_t v){
+        for(unsigned n=0;n<4;++n)image[at+n]=std::byte(v>>(8*n));
+    };
+    put(0,0x464c457f); put(4,0x0102); put(16,(183u<<16)|3); // ELF64 LE, AArch64 DYN
+    put(32,64); put(54,56|(1u<<16));
+    const auto segment=[&](size_t at,uint32_t file,uint32_t va,uint32_t words){
+        put(at,1); put(at+4,5); put(at+8,file); put(at+16,va);
+        put(at+32,4*words); put(at+40,4*words);
+    };
+    segment(64,offset,0x1000,1999999);
+    // Repeated calls to one target must still consume the raw evidence budget.
+    for(uint32_t i=0;i<2000000;++i)put(offset+4*i,0x94000000u|((-i)&0x03ffffffu));
+    const auto limit=Code::parse(image);
+    assert(limit && limit->functions().size()==1);
+    segment(64,offset,0x1000,2000000);
+    assert(!Code::parse(image));
+    segment(64,offset,0x1000,400001);
+    for(uint32_t i=0;i<400001;++i)put(offset+4*i,0x94000000u); // BL to self
+    assert(!Code::parse(image));
+    put(54,56|(2u<<16));
+    segment(64,offset,0x2000,1);
+    segment(120,offset+4,0x1000,65);
+    put(offset,0x94000000u|((-960u)&0x03ffffffu)); // 0x2000 -> 0x1100
+    for(uint32_t i=1;i<=65;++i)put(offset+4*i,0xd503201fu);
+    const auto cross=Code::parse(image);
+    assert(cross&&cross->functions().size()==3);
+    assert(cross->functions()[0].va==0x1000&&cross->functions()[1].va==0x1100
+        &&cross->functions()[2].va==0x2000);
+    segment(64,offset,0x1100,1); // overlapping executable ranges
+    assert(!Code::parse(image));
+}
+
+// Reference the previous sort/unique implementation on the complete images.
+// Compare all bodies as well as boundaries, not just the selected features.
+static void check_executable_inventory(const std::vector<std::byte>& image,
+    const home_layout::features::Code& code) {
+    const auto segments=nhk::elf::parse_program_segments(image);
+    assert(segments);
+    std::vector<nhk::elf::ProgramSegment> ranges;
+    for(const auto& p:*segments)
+        if(p.type==nhk::elf::kProgramTypeLoad && (p.flags&1))ranges.push_back(p);
+    std::sort(ranges.begin(),ranges.end(),[](auto a,auto b){return a.vaddr<b.vaddr;});
+    std::vector<uint32_t> entries;
+    for(const auto& r:ranges) {
+        entries.push_back(r.vaddr);
+        for(size_t i=0;i<r.filesz;i+=4) {
+            const uint32_t va=r.vaddr+i;
+            const auto* p=image.data()+r.offset+i;
+            const auto w=nhk::load_le32(p);
+            if(i+4<r.filesz&&w==0xa9bf79fdu&&nhk::load_le32(p+4)==0xaa0f03fdu)
+                entries.push_back(va);
+            uint32_t callee=0;
+            if(home_dynamic::target(w,va,callee)&&std::any_of(ranges.begin(),ranges.end(),
+                [&](auto s){return callee>=s.vaddr&&uint64_t(callee)+4<=s.vaddr+s.filesz;}))
+                entries.push_back(callee);
+        }
+    }
+    std::sort(entries.begin(),entries.end());
+    entries.erase(std::unique(entries.begin(),entries.end()),entries.end());
+    assert(entries.size()==code.functions().size());
+    size_t i=0;
+    for(const auto& r:ranges) {
+        const auto end=r.vaddr+r.filesz;
+        while(i<entries.size() && entries[i]<end) {
+            const auto& f=code.functions()[i];
+            assert(f.va==entries[i] && f.va>=r.vaddr);
+            const auto next=i+1<entries.size()?std::min<uint64_t>(end,entries[i+1]):end;
+            assert(f.words.size()*4==next-f.va);
+            assert(!std::memcmp(f.words.data(),image.data()+r.offset+(f.va-r.vaddr),next-f.va));
+            ++i;
+        }
+    }
+    assert(i==entries.size());
+}
+
+static void check_layout_inventory() {
+    const std::string apk="/data/app/dir with blanks/base.apk", lib="/system/lib64/libapp.so";
+    const std::string row="1000-2000 r-xp 00002000 08:01 532 "+apk+" (deleted)\n";
+    const auto compare=[&](const std::string& text, size_t expected){
+        std::istringstream full(text),fast(text);
+        const auto old=nhk::parse_file_mappings(full);
+        const auto now=home_layout::layout_inventory(fast,apk,lib);
+        const std::vector<nhk::ImageContainer> owners{{apk,0x2000,0x6000},{lib,0,0x5000}};
+        const auto a=nhk::owned_image_mappings(old,owners), b=nhk::owned_image_mappings(now,owners);
+        assert(a.size()==expected&&a.size()==b.size());
+        for(size_t i=0;i<a.size();++i) {
+            assert(a[i].begin==b[i].begin&&a[i].end==b[i].end);
+            assert(a[i].file_offset==b[i].file_offset&&a[i].container_offset==b[i].container_offset);
+            assert(a[i].source_at(a[i].begin,4)==b[i].source_at(b[i].begin,4));
+        }
+    };
+    compare(row,1);
+    compare(row+row,0); // ambiguous executable overlap
+    compare(row+"2000-3000 rwxp 00003000 08:01 532 "+apk,0);
+    compare(row+"2000-3000 r-xp 00003000 08:01 0 "+apk,0);
+    compare(row+"2000-3000 r-xp 00003000 08:01 532 "+apk,1); // coalesced
+    compare(row+"2000-3000 r-xp 00003000 08:01 534 "+apk,2);
+    compare(row+"2000-3000 r-xp 00003000 08:01 534 /prefix"+apk,1);
+    compare(row+"2000-3000 rwxp 00000000 00:00 0 [anon:jit-cache]\n",1);
+    compare(row+"2000-3000 rwxp 00006000 08:01 532 "+apk,1); // sibling image in APK
+    compare(row+"malformed\n3000-4000 r-xp 00001000 08:02 24 "+lib,2);
+    compare(row+std::string(nhk::kMaxFileInventoryLines-1,'\n'),1);
+    compare(row+std::string(nhk::kMaxFileInventoryLines,'\n'),0);
+    compare(row+std::string(nhk::kMaxFileInventoryBytes-row.size()-1,'x'),1);
+    compare(row+std::string(nhk::kMaxFileInventoryBytes-row.size(),'x'),0);
+    std::istringstream bad(row);
+    bad.setstate(std::ios::badbit);
+    assert(home_layout::layout_inventory(bad,apk,lib).empty());
+    std::istringstream same(row),only_dart(row);
+    assert(home_layout::layout_inventory(same,apk,apk).size()==1);
+    assert(home_layout::layout_inventory(only_dart,{},apk).size()==1);
+}
