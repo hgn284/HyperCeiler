@@ -63,12 +63,12 @@ static void check_first_render_safety() {
     for (int failure : {-1, 0, 2, 4}) {
         for (bool clean : {false, true}) {
             std::vector<int> calls;
-            const auto live = home_layout::install_first_order(order, 4,
+            const auto live = home_layout::install_first_order(order, 4, 0,
                 [&](auto part) {
                     assert(part.size() == 2 && part[1] == part[0] + 1);
                     calls.push_back(static_cast<int>(part[0]));
                     return calls.back() != failure;
-                }, [&] { calls.push_back(6); }, [&](auto pair) {
+                }, [&](auto) { calls.push_back(6); }, [&](auto pair) {
                     assert(pair[0] == 2 && pair[1] == 3);
                     calls.push_back(7);
                     return clean;
@@ -84,10 +84,29 @@ static void check_first_render_safety() {
     }
     for (size_t end : {0, 1, 7}) {
         int count = 0;
-        const auto live = home_layout::install_first_order(order, end,
+        const auto live = home_layout::install_first_order(order, end, 0,
             [&](auto part) { ++count; return part.size() == order.size(); },
-            [] { assert(false); }, [](auto) { assert(false); return true; });
+            [](auto) { assert(false); }, [](auto) { assert(false); return true; });
         assert(live == (end == 0) && count == (end == 0));
+    }
+    for (size_t end : {1, 2, 3, 4, 5, 6, 7}) {
+        std::vector<size_t> calls;
+        const bool live = home_layout::install_first_order(order, 2, end,
+            [&](auto part) { calls.push_back(part.front()); return true; },
+            [&](auto pair) { calls.push_back(pair.front()+10); },
+            [](auto) { assert(false); return false; });
+        assert(live == (end == 4));
+        if (live) assert((calls == std::vector<size_t>{0,10,2,12,4}));
+        else assert(calls.empty());
+    }
+    for (size_t workspace : {0, 2}) {
+        std::vector<size_t> published;
+        const bool live = home_layout::install_first_order(order, workspace, 4,
+            [&](auto part) { return !workspace || part.front()!=0; },
+            [&](auto pair) { published.push_back(pair.front()); },
+            [](auto part) { return part.front()==0; });
+        assert(live == !workspace);
+        assert((published == std::vector<size_t>{2}));
     }
     std::cout << "first_render_safety=ok\n";
 }

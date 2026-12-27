@@ -65,10 +65,10 @@ target_sources(HyperCeilerNative PRIVATE targets/home/home_layout_config.cpp
     targets/home/home_layout_dart_arm64.S
     targets/home/home_back_gesture_arm64.S)
 
-# This unit searches the launcher's full executable inventory before the
-# first workspace layout. Keep debug symbols but optimize that cold path.
+# The first workspace layout needs both executable discovery and the
+# runtime mapping checks. Optimize both cold paths and retain debug symbols.
 if(NOT HYPERCEILER_HYOS_BACKEND)
-    set_property(SOURCE targets/home/home_layout_hooks.cpp APPEND PROPERTY
+    set_property(SOURCE targets/home/home_layout_hooks.cpp targets/home/dock_native_hooks.cpp APPEND PROPERTY
         COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
 endif()
 

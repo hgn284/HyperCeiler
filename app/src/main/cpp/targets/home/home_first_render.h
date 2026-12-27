@@ -2,6 +2,7 @@
 #pragma once
 #include <chrono>
 #include <cstddef>
+#include <initializer_list>
 #include <span>
 
 namespace home_layout {
@@ -35,20 +36,28 @@ bool prepare_layout_slot(Slot& slot, const Slot& wanted, bool pending) {
 }
 
 // Caller validates the complete order first. Grid persistence is mandatory.
-// A clean refusal of the optional workspace pair must not suppress unrelated
+// A clean refusal of either optional pair must not suppress unrelated
 // first-frame controls. Never advance past an unsettled installation.
 template<class Ensure, class Publish, class Settled>
 bool install_first_order(std::span<const std::size_t> slots, std::size_t workspace_end,
-                         Ensure ensure, Publish publish, Settled settled) {
-    if (!workspace_end) return ensure(slots);
-    if (workspace_end < 2 || workspace_end > slots.size()) return false;
-    const auto prefix = workspace_end - 2;
+                         std::size_t dock_end, Ensure ensure, Publish publish, Settled settled) {
+    if (!workspace_end && !dock_end) return ensure(slots);
+    const auto first_end = workspace_end ? workspace_end : dock_end;
+    if (first_end < 2 || first_end > slots.size() || dock_end > slots.size()) return false;
+    if (workspace_end && dock_end && (dock_end < 2 || dock_end - 2 != workspace_end)) return false;
+    const auto prefix = first_end - 2;
     if (prefix && !ensure(slots.first(prefix))) return false;
-    const auto pair = slots.subspan(prefix, 2);
-    const bool ready = ensure(pair);
-    if (ready) publish();
-    else if (!settled(pair)) return false;
-    const auto remaining = slots.subspan(workspace_end);
+    bool ready = true;
+    for (const auto end : {workspace_end,dock_end}) {
+        if (!end) continue;
+        const auto pair = slots.subspan(end - 2, 2);
+        if (ensure(pair)) publish(pair);
+        else {
+            if (!settled(pair)) return false;
+            ready = false;
+        }
+    }
+    const auto remaining = slots.subspan(dock_end ? dock_end : workspace_end);
     const bool rest = remaining.empty() || ensure(remaining);
     return ready && rest;
 }

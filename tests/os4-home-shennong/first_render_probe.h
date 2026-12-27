@@ -2,7 +2,38 @@
 #pragma once
 #include "home_feature_code.h"
 #include "home_layout_inventory.h"
+#include "nativehook/memory_read.h"
 #include <cassert>
+
+static void check_read_regions() {
+    const std::string a=" 1000-2000\tr-xp 0000a000 08:02 17 /space between words\n";
+    const std::string b="2000-3000 rw-s 0000b000 08:02 17 /second (deleted)\n";
+    const std::string tail="3000-5000 ---p 0 00:00 0\n";
+    const std::vector<nhk::ReadRegion> expected{
+        {0x1000,0x2000,0xa000,17,8,2,"r-xp"}, {0x2000,0x3000,0xb000,17,8,2,"rw-s"}};
+    std::vector<nhk::ReadRegion> out;
+    assert(nhk::ParseReadableRanges(a+b+tail,0x1ff8,16,out) && out==expected);
+    const auto reject=[&](const std::string& text,uintptr_t address=0x1ff8,size_t size=16) {
+        assert(!nhk::ParseReadableRanges(text,address,size,out));
+        assert(out==expected); // Never expose a partial or invalid range.
+    };
+    reject(a+b+tail,0x2fff,2);
+    reject(a+b+tail,0x1ff8,0);
+    reject(a+b+tail,UINTPTR_MAX-1,4);
+    reject(a+tail);
+    reject(a+b.substr(0,b.size()-1));
+    reject(a+b+"\n");
+    reject(a+b+std::string(1,'\0')+tail);
+    reject(a+b+a);
+    for (const auto* suffix : {"3000-4000 r--p 0 00:00\n", "3000-4000 r--p 0 00:00 0q\n",
+                               "3000-4000 r--p 0 100000000:0 0\n", "3000-4000 rwxp! 0 0:0 0\n",
+                               "3000-4000 r--p 0g 0:0 0\n", "3000-3000 r--p 0 0:0 0\n"}) {
+        reject(a+b+suffix);
+    }
+    reject("1000-2000 r-xp ffffffffffffffff 08:02 17\n"+b);
+    assert(nhk::ParseReadableRanges(a+b+tail,0x1000,4096,out));
+    assert(out.size()==1 && out.front()==expected.front());
+}
 
 static void check_boundary_budgets() {
     using home_layout::features::Code;
@@ -86,6 +117,7 @@ static void check_executable_inventory(const std::vector<std::byte>& image,
 static void check_layout_inventory() {
     const std::string apk="/data/app/dir with blanks/base.apk", lib="/system/lib64/libapp.so";
     const std::string row="1000-2000 r-xp 00002000 08:01 532 "+apk+" (deleted)\n";
+    constexpr size_t block=home_layout::kLayoutInventoryBlockBytes;
     const auto compare=[&](const std::string& text, size_t expected){
         std::istringstream full(text),fast(text);
         const auto old=nhk::parse_file_mappings(full);
@@ -99,7 +131,23 @@ static void check_layout_inventory() {
             assert(a[i].source_at(a[i].begin,4)==b[i].source_at(b[i].begin,4));
         }
     };
+    compare("",0);
     compare(row,1);
+    // Shift the block boundary through every character, including the slash,
+    // deletion marker, and newline. Also test an exact-block EOF in both forms.
+    for(size_t split=0;split<=row.size();++split) {
+        auto text=std::string(block-split-1,'x')+"\n"+row;
+        compare(text,1);
+        text.pop_back();
+        compare(text,1);
+    }
+    compare(std::string(2*block+17,' ')+row,1);
+    compare(row+std::string(block-row.size()-1,'x')+"\n"+row,0);
+    const auto prefix=row+std::string(block-row.size()-row.size()+6,'x')+"\n";
+    compare(prefix+"2000-3000 rwxp 00003000 08:01 532 "+apk+" (deleted)\n",0);
+    compare(prefix+"2000-3000 rwxp 00003000 08:01 532 "+apk+" (deleted).bak\n",1);
+    compare(prefix+"2000-3000 rwxp 00003000 08:01 532 "+apk+" (deleted) (deleted)\n",1);
+    compare(prefix+"2000-3000 r-xp 00003000 08:01 534 "+apk+"\n"+row,0);
     compare(row+row,0); // ambiguous executable overlap
     compare(row+"2000-3000 rwxp 00003000 08:01 532 "+apk,0);
     compare(row+"2000-3000 r-xp 00003000 08:01 0 "+apk,0);
@@ -111,11 +159,30 @@ static void check_layout_inventory() {
     compare(row+"malformed\n3000-4000 r-xp 00001000 08:02 24 "+lib,2);
     compare(row+std::string(nhk::kMaxFileInventoryLines-1,'\n'),1);
     compare(row+std::string(nhk::kMaxFileInventoryLines,'\n'),0);
+    compare(row+std::string(nhk::kMaxFileInventoryLines-1,'\n')+"x",0);
     compare(row+std::string(nhk::kMaxFileInventoryBytes-row.size()-1,'x'),1);
     compare(row+std::string(nhk::kMaxFileInventoryBytes-row.size(),'x'),0);
+    compare(row+std::string(nhk::kMaxFileInventoryBytes-row.size()-1,'x')+"\n",1);
+    compare(row+std::string(nhk::kMaxFileInventoryBytes-row.size(),'x')+"\n",0);
+    // A failure after a complete valid block must not publish its prefix.
+    struct FailingBuffer final : std::stringbuf {
+        using std::stringbuf::stringbuf;
+        bool first=true;
+        std::streamsize xsgetn(char* out,std::streamsize n) override {
+            if(!first)throw std::ios_base::failure("read interrupted");
+            first=false;
+            return std::stringbuf::xsgetn(out,n);
+        }
+    } broken(row+std::string(block-row.size()-1,'x')+"\n");
+    std::istream interrupted(&broken);
+    assert(home_layout::layout_inventory(interrupted,apk,lib).empty());
+    assert(interrupted.bad());
     std::istringstream bad(row);
     bad.setstate(std::ios::badbit);
     assert(home_layout::layout_inventory(bad,apk,lib).empty());
+    std::istringstream failed(row);
+    failed.setstate(std::ios::failbit);
+    assert(home_layout::layout_inventory(failed,apk,lib).empty());
     std::istringstream same(row),only_dart(row);
     assert(home_layout::layout_inventory(same,apk,apk).size()==1);
     assert(home_layout::layout_inventory(only_dart,{},apk).size()==1);

@@ -322,6 +322,7 @@ int main(int argc, char** argv) {
     check_executable_inventory(image,code);
     check_boundary_budgets();
     check_layout_inventory();
+    check_read_regions();
     std::cout << "first-render inventory equivalence and rejection guards passed\n";
     std::cout << "functions=" << code.functions().size() << '\n';
     const auto icon = icon_feature(code);

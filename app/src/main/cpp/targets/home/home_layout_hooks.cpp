@@ -5723,6 +5723,14 @@ static size_t publish_knob_range(size_t first, size_t last, bool folder_ready, b
     return live;
 }
 
+static bool publish_dock_position() {
+    const bool ready=nhk::slot_ready(g_slots[kDockPositionSlotBase])
+        &&nhk::slot_ready(g_slots[kDockPositionSlotBase+1]);
+    __atomic_store_n(&hc_dock_position_enabled,uint32_t(ready
+        &&g_dock_horizontal_delta.load(std::memory_order_acquire)!=0),__ATOMIC_RELEASE);
+    return ready;
+}
+
 size_t publish_hooks() {
     const bool infinite_ready=nhk::slot_ready(g_slots[kInfiniteSlotBase])&&nhk::slot_ready(g_slots[kInfiniteSlotBase+1])
         &&hc_infinite_originals[0]&&hc_infinite_originals[1]
@@ -5733,10 +5741,7 @@ size_t publish_hooks() {
     // A spring already authorized by its release completes that same snapshot.
     // Cold disabled features have no slots; unrelated spring callers bypass C.
     __atomic_store_n(&hc_infinite_enabled,uint8_t(infinite_ready),__ATOMIC_RELEASE);
-    const bool position_ready=nhk::slot_ready(g_slots[kDockPositionSlotBase])
-        &&nhk::slot_ready(g_slots[kDockPositionSlotBase+1]);
-    __atomic_store_n(&hc_dock_position_enabled,uint32_t(position_ready
-        &&g_dock_horizontal_delta.load(std::memory_order_acquire)!=0),__ATOMIC_RELEASE);
+    (void)publish_dock_position();
     publish_dock_title_model();
     __atomic_store_n(&hc_dart_columns_ready,
         nhk::slot_ready(g_slots[kDartColumnsSlot])&&nhk::slot_ready(g_slots[kGridPersistSlot])
@@ -8498,6 +8503,15 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
         order.push_back(kKnobHookSlotBase+3);
         workspace_end=order.size();
     }
+    // Dock icon positions are also cached at first layout. The independent
+    // two-arm path must be ready before optional folder/title decorations.
+    size_t dock_end=0;
+    if(g_dock_horizontal_delta.load(std::memory_order_acquire)!=0
+        &&g_slots[kDockPositionSlotBase].address&&g_slots[kDockPositionSlotBase+1].address){
+        order.push_back(kDockPositionSlotBase);
+        order.push_back(kDockPositionSlotBase+1);
+        dock_end=order.size();
+    }
     for(size_t i:{kKnobHookSlotBase+6,kKnobHookSlotBase+7,kIndicatorDotSlot})
         if(g_slots[i].address)order.push_back(i);
     // Only requested scale families need installation before dimensions cache.
@@ -8516,7 +8530,7 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
     if(config.object_scales[2].enabled)
         for(size_t i=kWidgetScaleSlot;i<kWidgetScaleSlot+kWidgetScaleSlotCount;++i)
             if(g_slots[i].address)order.push_back(i);
-    for(size_t i=kDockPositionSlotBase;i<kDockPositionSlotBase+2;++i)
+    if(!dock_end)for(size_t i=kDockPositionSlotBase;i<kDockPositionSlotBase+2;++i)
         if(g_slots[i].address)order.push_back(i);
     if(g_slots[kTitleCustomSlot].address)order.push_back(kTitleCustomSlot);
     if(g_slots[kCustomTitleDrawerSlot].address)order.push_back(kCustomTitleDrawerSlot);
@@ -8526,15 +8540,20 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
     const bool order_valid=nhk::valid_slot_order(g_slots,order);
     auto install_first_render=[&] {
         if(!order_valid)return false;
-        return home_layout::install_first_order(order,workspace_end,
+        return home_layout::install_first_order(order,workspace_end,dock_end,
             [](std::span<const size_t> part){return nhk::ensure_slots_live(g_slots,slot_host(),part);},
-            []{
-            for(size_t i=2;i<=3;++i)
-                g_knobs[i].hook_armed=nhk::slot_ready(g_slots[kKnobHookSlotBase+i]);
-            // No gesture startup, indicator publication or unrelated locks here.
-            (void)publish_knob_range(2,4,false,false);
-            __android_log_print(ANDROID_LOG_INFO,kTag,"first-render workspace pair ready=%d",
-                int(g_knobs[2].hook_armed&&g_knobs[3].hook_armed));
+            [](std::span<const size_t> pair){
+                if(pair.front()==kDockPositionSlotBase){
+                    const bool ready=publish_dock_position();
+                    __android_log_print(ANDROID_LOG_INFO,kTag,"first-render dock pair ready=%d",ready);
+                    return;
+                }
+                for(size_t i=2;i<=3;++i)
+                    g_knobs[i].hook_armed=nhk::slot_ready(g_slots[kKnobHookSlotBase+i]);
+                // No gesture startup, indicator publication or unrelated locks here.
+                (void)publish_knob_range(2,4,false,false);
+                __android_log_print(ANDROID_LOG_INFO,kTag,"first-render workspace pair ready=%d",
+                    int(g_knobs[2].hook_armed&&g_knobs[3].hook_armed));
             }, [](std::span<const size_t> pair){
                 for(auto i:pair) {
                     const auto& slot=g_slots[i];
@@ -8545,7 +8564,7 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
     };
 #ifdef HYPERCEILER_DOCK_NATIVE_MOTION
     const bool guard_ready=order.empty()||home_madvise_prepare_first_render(
-        worker&&workspace_requested&&!home_layout_engine::InLoaderCallback());
+        worker&&(workspace_requested||dock_end)&&!home_layout_engine::InLoaderCallback());
     const bool installed=guard_ready&&!order.empty()&&install_first_render();
     __android_log_print(ANDROID_LOG_INFO,kTag,"first-render bank slots=%zu valid=%d guard=%d installed=%d",order.size(),order_valid,guard_ready,installed);
 #else
