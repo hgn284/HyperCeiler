@@ -46,6 +46,11 @@ public class SeekBar {
     public boolean enabled=true, pressed;
     public float density=523f/160;
     public int invalidations;
+    private int low=20, high=20;
+    public int getMinHeight(){return low;}
+    public int getMaxHeight(){return high;}
+    public void setMaxHeight(int px){high=px;}
+    public void setMinHeight(int px){low=px;}
     public boolean fail;
     public SeekBar getResources(){return this;}
     public SeekBar getDisplayMetrics(){return this;}
@@ -243,17 +248,21 @@ public class BridgeTest {
         track.pressed=true;assert !height.apply(c,nativeHolder,80);track.pressed=false;
         track.mProgressHeight=30;assert !height.apply(c,nativeHolder,80);track.mProgressHeight=20;
         track.fail=true;assert !height.apply(c,nativeHolder,110);track.fail=false;
+        assert track.getMinHeight()==20 && track.getMaxHeight()==20;
         assert track.mProgressHeight==20 && track.mProgressSeekBarMinHeight==20 && track.mProgressSeekBarMaxHeight==32;
         assert height.apply(c,nativeHolder,80) && height.apply(c,nativeHolder,80);
+        assert track.getMinHeight()==26 && track.getMaxHeight()==26;
         assert track.mProgressHeight==26 && track.mProgressSeekBarMinHeight==26 && track.mProgressSeekBarMaxHeight==32;
         assert track.invalidations==1 && track.writes==0 && track.listener==null;
+        track.setMaxHeight(20);
+        assert height.apply(c,nativeHolder,80) && track.getMaxHeight()==26 && track.invalidations==2;
         var newHolder=new MiuiMediaViewHolder();
         c.attach(newHolder);
         assert !height.apply(c,nativeHolder,80);
         assert height.apply(c,newHolder,110);
         assert newHolder.seekBar.mProgressHeight==36 && newHolder.seekBar.mProgressSeekBarMaxHeight==36;
         c.detach();assert !height.apply(c,newHolder,80);
-        System.out.println("PASS native track units, density, attach, stale, press, rollback, repeat, maximum");
+        System.out.println("PASS native track shader and primary bounds, density, attach, stale, press, rollback, repeat, maximum");
         var b=MediaRenderBridge.probe(c.getClass(),BridgeTest::resolve);
         assert b!=null && MediaRenderBridge.probe(String.class,BridgeTest::resolve)==null;
         c.attach(h);b.attached(c,h);assert create==0;

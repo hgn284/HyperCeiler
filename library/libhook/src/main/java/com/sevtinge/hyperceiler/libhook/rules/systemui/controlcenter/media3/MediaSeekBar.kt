@@ -202,7 +202,8 @@ object MediaSeekBar : BaseHook() {
         if (track != null && hookMethod(track.attach, object : IMethodHook {
             override fun after(param: HookParam) {
                 if (!param.hasThrowable && !param.isSkipped) {
-                    track.apply(param.thisObject, param.args[0], ncProgressThickness)
+                    val applied = track.apply(param.thisObject, param.args[0], ncProgressThickness)
+                    XposedLog.d(TAG, lpparam.packageName, "MIUI notification track height applied=$applied")
                 }
             }
         }) != null) return

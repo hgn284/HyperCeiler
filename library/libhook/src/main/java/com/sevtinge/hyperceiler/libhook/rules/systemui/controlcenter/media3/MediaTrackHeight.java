@@ -60,17 +60,24 @@ final class MediaTrackHeight {
             int oldMin = minimum.getInt(bar), oldMax = maximum.getInt(bar), oldHeight = current.getInt(bar);
             if (oldMin <= 0 || oldMax < oldMin || oldHeight != oldMin) return false;
             int target = pixels(value, bar.getResources().getDisplayMetrics().density);
-            if (target == oldMin) return true;
+            // drawPrimaryMode reads getMaxHeight(), while drawHighEndMode reads mProgressHeight.
+            // The widget's own constructor initializes both inherited bounds to its resting height.
+            int low = bar.getMinHeight(), high = bar.getMaxHeight();
+            if (target == oldMin && low == target && high == target) return true;
             try {
                 if (target > oldMax) maximum.setInt(bar, target);
                 minimum.setInt(bar, target);
                 current.setInt(bar, target);
+                bar.setMinHeight(target);
+                bar.setMaxHeight(target);
                 bar.invalidate();
                 return true;
             } catch (IllegalAccessException | RuntimeException error) {
                 if (current.getInt(bar) != oldHeight) current.setInt(bar, oldHeight);
                 if (minimum.getInt(bar) != oldMin) minimum.setInt(bar, oldMin);
                 if (maximum.getInt(bar) != oldMax) maximum.setInt(bar, oldMax);
+                if (bar.getMinHeight() != low) bar.setMinHeight(low);
+                if (bar.getMaxHeight() != high) bar.setMaxHeight(high);
                 return false;
             }
         } catch (IllegalAccessException | RuntimeException | LinkageError unsupported) {
