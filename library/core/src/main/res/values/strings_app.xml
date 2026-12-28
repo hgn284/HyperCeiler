@@ -699,6 +699,7 @@
     <string name="system_ui_statusbar_music_title">Focus lyrics</string>
     <string name="system_ui_status_bar_double_tap_to_sleep">Double-tap status bar to sleep</string>
     <string name="system_ui_statusbar_iconmanage_mobile_network_title">Double row signal bar</string>
+    <string name="system_ui_mobile_signal_override">The selected mobile signal display rule takes priority. Your previous choice is retained.</string>
     <string name="system_ui_statusbar_iconmanage_nosupport_mobile_network">This feature is disabled because the mobile network signal card icon is currently hidden</string>
     <string name="system_ui_statusbar_iconmanage_mobile_network_icon_theme">Icon themes</string>
     <string name="system_ui_statusbar_iconmanage_mobile_network_icon_theme_classic">Classic</string>
