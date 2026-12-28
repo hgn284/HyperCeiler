@@ -53,9 +53,23 @@ public class BlurUtils {
     }
 
     public BlurUtils(View view, String key) {
+        this(view, key, true);
+    }
+
+    private BlurUtils(View view, String key, boolean listen) {
         mContext = view.getContext();
         setKey(mContext, key);
-        if (isEnable) setBlurView(view);
+        if (listen && isEnable) setBlurView(view);
+    }
+
+    /** Build a single frame for a panel whose host owns the attach listener. */
+    public static Drawable createPanelBackground(View panel, String key) {
+        BlurUtils style = new BlurUtils(panel, key, false);
+        if (!style.isEnable) return null;
+        Object root = style.isBlurEnable ? Methods.callMethod(panel, "getViewRootImpl") : null;
+        if (style.isBlurEnable && root == null) return null;
+        return style.createBackgroundDrawable(root, style.isBlurEnable, style.mColor,
+            style.mCornerRadius, style.mBlurRadius);
     }
 
     public void setBlurView(View view) {

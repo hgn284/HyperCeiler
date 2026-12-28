@@ -62,6 +62,12 @@ public class PrefsBridge {
     BASE+'rules.various.system.CollapseMiuiTitle': 'public class CollapseMiuiTitle {}',
     BASE+'rules.various.system.MiuiAppNoOverScroll': 'public class MiuiAppNoOverScroll {}',
     BASE+'utils.api.DisplayUtils': 'public class DisplayUtils {public static int dp2px(int dp){return dp*3;}}',
+    BASE+'rules.various.dialog.DialogPanelBackground': """
+class DialogPanelBackground {
+    DialogPanelBackground(String key){}
+    void bind(android.view.View v){}
+}
+""",
     BASE+'utils.hookapi.blur.BlurUtils': 'public class BlurUtils {public BlurUtils(Object... args){}}',
     HOOK+'common.HookParam': 'public record HookParam(Object getThisObject) {}',
     HOOK+'java.IMethodHook': """
