@@ -227,16 +227,17 @@ public class SubPickerActivity extends AppCompatActivity
         try {
             View view = LayoutInflater.from(this).inflate(R.layout.edit_dialog, null);
             EditText input = view.findViewById(R.id.title);
-            input.setText(data.label);
+            // Keep the installed label as the reset value across repeated edits.
+            String currentLabel = mAppListAdapter.getDisplayLabel(data);
+            input.setText(currentLabel);
 
             new AlertDialog.Builder(this)
                 .setTitle(R.string.edit)
                 .setView(view)
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> {
                     String userInput = input.getText().toString().trim();
-                    if (!userInput.isEmpty()) {
+                    if (!userInput.isEmpty() && !userInput.equals(currentLabel)) {
                         mAppListAdapter.editCallback(data.label, data.packageName, userInput);
-                        data.label = userInput;
                     }
                     dialog.dismiss();
                 })
@@ -409,6 +410,11 @@ public class SubPickerActivity extends AppCompatActivity
         for (AppData appData : mOriginalAppDataList) {
             if (appData.label != null && appData.label.toLowerCase().contains(searchTerm)) {
                 filteredList.add(appData);
+            } else if (mModeSelection == INPUT_MODE) {
+                String displayLabel = mAppListAdapter.getDisplayLabel(appData);
+                if (displayLabel != null && displayLabel.toLowerCase().contains(searchTerm)) {
+                    filteredList.add(appData);
+                }
             }
         }
 

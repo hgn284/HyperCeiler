@@ -166,6 +166,14 @@ public class AppDataAdapter extends CardGroupAdapter<AppViewHolder> {
         notifyItemChanged(position);
     }
 
+    public String getDisplayLabel(AppData app) {
+        if (mMode == SubPickerActivity.INPUT_MODE && mEditManager != null) {
+            String edit = mEditManager.getEdit(app.packageName);
+            if (!edit.isEmpty()) return edit;
+        }
+        return app.label;
+    }
+
     public void editCallback(String label, String packageName, String edit) {
         if (mEditManager != null) {
             mEditManager.editCallback(label, packageName, edit);
@@ -244,12 +252,7 @@ public class AppDataAdapter extends CardGroupAdapter<AppViewHolder> {
         }
 
         private void updateAppName(AppData appInfo) {
-            if (mMode == SubPickerActivity.INPUT_MODE && mEditManager != null) {
-                String editText = mEditManager.getEdit(appInfo.packageName);
-                mAppName.setText(!editText.isEmpty() ? editText : appInfo.label);
-            } else {
-                mAppName.setText(appInfo.label);
-            }
+            mAppName.setText(getDisplayLabel(appInfo));
         }
 
         /**
