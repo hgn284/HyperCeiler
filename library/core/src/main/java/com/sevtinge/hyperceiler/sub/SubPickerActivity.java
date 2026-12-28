@@ -27,6 +27,7 @@ import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.InputFilter;
 import android.view.ActionMode;
 import android.view.LayoutInflater;
 import android.view.Menu;
@@ -48,6 +49,7 @@ import com.sevtinge.hyperceiler.common.utils.PermissionUtils;
 import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
 import com.sevtinge.hyperceiler.core.R;
 import com.sevtinge.hyperceiler.libhook.utils.api.BitmapUtils;
+import com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper;
 import com.sevtinge.hyperceiler.model.adapter.AppDataAdapter;
 import com.sevtinge.hyperceiler.model.data.AppData;
 import com.sevtinge.hyperceiler.model.data.AppDataManager;
@@ -230,6 +232,15 @@ public class SubPickerActivity extends AppCompatActivity
             // Keep the installed label as the reset value across repeated edits.
             String currentLabel = mAppListAdapter.getDisplayLabel(data);
             input.setText(currentLabel);
+            // Apply the OS4 packet limit only after prefill. Confirming an old long
+            // label without editing must not shorten the saved value.
+            if ("prefs_key_home_title_title_icontitlecustomization".equals(mKey)
+                && DeviceHelper.System.isHyperOSVersion(4f)) {
+                InputFilter[] current = input.getFilters();
+                InputFilter[] filters = java.util.Arrays.copyOf(current, current.length + 1);
+                filters[current.length] = new InputFilter.LengthFilter(512);
+                input.setFilters(filters);
+            }
 
             new AlertDialog.Builder(this)
                 .setTitle(R.string.edit)

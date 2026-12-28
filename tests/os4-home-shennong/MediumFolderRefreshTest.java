@@ -150,6 +150,42 @@ public final class MediumFolderRefreshTest {
         System.out.println("PASS 168 HCL4 snapshots with exact icon percentages and legacy fallback");
     }
 
+    private static void checkStoredTitles() {
+        String key = "prefs_key_home_title_title_icontitlecustomization";
+        String title = "文".repeat(510) + "🏠";
+        String valid = "org.example฿" + title + "฿abcde";
+        String oversized = "org.long฿" + "X".repeat(1024) + "฿abcde";
+        var many = new java.util.HashSet<String>();
+        for (int i = 0; i < 1025; ++i) many.add("org.p" + i + "฿title฿abcde");
+        var large = new java.util.HashSet<String>();
+        for (int i = 0; i < 260; ++i) large.add("org.p" + i + "฿" + title + "฿abcde");
+        var mixed = java.util.Set.of(valid, oversized);
+        for (var records : java.util.List.of(mixed, many, large)) {
+            try {
+                HomeLayoutPrefsSnapshot.encodeTitleRecords(records);
+                throw new AssertionError("Oversized packet accepted by strict encoder");
+            } catch (IllegalArgumentException expected) { }
+            for (boolean enabled : new boolean[]{false, true}) {
+                var prefs = Map.of(key, records, key + "_onoff", enabled,
+                    "prefs_key_home_layout_icon_scale_enable", true, "prefs_key_home_layout_icon_scale", 103);
+                try (var cursor = HomeLayoutPrefsSnapshot.cursorValues(prefs)) {
+                    var read = HomeLayoutNativeEndpointOS4.readLocalSnapshot(null, cursor);
+                    if (read == null || read.layout().iconScalePercent() != 103)
+                        throw new AssertionError("Stored title disabled unrelated settings");
+                    var names = read.layout().customTitles();
+                    if (enabled && records == mixed) {
+                        if (!Arrays.deepEquals(names, new String[][]{{"org.example", title}}))
+                            throw new AssertionError("Valid sibling lost");
+                    } else if (names.length != 0) throw new AssertionError("Unexpected title override");
+                }
+            }
+        }
+        try (var cursor = HomeLayoutPrefsSnapshot.cursorValues(Map.of(key, java.util.Set.of(3)))) {
+            if (cursor != null) throw new AssertionError("Wrong title record type accepted");
+        }
+        System.out.println("PASS title limits, valid sibling, disabled, strict encoder and malformed types");
+    }
+
     private static void checkGridPreferences() {
         String prefix = "prefs_key_home_layout_unlock_grids_";
         for (boolean enabled : new boolean[]{false, true}) {
@@ -177,6 +213,7 @@ public final class MediumFolderRefreshTest {
     }
 
     public static void main(String[] args) throws Exception {
+        checkStoredTitles();
         checkGridPreferences();
         checkCompanionRoutes();
         checkIconScale();

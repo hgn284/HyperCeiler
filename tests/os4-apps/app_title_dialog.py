@@ -36,7 +36,10 @@ public class AppDataAdapter {
     clp='''import java.util.*;
 import com.sevtinge.hyperceiler.model.data.*;
 import com.sevtinge.hyperceiler.common.log.AndroidLog;
+import android.text.InputFilter;
+import com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper;
 public class SubPickerActivity {
+    String mKey=Trial.KEY;
     static final String TAG="AppPicker";
     static final int INPUT_MODE=3,CALLBACK_MODE=2,LAUNCHER_PICK_MODE=7;
     int mModeSelection=INPUT_MODE;
@@ -52,6 +55,20 @@ public class SubPickerActivity {
         clp+=method(picker,sig)
     return {'AppDataAdapter':cls+'}', 'SubPickerActivity':clp+'}'}
 STUBS={
+'InputFilter':'''package android.text;
+public interface InputFilter {
+    class LengthFilter implements InputFilter {
+        public final int limit;
+        public LengthFilter(int value) {limit=value;}
+    }
+}''',
+'DeviceHelper':'''package com.sevtinge.hyperceiler.libhook.utils.api;
+public class DeviceHelper {
+    public static class System {
+        public static boolean os4 = true;
+        public static boolean isHyperOSVersion(float v) {return os4 && v==4f;}
+    }
+}''',
 'Drawable':'package android.graphics.drawable; public class Drawable {}',
 'TextView':'package android.widget; public class TextView {public String text;public void setText(String s){text=s;} public String getText(){return text;}}',
 'R':'package android; public class R {public static class string {public static final int ok=1,cancel=0;}}',
@@ -72,7 +89,19 @@ public class PrefsBridge {
     }
 }''',
 'Fixture':'''class View {EditText input=new EditText();EditText findViewById(int id){Trial.test(id==1);return input;}}
-class EditText extends android.widget.TextView {}
+class EditText extends android.widget.TextView {
+    android.text.InputFilter[] filters={new android.text.InputFilter(){}};
+    android.text.InputFilter[] getFilters(){return filters;}
+    void setFilters(android.text.InputFilter[] v){Trial.test(v[0]==filters[0]);filters=v;}
+    @Override public void setText(String s) {
+        for(var filter:filters) if(filter instanceof android.text.InputFilter.LengthFilter f && s.length()>f.limit) {
+            int end=f.limit;
+            if(end>0 && Character.isHighSurrogate(s.charAt(end-1))) --end;
+            s=s.substring(0,end);
+        }
+        super.setText(s);
+    }
+}
 class R {static class id {static int title=1;}static class layout{static int edit_dialog=2;}static class string{static int edit=3;}}
 class LayoutInflater {
     static LayoutInflater from(SubPickerActivity who){return new LayoutInflater();}
@@ -148,6 +177,24 @@ public class Trial {
         test(screen.mAppListAdapter.mAppName.getText().equals("Original"));
         edit(screen,"Original",null,1);test(writes==3);
         test(data.equals(Set.of(SIBLING)));
+        String bound="文".repeat(510)+"🏠";
+        edit(screen,"Original",bound+"Z",1);
+        test(title().equals(bound));
+        String legacy="x".repeat(1100);
+        com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.os4=false;
+        edit(screen,bound,legacy,1);
+        test(title().equals(legacy));
+        com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.os4=true;
+        int oldWrites=writes;
+        edit(screen,legacy,null,1);
+        test(writes==oldWrites && title().equals(legacy));
+        edit(screen,legacy,"a".repeat(511)+"🏠",1);
+        test(title().equals("a".repeat(511)));
+        screen.mKey="other";
+        screen.show();
+        test(AlertDialog.current.view.input.getFilters().length==1);
+        AlertDialog.current.no.click(new AlertDialog(),0);
+        System.out.println("PASS OS4 title length, UTF-16 pair, old records, prefill and other editors");
         System.out.println("PASS actual dialog callbacks and prefill, trims, cancel, same-page repeat, reopen, searches and reset");
     }
 }'''

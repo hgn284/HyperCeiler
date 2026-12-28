@@ -171,7 +171,7 @@ public final class HomeLayoutPrefsSnapshot {
                     }
                     case "stringset" -> {
                         if (!(value instanceof java.util.Set<?> records)) return null;
-                        row.add(encodeTitleRecords(records));
+                        row.add(storedTitlePacket(records));
                     }
                     case "text" -> {
                         if (!(value instanceof String)) return null;
@@ -266,6 +266,23 @@ public final class HomeLayoutPrefsSnapshot {
             }
             return result;
         } catch (RuntimeException unavailable) { return null; }
+    }
+
+    // Older editors accepted arbitrary pasted text. Keep the wire format strict, but
+    // isolate an oversized optional name from unrelated launcher settings.
+    private static String storedTitlePacket(java.util.Set<?> records) {
+        if (records.size() > 1024) return null;
+        java.util.Set<String> bounded = new java.util.HashSet<>();
+        for (Object record : records) {
+            if (!(record instanceof String text)) throw new IllegalArgumentException("invalid title record");
+            if (text.length() <= 1024) bounded.add(text);
+        }
+        try {
+            return encodeTitleRecords(bounded);
+        } catch (IllegalArgumentException tooLarge) {
+            // Do not select an arbitrary subset if the complete packet exceeds the limit.
+            return null;
+        }
     }
 
     /** Length framing preserves Unicode, newlines and the existing UI's record format. */
