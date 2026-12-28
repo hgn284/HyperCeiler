@@ -1,7 +1,14 @@
 package android.graphics
 class Canvas
 class Paint(var textSize: Float)
-class Typeface { companion object { val DEFAULT_BOLD = Typeface() } }
+class Typeface(val family: String = "default", val weight: Int = 400, val isItalic: Boolean = false) {
+    val isBold get() = weight >= 600
+    companion object {
+        val DEFAULT_BOLD = Typeface(weight = 700)
+        fun create(base: Typeface?, weight: Int, italic: Boolean) =
+            Typeface(base?.family ?: "default", weight, italic)
+    }
+}
 
 package android.util
 object TypedValue { const val COMPLEX_UNIT_DIP = 1; const val COMPLEX_UNIT_PX = 0 }
@@ -29,7 +36,17 @@ class TextView : View() {
     val resources = this
     val displayMetrics = this
     var density = 3f
+    var fontWrites = 0
     var typeface: Typeface? = null
+        set(value) { field = value; fontWrites++ }
+    var lineSpacingExtra = 0f
+    var lineSpacingMultiplier = 1f
+    var spacingWrites = 0
+    fun setLineSpacing(extra: Float, multiplier: Float) {
+        lineSpacingExtra = extra
+        lineSpacingMultiplier = multiplier
+        spacingWrites++
+    }
     var paddingTop = 0
     var paddingStart = 0
     var paddingBottom = 0

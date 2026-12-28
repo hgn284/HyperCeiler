@@ -7,6 +7,7 @@ import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.battery.Battery
 import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.clock.ClockSlotsOS4
 import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.clock.ClockLineAlignment
 import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.clock.ClockTextSizeOverride
+import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.clock.ClockTypography
 import io.github.lingqiqi5211.ezhooktool.xposed.dsl.*
 
 private class Hollow {
@@ -254,7 +255,64 @@ private fun testClockLineAlignment() {
     println("PASS clock alignment, unchanged lines, automatic relayout, per-view reset and external updates")
 }
 
+private fun testClockTypography() {
+    val style = ClockTypography()
+    val face = Typeface("theme", 475, true)
+    val clock = TextView().apply { typeface = face }
+    val other = TextView().apply { typeface = Typeface.DEFAULT_BOLD }
+    repeat(60) {
+        style.applyBold(clock, true)
+        style.applyBold(other, it % 2 == 0)
+    }
+    val bold = checkNotNull(clock.typeface)
+    check(bold.isBold && bold.isItalic && bold.family == "theme")
+    check(clock.fontWrites == 2)
+    check(other.typeface === Typeface.DEFAULT_BOLD && other.fontWrites == 1)
+    repeat(60) { style.applyBold(clock, false) }
+    check(clock.typeface === face && clock.fontWrites == 3)
+
+    val inheriting = TextView()
+    style.applyBold(inheriting, true)
+    check(inheriting.typeface?.isBold == true)
+    style.applyBold(inheriting, false)
+    check(inheriting.typeface == null)
+    style.applyBold(clock, true)
+    val changed = Typeface("new")
+    clock.typeface = changed
+    style.applyBold(clock, true)
+    check(clock.typeface?.family == "new")
+    style.applyBold(clock, false)
+    check(clock.typeface === changed)
+    style.applyBold(clock, true)
+    clock.typeface = face
+    style.applyBold(clock, false)
+    check(clock.typeface === face)
+
+    clock.setLineSpacing(4f, 0.8f)
+    repeat(60) {
+        style.applySpacing(clock, 0.8f)
+        style.applySpacing(other, 1f)
+    }
+    check(clock.lineSpacingExtra == 0f && clock.spacingWrites == 2 && other.spacingWrites == 0)
+    style.applySpacing(clock, 1.2f)
+    style.applySpacing(other, 0.7f)
+    check(clock.lineSpacingMultiplier == 1.2f)
+    repeat(60) { style.applySpacing(clock, null) }
+    check(clock.lineSpacingExtra == 4f && clock.lineSpacingMultiplier == 0.8f && clock.spacingWrites == 4)
+    check(other.lineSpacingMultiplier == 0.7f)
+    other.setLineSpacing(2f, 0.7f)
+    style.applySpacing(other, null)
+    check(other.lineSpacingExtra == 2f && other.lineSpacingMultiplier == 0.7f)
+    style.applySpacing(other, 1.1f)
+    other.setLineSpacing(0f, 1.25f)
+    style.applySpacing(other, 0.9f)
+    style.applySpacing(other, null)
+    check(other.lineSpacingExtra == 0f && other.lineSpacingMultiplier == 1.25f)
+    println("PASS clock font family, weight, italic, spacing reset, theme updates and per-view ownership")
+}
+
 fun main() {
+    testClockTypography()
     testClockLineAlignment()
     testClockSizeReset()
     lifecycle.checkDetailLifecycle()

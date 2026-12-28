@@ -20,7 +20,6 @@ package com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.clock
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
@@ -71,6 +70,7 @@ object StatusBarClockNew : BaseHook() {
     private val secondsFrameCallback = SecondsFrameCallback()
     private val clockTextSize = ClockTextSizeOverride()
     private val clockLineAlignment = ClockLineAlignment()
+    private val clockTypography = ClockTypography()
 
     private val updateTimeMethodCache = ConcurrentHashMap<Class<*>, Method>()
     private val clockEntryNameCache = ConcurrentHashMap<Int, String>()
@@ -584,21 +584,13 @@ object StatusBarClockNew : BaseHook() {
             else -> if (nClockVerticalOffset != 12) dp2px((nClockVerticalOffset - 12) * 0.5f) else 0
         }
 
-        if (shouldUseBold) {
-            if (text.typeface?.isBold != true) {
-                text.typeface = Typeface.DEFAULT_BOLD
-            }
-        } else if (text.typeface === Typeface.DEFAULT_BOLD) {
-            text.typeface = Typeface.DEFAULT
-        }
+        clockTypography.applyBold(text, shouldUseBold)
 
         clockTextSize.apply(text, expectedTextSize)
 
         if (name == "clock") clockLineAlignment.apply(text, expectedAlign)
 
-        if (expectedLineSpacingMult != null && Math.abs(text.lineSpacingMultiplier - expectedLineSpacingMult) > 0.005f) {
-            text.setLineSpacing(0f, expectedLineSpacingMult)
-        }
+        if (name == "clock") clockTypography.applySpacing(text, expectedLineSpacingMult)
 
         if (text.paddingStart != left || text.paddingTop != top || text.paddingEnd != right || text.paddingBottom != 0) {
             text.setPaddingRelative(left, top, right, 0)
