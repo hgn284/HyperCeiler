@@ -47,8 +47,8 @@ public final class WeatherNativeEndpointOS4 {
     private volatile Published published;
     private volatile boolean observerActive;
     private volatile boolean dirty;
-    private volatile long lastPkgCheckAtNs;
-    private volatile boolean lastPkgEnabled = true;
+    private record PackageCheck(long at, Boolean enabled, boolean early) { }
+    private volatile PackageCheck lastPackageCheck;
     private long epoch;
     private long revision;
     private long ticket;
@@ -441,27 +441,35 @@ public final class WeatherNativeEndpointOS4 {
     }
 
     private long effectiveDeadline(Published value, int pid, long now) {
-        if (value == null || value.pid() != pid) return 0;
-        if (isLeaseLive(value, now)) return value.deadline();
+        if (value == null || value.pid() != pid || now < value.deadline() - LEASE_NS) return 0;
+        boolean live = isLeaseLive(value, now);
+        if (live && value.deadline() - now > ACTIVE_REFRESH_NS) return value.deadline();
         if (observerActive && !dirty && !retired && value.values() != null
             && now > 0 && now <= Long.MAX_VALUE - LEASE_NS) {
-            if (!isModulePackageEnabled()) {
+            Boolean enabled = modulePackageStatus(live);
+            if (Boolean.FALSE.equals(enabled)) {
                 synchronized (lock) {
                     if (published == value) invalidateLocked();
                 }
                 return 0;
             }
+            // Cover just the next regular client poll plus its retry. Never renew early
+            // on an inconclusive package check or without active preference observation.
+            if (live) return Boolean.TRUE.equals(enabled)
+                ? now + ACTIVE_REFRESH_NS + QUICK_RETRY_NS : value.deadline();
             return now + LEASE_NS;
         }
-        return 0;
+        return live ? value.deadline() : 0;
     }
 
-    private boolean isModulePackageEnabled() {
+    private Boolean modulePackageStatus(boolean early) {
         long now = System.nanoTime();
-        if (lastPkgCheckAtNs != 0 && now - lastPkgCheckAtNs < PKG_CHECK_INTERVAL_NS) {
-            return lastPkgEnabled;
+        PackageCheck previous = lastPackageCheck;
+        // A check near the first expiry must never replace the check after expiry.
+        if (previous != null && previous.early() == early && now - previous.at() < PKG_CHECK_INTERVAL_NS) {
+            return previous.enabled();
         }
-        boolean enabled = true;
+        Boolean enabled = null;
         try {
             Context context = ContextUtils.getContextNoError(ContextUtils.FlAG_ONLY_ANDROID);
             if (context != null) {
@@ -475,17 +483,12 @@ public final class WeatherNativeEndpointOS4 {
                     }
                 }
             }
-        } catch (NoSuchMethodException | NoSuchFieldException | IllegalAccessException stubUnavailable) {
-            enabled = true;
         } catch (java.lang.reflect.InvocationTargetException target) {
-            Throwable cause = target.getCause();
-            enabled = cause == null
-                || !"android.content.pm.PackageManager$NameNotFoundException".equals(cause.getClass().getName());
-        } catch (RuntimeException | Error ignored) {
-            enabled = true;
+            if (target.getCause() instanceof android.content.pm.PackageManager.NameNotFoundException) enabled = false;
+        } catch (ReflectiveOperationException | RuntimeException | Error unavailable) {
+            // Keep the existing post-expiry fallback, but never grant an early renewal on unknown status.
         }
-        lastPkgEnabled = enabled;
-        lastPkgCheckAtNs = now;
+        lastPackageCheck = new PackageCheck(now, enabled, early);
         return enabled;
     }
 

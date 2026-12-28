@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstddef>
 #include <span>
+#include <type_traits>
 
 namespace home_layout {
 // Only borrow the exact entry opened by this first-render attempt. Runtime
@@ -20,6 +21,16 @@ struct FirstRenderInsets {
     bool dock_horizontal = false;
     bool dock_bottom = false;
     constexpr explicit operator bool() const { return workspace || dock_horizontal || dock_bottom; }
+
+    // A requested pair that could not bind must not be mistaken for an idle
+    // control. Reject gaps, partial prefixes and unexpected grid slots.
+    constexpr bool matches(std::size_t workspace_end, std::size_t dock_end,
+                           std::size_t margin_end) const {
+        const std::size_t w = workspace ? 2 : 0;
+        const std::size_t d = w + (dock_horizontal ? 2 : 0);
+        return workspace_end == w && dock_end == (dock_horizontal ? d : 0)
+            && margin_end == (dock_bottom ? d + 1 : 0);
+    }
 };
 
 // A nonzero horizontal offset is a request in its own right. Conversely the
@@ -69,23 +80,25 @@ inline std::size_t append_icon_slots(const Slots& slots, Order& order, std::size
 }
 
 // Both icon dimensions and widget observers can cache stock children.
-// They can share a single scan when no other first-frame consumer is requested.
+// Folder + widget plans already use the full scan. They can retain the
+// workspace and hotseat prefix while publishing sizes before animations.
 template<class Config>
 inline EarlyScale first_render_scale(const Config& config) {
     const auto& t = config.tweaks;
     const bool widget = config.object_scales[2].enabled;
+    const bool folders = config.object_scales[0].enabled || config.object_scales[1].enabled;
+    const bool allow_insets = widget && folders;
     if ((!widget && !t.icon_scale_enabled)
-        || config.dock_horizontal || config.widget_allow_move
+        || (!allow_insets && config.dock_horizontal) || config.widget_allow_move
         || needs_general_layout(config) || t.recents_hide_clear || t.recents_no_clear
         || t.animation_open_enabled || t.animation_recents_enabled) return EarlyScale::none;
-    for (const auto& knob : config.knobs)
-        if (knob.enabled) return EarlyScale::none;
+    for (std::size_t i = 0; i < config.knobs.size(); ++i)
+        if (config.knobs[i].enabled && (!allow_insets || i == 1 || i > 4)) return EarlyScale::none;
     for (std::size_t i = 3; i < config.object_scales.size(); ++i)
         if (config.object_scales[i].enabled) return EarlyScale::none;
     // Small/large folders require the general discovery pass. When combined
     // with widgets, schedule it early even when icons retain the stock size.
-    if (config.object_scales[0].enabled || config.object_scales[1].enabled)
-        return widget ? EarlyScale::with_folders : EarlyScale::none;
+    if (folders) return widget ? EarlyScale::with_folders : EarlyScale::none;
     if (!t.icon_scale_enabled) return EarlyScale::widget;
     return widget ? EarlyScale::icon_and_widget : EarlyScale::icon;
 }
@@ -155,13 +168,29 @@ bool install_scale_order(std::span<const std::size_t> order,
                          bool with_icons, std::size_t icon, std::size_t progress, std::size_t widget,
                          std::size_t builders, std::span<const std::size_t> folders,
                          std::span<const std::size_t> tail, Ensure ensure, PublishIcons publish_icons,
-                         PublishWidgets publish_widgets, PublishFolders publish_folders) {
+                         PublishWidgets publish_widgets, PublishFolders publish_folders,
+                         FirstRenderInsets installed = {}, std::span<const std::size_t> titles = {}) {
     if (!with_icons && folders.empty()) return ensure(order);
+    const auto complete = order;
+    if (!titles.empty()) {
+        if (titles.size() != 2 || order.size() <= titles.size() ||
+            !std::equal(titles.begin(), titles.end(), order.last(titles.size()).begin()))
+            return ensure(complete);
+        order = order.first(order.size() - titles.size());
+    }
+    // The caller supplies the complete idle tail (dock pair, bottom margin).
+    // Remove only controls already installed in the verified prefix.
+    constexpr std::size_t dimensions = 4, actions = 5 + 2;
+    if (!folders.empty() || !tail.empty() || installed) {
+        if (folders.size() != dimensions + actions || tail.size() != 3) return ensure(complete);
+        if (installed.dock_horizontal) tail = tail.subspan(2);
+        if (installed.dock_bottom) tail = tail.first(tail.size() - 1);
+    }
     const std::size_t icons = with_icons ? 6 : 0, overlays = with_icons ? 4 : 0;
     const auto prefix = icons + overlays;
     const auto fixed = prefix + folders.size() + tail.size();
     if (!builders || order.size() <= fixed || order.size() - fixed != builders)
-        return ensure(order);
+        return ensure(complete);
     const auto widget_start = prefix + folders.size();
     auto sequence = [&](std::size_t start, std::size_t base, std::size_t count) {
         for (std::size_t i = 0; i < count; ++i)
@@ -172,14 +201,11 @@ bool install_scale_order(std::span<const std::size_t> order,
         !std::equal(folders.begin(), folders.end(), order.begin() + prefix) ||
         !sequence(widget_start, widget, builders) ||
         !std::equal(tail.begin(), tail.end(), order.begin() + widget_start + builders))
-        return ensure(order);
+        return ensure(complete);
 
     // The recognized folder plan has two span entries, closed size and
     // icon dimensions. Animation (5) and app return (2) are published only
     // by the final pass. Validate every segment before any early publication.
-    constexpr std::size_t dimensions = 4, actions = 5 + 2;
-    if ((!folders.empty() || !tail.empty()) &&
-        (folders.size() != dimensions + actions || tail.size() != 3)) return ensure(order);
     if (with_icons) {
         if (!ensure(order.first(icons))) return false;
         publish_icons();
@@ -192,16 +218,18 @@ bool install_scale_order(std::span<const std::size_t> order,
     publish_widgets();
     if (!folders.empty() && !ensure(order.subspan(prefix + dimensions, actions))) return false;
     if (with_icons && !ensure(order.subspan(icons, overlays))) return false;
-    return tail.empty() || ensure(order.last(tail.size()));
+    if (!tail.empty() && !ensure(order.last(tail.size()))) return false;
+    return titles.empty() || ensure(complete.last(titles.size()));
 }
 
 // Caller validates the complete order first. Grid persistence is mandatory.
 // A clean refusal of an optional group must not suppress unrelated
 // first-frame controls. Never advance past an unsettled installation.
-template<class Ensure, class Publish, class Settled>
+template<class Ensure, class Publish, class Settled, class Finish = std::nullptr_t>
 bool install_first_order(std::span<const std::size_t> slots, std::size_t workspace_end,
                          std::size_t dock_end, Ensure ensure, Publish publish, Settled settled,
-                         std::size_t margin_end = 0, bool margin_first = false) {
+                         std::size_t margin_end = 0, bool margin_first = false,
+                         Finish finish = nullptr) {
     struct Group { std::size_t end, width; };
     Group groups[]={{workspace_end,2},{dock_end,2},{margin_end,1}};
     std::size_t prefix=0, last=0;
@@ -211,7 +239,11 @@ bool install_first_order(std::span<const std::size_t> slots, std::size_t workspa
         if (!last) prefix=end-width;
         last=end;
     }
-    if (!last) return ensure(slots);
+    auto remainder = [&](auto part) {
+        if constexpr (std::is_same_v<Finish, std::nullptr_t>) return ensure(part);
+        else return finish(part);
+    };
+    if (!last) return remainder(slots);
     if (prefix && !ensure(slots.first(prefix))) return false;
     // Hotseat initialization caches the total margin before either delegate
     // lays out its cells. Change dispatch order only after validating all
@@ -228,7 +260,8 @@ bool install_first_order(std::span<const std::size_t> slots, std::size_t workspa
         }
     }
     const auto remaining = slots.subspan(last);
-    const bool rest = remaining.empty() || ensure(remaining);
+    // Use the original batch after a clean refusal or a mandatory grid prefix.
+    const bool rest = remaining.empty() || (ready && !prefix ? remainder(remaining) : ensure(remaining));
     return ready && rest;
 }
 } // namespace home_layout

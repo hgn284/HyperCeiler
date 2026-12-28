@@ -185,7 +185,20 @@ JAVA = {
     'android.net.Uri': '''private String value;
         public static Uri parse(String s) { Uri u = new Uri(); u.value = s; return u; }
         public String toString() { return value; }''',
-    'android.content.Context': '''public <T> T getSystemService(Class<T> type) { return null; }
+    'android.content.Context': '''public static int enabled=1,lookups=0;
+        public static Runnable duringPackage;
+        public static class AppInfo { public boolean enabled; }
+        public AppInfo getApplicationInfo(String name,int flags)
+            throws android.content.pm.PackageManager.NameNotFoundException {
+            lookups++;
+            if (duringPackage!=null) duringPackage.run();
+            if (enabled==-1) throw new IllegalStateException("unavailable");
+            if (enabled==-2) throw new android.content.pm.PackageManager.NameNotFoundException();
+            var info=new AppInfo();
+            info.enabled=enabled==1;
+            return info;
+        }
+        public <T> T getSystemService(Class<T> type) { return null; }
         public Context getPackageManager() { return this; }
         public android.content.pm.PackageInfo getPackageInfo(String name, int flags)
             throws android.content.pm.PackageManager.NameNotFoundException {

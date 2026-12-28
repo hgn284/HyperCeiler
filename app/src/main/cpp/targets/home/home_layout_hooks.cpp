@@ -8746,7 +8746,6 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
     if(!margin_end&&knob.hook_address)order.push_back(kKnobHookSlotBase);
     for(size_t i=kDrawerSearchSlot;i<kDrawerSearchSlot+2;++i)if(g_slots[i].address)order.push_back(i);
     // Keep the exact scale plan intact when labels are requested too.
-    const size_t before_titles=order.size();
     if(early_title) {
         order.push_back(kDesktopTitleHeightSlot);
         order.push_back(kDesktopTitleSlot);
@@ -8767,8 +8766,12 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
         // Both the hotseat and off-screen widgets can cache stock dimensions
         // before progress overlays finish. Keep their readiness independent.
         const bool combined=scale==home_layout::EarlyScale::with_folders;
-        if((combined || scale==home_layout::EarlyScale::icon_and_widget) && !workspace_end && !dock_end &&
-           !margin_end && g_runtime_features.widget) {
+        using Slots=std::span<const size_t>;
+        const auto finish=[&](Slots remaining) {
+            const auto controls=home_layout::requested_insets(config);
+            if ((!combined && scale!=home_layout::EarlyScale::icon_and_widget) ||
+                !controls.matches(workspace_end,dock_end,margin_end) || !g_runtime_features.widget)
+                return ensure(remaining);
             // The full scan includes closed and animated folder sizes, return
             // geometry and idle dock controls. Unknown plans stay one batch.
             static_assert(kFolderAnimScaleSlotCount==5);
@@ -8777,8 +8780,8 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
                 kFolderAnimScaleSlotBase+1,kFolderAnimScaleSlotBase+2,kFolderAnimScaleSlotBase+3,
                 kFolderAnimScaleSlotBase+4,kFolderReturnScaleSlotBase,kFolderReturnScaleSlotBase+1};
             constexpr size_t tail[]={kDockPositionSlotBase,kDockPositionSlotBase+1,kKnobHookSlotBase};
-            using Slots=std::span<const size_t>;
-            const bool scales_ready=home_layout::install_scale_order(Slots(order).first(before_titles),
+            constexpr size_t titles[]={kDesktopTitleHeightSlot,kDesktopTitleSlot};
+            return home_layout::install_scale_order(remaining,
                 config.tweaks.icon_scale_enabled,
                 kIconRenderSlotBase,kProgressIconSlotBase,
                 kWidgetScaleSlot,g_runtime_features.widget->builders.size(),
@@ -8794,9 +8797,8 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
                     publish_folder_dimensions();
                     __android_log_print(ANDROID_LOG_INFO,kTag,"first-render folder dimensions ready=%u",
                         __atomic_load_n(&hc_folder_icon_scale_enabled,__ATOMIC_ACQUIRE));
-                });
-            return scales_ready && (!early_title || ensure(Slots(order).subspan(before_titles)));
-        }
+                },controls,early_title ? Slots(titles) : Slots{});
+        };
         return home_layout::install_first_order(order,workspace_end,dock_end,ensure,
             [](std::span<const size_t> group){
                 if(group.front()==kKnobHookSlotBase){
@@ -8822,7 +8824,7 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
                     if(nhk::slot_has_pending(slot)||(slot.backend_owned&&!nhk::slot_ready(slot)))return false;
                 }
                 return true;
-            },margin_end,insets.dock_bottom);
+            },margin_end,insets.dock_bottom,finish);
     };
 #ifdef HYPERCEILER_DOCK_NATIVE_MOTION
     const auto bound=monotonic_ms();

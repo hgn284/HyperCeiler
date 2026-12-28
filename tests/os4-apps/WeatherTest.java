@@ -2,6 +2,7 @@
 package com.sevtinge.hyperceiler.libhook.rules.weather;
 
 import android.content.ContentResolver;
+import android.content.Context;
 import android.content.AttributionSource;
 import android.content.pm.PackageInfo;
 import android.net.Uri;
@@ -65,6 +66,7 @@ public final class WeatherTest {
         checkColdPidRecovery();
         checkSupersededReads();
         checkObserverRecovery();
+        checkObservedDeadline();
     }
 
     // Wait for the real worker to finish its attempt before advancing simulated time.
@@ -305,6 +307,58 @@ public final class WeatherTest {
             }
         }
         System.out.println("PASS: weather observer recovery, lease expiry, bounded fallback and owner retirement");
+    }
+
+    private static void checkObservedDeadline() throws Exception {
+        for (int status : new int[] {1, 0, -1, -2, 2}) {
+            var endpoint = new WeatherNativeEndpointOS4((uid, pid) -> uid == 10123 && pid == 81);
+            Context.enabled = status;
+            Context.lookups = ContentResolver.queries = 0;
+            ContentResolver.weather.put("prefs_key_weather_card_display_type", "3");
+            ContentResolver.weather.put("prefs_key_weather_unlock_blur", true);
+            endpoint.activate();
+            try {
+                long start = SystemClock.now;
+                poll(endpoint, 81, 0, 1);
+                var first = poll(endpoint, 81, 50, 1);
+                check(first.flags() == 1 && first.deadline() == start + 5_000_000_000L);
+                check(poll(endpoint, 81, 1500, 1).deadline() == first.deadline());
+                check(poll(endpoint, 81, 1500, 1).deadline() == first.deadline());
+                check(Context.lookups == 0 && endpoint.readSnapshot(82).available() == 0);
+                if (status == 2) Context.duringPackage = () -> ContentResolver.observer.onChange(false, null);
+                var next = poll(endpoint, 81, 1500, 1);
+                check(Context.lookups == 1);
+                if (status == 1) {
+                    check(next.deadline() == SystemClock.now + 1_750_000_000L);
+                    check(next.epoch() == first.epoch() && next.revision() == first.revision());
+                    check(next.cardType() == 3 && next.blur() == 1);
+                    var renewed = poll(endpoint, 81, 1500, 1);
+                    check(Context.lookups == 2 && next.deadline() > SystemClock.now);
+                    check(renewed.deadline() == SystemClock.now + 5_000_000_000L);
+                    ContentResolver.observer.onChange(false, null);
+                    check(endpoint.readSnapshot(81).available() == 0);
+                } else if (status == -1) {
+                    check(next.deadline() == first.deadline());
+                } else {
+                    check(next.available() == 0 && next.deadline() == 0);
+                }
+            } finally {
+                endpoint.retire();
+                awaitWorkerShutdown();
+                Context.enabled = 1;
+                Context.duringPackage = null;
+                ContentResolver.weather.clear();
+            }
+        }
+        var unobserved = new WeatherNativeEndpointOS4();
+        long start = SystemClock.now;
+        check(unobserved.refreshFromProvider(81));
+        SystemClock.now += 4_550_000_000L;
+        check(unobserved.readSnapshot(81).deadline() == start + 5_000_000_000L);
+        SystemClock.now += 450_000_000L;
+        check(unobserved.readSnapshot(81).available() == 0);
+        unobserved.retire();
+        System.out.println("PASS: observed first deadline, module state, revocation, expiry and unchanged query count");
     }
 
     private static void checkVisualOptions() {

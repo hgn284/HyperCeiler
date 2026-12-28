@@ -241,10 +241,116 @@ static void check_first_render_safety() {
         home_layout::publish_during_discovery(c,[&]{order=order*10+1;},[&]{order=order*10+2;});
         assert(order==21);
         for (auto* flag : {&c.object_scales[3].enabled,&c.object_scales[4].enabled,
-                           &c.grid_enabled,&c.knobs[2].enabled,&c.tweaks.animation_open_enabled}) {
+                           &c.grid_enabled,&c.knobs[1].enabled,&c.tweaks.animation_open_enabled}) {
             *flag=true;
             assert(home_layout::first_render_scale(c)==home_layout::EarlyScale::none);
             *flag=false;
+        }
+    }
+    // Mixed layouts use the same complete folder scan. Install the inset
+    // groups first, then publish each complete scale family exactly once.
+    for (unsigned mask=1;mask<8;++mask) for (bool icons : {false,true}) {
+        home_layout::Config c{};
+        c.tweaks.icon_scale_enabled=icons;
+        c.object_scales[0]={true,80};
+        c.object_scales[2]={true,70};
+        c.knobs[2].enabled=mask&1;
+        c.dock_horizontal=(mask&2) ? -8 : 0;
+        c.knobs[0].enabled=mask&4; // enabled neutral bottom margin
+        const auto requested=home_layout::requested_insets(c);
+        assert(home_layout::first_render_scale(c)==home_layout::EarlyScale::with_folders);
+        assert(!home_layout::inset_only_first_render(c));
+        for (auto i : {1u,5u,6u,7u}) {
+            c.knobs[i].enabled=true;
+            assert(home_layout::first_render_scale(c)==home_layout::EarlyScale::none);
+            c.knobs[i].enabled=false;
+        }
+        constexpr size_t folders[]={90,91,95,100,101,102,103,104,105,110,111};
+        constexpr size_t dock[]={120,121,130};
+        std::vector<size_t> plan;
+        size_t workspace=0,horizontal=0,bottom=0;
+        if (requested.workspace) { plan.insert(plan.end(),{140,141});workspace=plan.size(); }
+        if (requested.dock_horizontal) { plan.insert(plan.end(),{120,121});horizontal=plan.size(); }
+        if (requested.dock_bottom) { plan.push_back(130);bottom=plan.size(); }
+        assert(requested.matches(workspace,horizontal,bottom));
+        assert(!requested.matches(workspace+1,horizontal,bottom));
+        assert(!requested.matches(workspace,horizontal+1,bottom));
+        assert(!requested.matches(workspace,horizontal,bottom+1));
+        const auto prefix=plan.size();
+        if (icons) plan.insert(plan.end(),{2,3,4,5,6,7,11,12,13,14});
+        plan.insert(plan.end(),std::begin(folders),std::end(folders));
+        for (size_t i=20;i<45;++i) plan.push_back(i);
+        if (!horizontal) plan.insert(plan.end(),{120,121});
+        if (!bottom) plan.push_back(130);
+        for (int fail : {0,1,2,3}) {
+            size_t steps=0,controls=0;
+            std::vector<size_t> seen,ready;
+            auto ensure=[&](auto part){
+                seen.insert(seen.end(),part.begin(),part.end());
+                if (++steps==1 && (fail==1 || fail==2))return false;
+                return !(fail==3 && part.front()==20);
+            };
+            const bool ok=home_layout::install_first_order(plan,workspace,horizontal,ensure,
+                [&](auto part){controls+=part.size();},[&](auto){return fail==1;},bottom,false,
+                [&](auto suffix){
+                    assert(!fail || fail==3);
+                    assert(controls==prefix && suffix.data()==plan.data()+prefix);
+                    return home_layout::install_scale_order(suffix,icons,2,11,20,25,folders,dock,
+                        ensure,[&]{ready.push_back(1);},[&]{ready.push_back(3);},
+                        [&]{ready.push_back(2);},requested);
+                });
+            assert(ok==(fail==0));
+            if (!fail || fail==1)
+                assert(std::is_permutation(seen.begin(),seen.end(),plan.begin(),plan.end()));
+            if (fail==2) assert(steps==1);
+            std::vector<size_t> expected;
+            if (!fail || fail==3) {
+                if (icons) expected.push_back(1);
+                expected.push_back(2);
+                if (!fail) expected.push_back(3);
+            }
+            assert(ready==expected);
+        }
+        // A missing builder, extra control or changed tail must not be
+        // treated as a complete plan on a different launcher.
+        const auto suffix=std::span<const size_t>(plan).subspan(prefix);
+        auto no=[] { assert(false); };
+        constexpr size_t titles[]={150,151};
+        std::vector<size_t> labeled(suffix.begin(),suffix.end());
+        labeled.insert(labeled.end(),std::begin(titles),std::end(titles));
+        size_t published=0,visited=0;
+        auto publish=[&]{++published;};
+        assert(home_layout::install_scale_order(labeled,icons,2,11,20,25,folders,dock,
+            [&](auto part){
+                visited+=part.size();
+                if (visited==labeled.size()) {
+                    assert(part.size()==2 && part.front()==150 && part.back()==151);
+                    assert(published==(icons ? 3u : 2u));
+                }
+                return true;
+            },publish,publish,publish,requested,titles));
+        assert(visited==labeled.size());
+        auto unsplit=[&](auto input){
+            size_t calls=0;
+            assert(home_layout::install_scale_order(input,icons,2,11,20,25,folders,dock,
+                [&](auto part){++calls;return part.data()==input.data() && part.size()==input.size();},
+                no,no,no,requested,titles));
+            assert(calls==1);
+        };
+        for (size_t i=0;i<labeled.size();++i) {
+            auto mutated=labeled;
+            mutated[i]=999;
+            unsplit(mutated);
+            mutated.erase(mutated.begin()+i);
+            unsplit(mutated);
+        }
+        for (size_t i=0;i<suffix.size();++i) {
+            std::vector<size_t> changed(suffix.begin(),suffix.end());
+            changed[i]=999;
+            size_t calls=0;
+            assert(home_layout::install_scale_order(changed,icons,2,11,20,25,folders,dock,
+                [&](auto part){++calls;return part.size()==changed.size();},no,no,no,requested));
+            assert(calls==1);
         }
     }
     using home_layout::inset_only_first_render;
