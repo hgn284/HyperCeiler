@@ -40,6 +40,7 @@ final class TargetStartupTrace {
             case RULE + "camera.UnlockTrackEyes" -> "EYES";
             case RULE + "camera.MaxScreenBrightness" -> "BRIGHT";
             case RULE + "camera.CustomCameraColor" -> "TINT";
+            case RULE + "mediaeditor.UnlockCustomPhotoFrames" -> "FRAME";
             case RULE + "mediaeditor.UnlockMinimumCropLimit2" -> "CROP";
             case RULE + "various.system.MiuiAppNoOverScroll" -> "BOUNCE";
             case RULE + "systemui.controlcenter.media3.MediaSeekBar" -> "SEEK";

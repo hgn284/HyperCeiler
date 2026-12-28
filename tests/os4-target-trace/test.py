@@ -46,12 +46,15 @@ class Test {
         rule(camera + "EnableLabOptions", "INIT_BEGIN");
         rule(camera + "UnlockSuperHighQuality", "INIT_COMPLETE");
         rule(camera + "UnlockTrackEyes", "CONDITION_NOT_MET");
+        begin("com.miui.mediaeditor:photo_editor");
+        rule("com.sevtinge.hyperceiler.libhook.rules.mediaeditor.UnlockCustomPhotoFrames", "INIT_BEGIN");
         begin("other");
         rule(id, "INIT_COMPLETE");
         module("module.target", "MODULE_DISABLED");
         List<String> expected = BuildConfig.DEBUG
             ? List.of("ENTRY", "CONFIG_READY", "TARGET_READY", "TINT INIT_COMPLETE", "TINT FAILURE",
-                "LAB INIT_BEGIN", "QUALITY INIT_COMPLETE", "EYES CONDITION_NOT_MET")
+                "LAB INIT_BEGIN", "QUALITY INIT_COMPLETE", "EYES CONDITION_NOT_MET",
+                "ENTRY", "FRAME INIT_BEGIN")
             : List.of();
         if (!expected.equals(Log.seen)) throw new AssertionError(Log.seen);
     }
