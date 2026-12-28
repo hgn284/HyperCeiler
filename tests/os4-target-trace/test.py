@@ -42,11 +42,16 @@ class Test {
         rule(id, null);
         rule(id, "INIT_COMPLETE");
         rule(id, "FAILURE");
+        String camera = "com.sevtinge.hyperceiler.libhook.rules.camera.";
+        rule(camera + "EnableLabOptions", "INIT_BEGIN");
+        rule(camera + "UnlockSuperHighQuality", "INIT_COMPLETE");
+        rule(camera + "UnlockTrackEyes", "CONDITION_NOT_MET");
         begin("other");
         rule(id, "INIT_COMPLETE");
         module("module.target", "MODULE_DISABLED");
         List<String> expected = BuildConfig.DEBUG
-            ? List.of("ENTRY", "CONFIG_READY", "TARGET_READY", "TINT INIT_COMPLETE", "TINT FAILURE")
+            ? List.of("ENTRY", "CONFIG_READY", "TARGET_READY", "TINT INIT_COMPLETE", "TINT FAILURE",
+                "LAB INIT_BEGIN", "QUALITY INIT_COMPLETE", "EYES CONDITION_NOT_MET")
             : List.of();
         if (!expected.equals(Log.seen)) throw new AssertionError(Log.seen);
     }

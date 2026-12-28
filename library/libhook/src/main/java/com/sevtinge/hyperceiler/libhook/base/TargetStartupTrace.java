@@ -35,6 +35,9 @@ final class TargetStartupTrace {
     static void rule(String id, String code) {
         if (!active || id == null || code == null) return;
         String name = switch (id) {
+            case RULE + "camera.EnableLabOptions" -> "LAB";
+            case RULE + "camera.UnlockSuperHighQuality" -> "QUALITY";
+            case RULE + "camera.UnlockTrackEyes" -> "EYES";
             case RULE + "camera.MaxScreenBrightness" -> "BRIGHT";
             case RULE + "camera.CustomCameraColor" -> "TINT";
             case RULE + "mediaeditor.UnlockMinimumCropLimit2" -> "CROP";
