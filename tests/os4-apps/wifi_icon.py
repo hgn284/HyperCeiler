@@ -11,6 +11,20 @@ SRC = HERE.parents[1] / 'library/libhook/src/main/java' / PACKAGE.replace('.', '
 BAR = 'com.android.systemui.statusbar.'
 EZ = 'io.github.lingqiqi5211.ezhooktool.xposed.'
 TYPES = {
+    'android.view.ViewGroup': 'class ViewGroup {}',
+    'android.util.Log': 'class Log { public static int d(String tag, String message) { return 0; } }',
+    'com.sevtinge.hyperceiler.libhook.BuildConfig': 'class BuildConfig { public static final boolean DEBUG = true; }',
+    BAR + 'views.MiuiStatusIconContainer': '''class MiuiStatusIconContainer extends ViewGroup {
+        public final List<String> added = new ArrayList<>();
+        public void addIgnoredSlots(List<String> slots) { added.addAll(slots); }
+        public void setIgnoredSlots(List<String> slots) { throw new AssertionError("recursive reset"); }
+    }''',
+    BAR + 'pipeline.wifi.ui.viewmodel.LocationBasedWifiViewModel': 'class LocationBasedWifiViewModel {}',
+    BAR + 'pipeline.wifi.ui.WifiUiAdapter': '''class WifiUiAdapter {
+        public LocationBasedWifiViewModel bindGroup(ViewGroup group, StatusBarLocation location) {
+            throw new AssertionError("do not replay the ROM binding");
+        }
+    }''',
     BAR + 'StatusIconDisplayable': 'interface StatusIconDisplayable {}',
     BAR + 'phone.StatusBarIconHolder': 'class StatusBarIconHolder {}',
     BAR + 'phone.StatusBarLocation': 'enum StatusBarLocation { HOME, KEYGUARD, QS_FAKE, QS, OTHER }',
@@ -32,7 +46,10 @@ TYPES = {
         }
     }''',
     'io.github.libxposed.api.XposedInterface': 'interface XposedInterface { interface HookHandle { void unhook(); } }',
-    EZ + 'java.IMethodHook': 'interface IMethodHook { void after(HookParam p); }',
+    EZ + 'java.IMethodHook': '''interface IMethodHook {
+        default void before(HookParam p) {}
+        default void after(HookParam p) {}
+    }''',
     EZ + 'common.HookParam': '''class HookParam {
         public Object owner, result;
         public Object[] args;
@@ -91,9 +108,55 @@ TEST = '''class WifiTest {
         assert p.writes == (rom == expected ? 0 : 1) : "unexpected mutation";
     }
 
+    static void bind(ViewGroup group, StatusBarLocation location, Throwable error) {
+        HookParam p = new HookParam();
+        p.owner = new WifiUiAdapter(); p.error = error;
+        p.args = new Object[]{group, location};
+        p.result = new LocationBasedWifiViewModel();
+        hooks.get("bindGroup").after(p);
+        assert p.writes == 0 && p.error == error;
+    }
+
+    static void reset(MiuiStatusIconContainer group, boolean hidden) {
+        List<String> original = new ArrayList<>(List.of("alarm", "mobile"));
+        HookParam p = new HookParam();
+        p.owner = group; p.args = new Object[]{original};
+        hooks.get("setIgnoredSlots").before(p);
+        assert original.equals(List.of("alarm", "mobile"));
+        assert p.writes == 0;
+        if (hidden) {
+            assert p.args[0] != original && p.args[0].equals(List.of("alarm", "mobile", "wifi"));
+        } else {
+            assert p.args[0] == original;
+        }
+        p.args[0] = List.of("wifi", "mobile");
+        hooks.get("setIgnoredSlots").before(p);
+        assert p.args[0].equals(List.of("wifi", "mobile"));
+    }
+
+    static void groups(Set<String> blocked, Throwable failure) {
+        bind(new ViewGroup(), StatusBarLocation.HOME, null);
+        for (StatusBarLocation location : StatusBarLocation.values()) {
+            MiuiStatusIconContainer group = new MiuiStatusIconContainer();
+            boolean hide = blocked.contains(location.name());
+            reset(group, false);
+            bind(group, location, failure);
+            assert group.added.isEmpty();
+            reset(group, false);
+            bind(group, location, null);
+            assert group.added.equals(hide ? List.of("wifi") : List.of());
+            reset(group, hide);
+            reset(new MiuiStatusIconContainer(), false);
+            reset(group, hide);
+            bind(group, StatusBarLocation.OTHER, null);
+            reset(group, false);
+        }
+    }
+
     static void exercise(int mode, Set<String> blocked) {
         install(mode, 0);
-        assert hooks.size() == 2 && attempts == 2 && removed == 0;
+        assert hooks.keySet().equals(Set.of("addHolder", "isIconVisible", "bindGroup", "setIgnoredSlots"));
+        assert attempts == 4 && removed == 0;
         Throwable failure = new RuntimeException("ROM failed");
         ModernStatusBarWifiView wifi = new ModernStatusBarWifiView();
         for (StatusBarLocation location : StatusBarLocation.values()) {
@@ -127,6 +190,7 @@ TEST = '''class WifiTest {
         add(manager, "wifi", mobile, null);
         check(mobile, true, null, true);
         add(manager, "wifi", null, null);
+        groups(blocked, failure);
         assert errors == 0;
         add(new Object(), "wifi", wifi, null);
         assert errors == 1;
@@ -143,10 +207,15 @@ TEST = '''class WifiTest {
             assert hooks.isEmpty() && attempts == Math.abs(failure);
             assert removed == (attempts == 2 ? 1 : 0);
         }
+        for (int failure : new int[]{3, -3, 4, -4}) {
+            install(2, failure);
+            assert hooks.keySet().equals(Set.of("addHolder", "isIconVisible"));
+            assert removed == (Math.abs(failure) == 4 ? 1 : 0);
+        }
         exercise(2, Set.of("HOME", "KEYGUARD", "QS_FAKE", "QS"));
         exercise(11, Set.of("HOME", "KEYGUARD", "QS_FAKE"));
         exercise(12, Set.of("QS"));
-        System.out.println("PASS WifiIconOS4 registration, region/slot policy, ROM errors, disabled and rebuilt views");
+        System.out.println("PASS WifiIconOS4 and MiuiWifiGroups registration, ignored-list resets, region/slot policy, ROM errors, disabled and rebuilt views");
     }
 }'''
 
@@ -154,6 +223,10 @@ TEST = '''class WifiTest {
 def main():
     imports = f'''import java.util.*;
 import java.lang.reflect.Method;
+import android.view.ViewGroup;
+import {BAR}views.MiuiStatusIconContainer;
+import {BAR}pipeline.wifi.ui.WifiUiAdapter;
+import {BAR}pipeline.wifi.ui.viewmodel.LocationBasedWifiViewModel;
 import {BAR}StatusIconDisplayable;
 import {BAR}phone.*;
 import {BAR}phone.ui.IconManager;
@@ -172,7 +245,7 @@ import static com.sevtinge.hyperceiler.libhook.base.BaseHook.*;
             source = f'package {package};\n{imports}\npublic {body}\n'
             (root / (simple + '.java')).write_text(source, encoding='utf-8')
         subprocess.run(['javac', '--release', '21', '-encoding', 'UTF-8', '-d', root,
-                        *root.glob('*.java'), SRC], check=True)
+                        *root.glob('*.java'), SRC, SRC.with_name('MiuiWifiGroups.java')], check=True)
         subprocess.run(['java', '-ea', '-cp', root, PACKAGE + '.WifiTest'], check=True)
 
 

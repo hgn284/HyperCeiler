@@ -173,7 +173,8 @@ public class SystemUIV extends BaseLoad {
 
         // 状态栏图标
         initHook(new StatusBarIcon(), true);
-        initHook(new WifiIconOS4(), isHyperOSVersion(4f));
+        initHook(new WifiIconOS4(),
+            com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isMoreHyperOSVersion(4f));
         initHook(new IconsFromSystemManager(), true);
         initHook(WifiStandard.INSTANCE, PrefsBridge.getStringAsInt("system_ui_status_bar_icon_wifi_standard", 0) > 0);
         initHook(new SelectiveHideIconForAlarmClock(), PrefsBridge.getStringAsInt("system_ui_status_bar_icon_alarm_clock", 0) == 3 && PrefsBridge.getInt("system_ui_status_bar_icon_alarm_clock_n", 0) > 0);

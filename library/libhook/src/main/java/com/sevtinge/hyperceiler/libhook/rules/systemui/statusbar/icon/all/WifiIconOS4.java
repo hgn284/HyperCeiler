@@ -4,7 +4,10 @@
  */
 package com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.icon.all;
 
+import android.util.Log;
+
 import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
+import com.sevtinge.hyperceiler.libhook.BuildConfig;
 import com.sevtinge.hyperceiler.libhook.base.BaseHook;
 
 import java.lang.reflect.Field;
@@ -29,6 +32,7 @@ public final class WifiIconOS4 extends BaseHook {
     public void init() {
         int mode = PrefsBridge.getStringAsInt("system_ui_status_bar_icon_wifi", 0);
         if (mode != 2 && mode != 11 && mode != 12) return;
+        if (BuildConfig.DEBUG) Log.d("HCWifiOS4", "mode enabled");
 
         Class<?> manager = findClassIfExists(PREFIX + "phone.ui.IconManager");
         Class<?> holder = findClassIfExists(PREFIX + "phone.StatusBarIconHolder");
@@ -82,7 +86,11 @@ public final class WifiIconOS4 extends BaseHook {
                             param.setResult(false);
                         }
                     }
-                }) != null) return;
+                }) != null) {
+                    if (BuildConfig.DEBUG) Log.d("HCWifiOS4", "views ready");
+                    MiuiWifiGroups.install(mode);
+                    return;
+                }
             } catch (RuntimeException error) {
                 debugCallbackError("Wi-Fi icon visibility", error);
             }
@@ -92,7 +100,7 @@ public final class WifiIconOS4 extends BaseHook {
         }
     }
 
-    private static boolean hides(int mode, String location) {
+    static boolean hides(int mode, String location) {
         return switch (location) {
             case "HOME", "KEYGUARD", "QS_FAKE" -> mode == 2 || mode == 11;
             case "QS" -> mode == 2 || mode == 12;

@@ -180,7 +180,8 @@ public class SystemUIB extends BaseLoad {
 
         // 状态栏图标
         initHook(new StatusBarIcon(), true);
-        initHook(new WifiIconOS4(), isHyperOSVersion(4f));
+        initHook(new WifiIconOS4(),
+            com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isMoreHyperOSVersion(4f));
         initHook(new DataSaverIconOS4(),
             com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isMoreHyperOSVersion(4f));
         initHook(new IconsFromSystemManager(), true);
