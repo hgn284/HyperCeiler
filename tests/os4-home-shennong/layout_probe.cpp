@@ -14,6 +14,7 @@
 #include "home_animation_feature_resolver.h"
 #include "home_widget_feature_resolver.h"
 #include "home_title_feature_resolver.h"
+#include "home_desktop_title_feature.h"
 #include "home_custom_title_feature.h"
 #include "home_grid_feature_resolver.h"
 #include "home_dock_position_feature.h"
@@ -309,6 +310,52 @@ static void check_dock_position(const GridGeometryFeature& geometry,const DockPo
              <<" position_arms=2 replay_cases=72\n";
 }
 
+static void check_desktop_title(const Code& code) {
+    namespace dt=home_layout::features::desktop_title;
+    using namespace home_dynamic;
+    uint32_t label=0,factory=0,height=0;
+    assert(std::cin>>label>>factory>>height);
+    Function builder{label,{}}, config{factory,{}};
+    assert(label && factory && code.body(label,builder.words) && code.body(factory,config.words));
+    assert(dt::config_factory(config.words));
+    uint32_t offset=0;
+    constexpr uint32_t original[]={0xb846f001,0x8b1c8021,0xfc427020,0xfc1a03a0};
+    const auto result=dt::resolve(code);
+    if(unique(builder.words,original,std::size(original),offset)) {
+        assert(!result);
+        std::cout<<"desktop_title_path=inline-height\n";
+        return;
+    }
+    assert(result && height && result->owner==label && result->getter==height && result->config==factory);
+    const size_t font=(result->font-label)/4,style=(result->height-label)/4;
+    assert(font>0 && style>font+8 && style+4<=builder.words.size());
+    // No stale values from another frame, producer, config or style initializer.
+    auto reject=[&](size_t at,uint32_t change) {
+        Function copy=builder;
+        copy.words.at(at)^=change;
+        assert(!dt::match(code,copy,config));
+    };
+    reject(font-1,1);       // unrelated controller
+    reject(font+1,0x8000);  // widget frame
+    reject(font+5,0x4000);  // drawer flag
+    reject(style-6,1);      // wrong getter
+    reject(style-5,0x8000); // no matching line count multiplier
+    reject(style,0x4000);
+    reject(style+1,0x8000);
+    reject(style+2,0x4000);
+    reject(style+3,0x8000);
+    Body getter;
+    assert(code.body(height,getter));
+    uint32_t controller=0;
+    assert(target(builder.words[font-1],result->font-4,controller));
+    assert(dt::height_getter(getter,height,controller));
+    getter[getter.size()-4]^=1;
+    assert(!dt::height_getter(getter,height,controller));
+    config.words[8]^=0x4000;
+    assert(!dt::config_factory(config.words));
+    std::cout<<"desktop_title_path=returned-height negative_controls=11\n";
+}
+
 int main(int argc, char** argv) {
     check_center_guards();
     check_workspace_reflow();
@@ -396,6 +443,7 @@ int main(int argc, char** argv) {
         check_dock_position(*geometry,*position,image);
     }
     uint32_t a = 0, b = 0;
+    check_desktop_title(code);
     check("folder_center_agreement", home_layout::folder_center_pool(roots[1], a)
         && home_layout::folder_text_alignment_center_pool(roots[0], b) && a == b);
     return check("folder_title", bool(folder_title_center(code, va[7], va[7] + span[7],

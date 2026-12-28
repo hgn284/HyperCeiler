@@ -27,6 +27,8 @@ ROOTS = [
     "HotSeatsConstants2.hotseatMaxFixedCount",
     "DeviceConfig.hotSeatMaxCount",
 ]
+DESKTOP_TITLE = ["ShortcutIconWidget._buildTextWidget", "ShortcutIconWidgetConfig.customShortcutIconConfig",
+                 "GridController.titleHeight"]
 ANIMATION = ["AnimatedVectorDrawable.setCurrentPlayTime", "AnimatedVectorDrawable.getTotalDuration"]
 DOCK = ["HotSeatLayoutDelegate.cellLayout"]
 BIG_FOLDER = [
@@ -70,7 +72,7 @@ def symbol_input(image, scratch, runtime):
         if not text[3] <= va < text[3] + text[5]:
             continue
         addresses.add(va)
-        if cells[7] in names and roots.setdefault(cells[7], va) != va:
+        if (cells[7] in names or cells[7] in DESKTOP_TITLE) and roots.setdefault(cells[7], va) != va:
             raise ValueError(f"Ambiguous root: {cells[7]}")
     addresses = sorted(addresses)
     rows = []
@@ -100,6 +102,8 @@ def symbol_input(image, scratch, runtime):
     rows[start:start+len(runtime_roots)] = registered
     print(f"big_folder_runtime_roots={len(BIG_FOLDER)} folder_geometry_runtime_roots={len(FOLDER_GEOMETRY)} "
           "cache_negative_controls=passed", flush=True)
+    # Standalone oracle for the inline and returned line-height variants.
+    rows.append(" ".join(str(roots.get(name, 0)) for name in DESKTOP_TITLE))
     return "\n".join(rows) + "\n"
 
 
