@@ -7,6 +7,10 @@
 #include <cassert>
 #include <sstream>
 #include <tuple>
+#if defined(__linux__)
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 static void check_first_render_cost() {
     using namespace home_layout::first_render;
@@ -258,4 +262,30 @@ static void check_layout_inventory() {
     invalid.setstate(std::ios::badbit);
     assert(home_layout::layout_inventory(invalid,apk,lib,&timing).empty());
     assert(timing.inventory.count==2 && timing.stream.count==3);
+#if defined(__linux__)
+    // Read a real, anonymous file through the production filebuf. Force the
+    // same allocation-failure branch with a null buffer. The selected row
+    // straddles the larger refill size and has no terminating newline.
+    const int fd=::memfd_create("layout-inventory-test",MFD_CLOEXEC);
+    assert(fd>=0);
+    const auto path="/proc/self/fd/"+std::to_string(fd);
+    const std::string input=std::string(32*1024-9,'x')+"\n"+row.substr(0,row.size()-1);
+    const auto written=::write(fd,input.data(),input.size());
+    assert(written==static_cast<ssize_t>(input.size()));
+    const auto read_file=[&](bool fallback) {
+        return fallback ? home_layout::read_layout_inventory_file(path.c_str(),apk,lib,nullptr,nullptr)
+                        : home_layout::read_layout_inventory_file(path.c_str(),apk,lib);
+    };
+    for(bool fallback:{false,true}){
+        const auto rows=read_file(fallback);
+        assert(rows.size()==1&&rows[0].path==apk+" (deleted)"&&rows[0].file_offset==0x2000);
+    }
+    // A new snapshot must see the updated file, including over-budget input.
+    const std::string extra(nhk::kMaxFileInventoryLines,'\n');
+    const auto appended=::write(fd,extra.data(),extra.size());
+    assert(appended==static_cast<ssize_t>(extra.size()));
+    assert(read_file(false).empty()&&read_file(true).empty());
+    const int closed=::close(fd);
+    assert(closed==0);
+#endif
 }

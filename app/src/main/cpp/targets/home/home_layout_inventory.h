@@ -4,7 +4,10 @@
 #include "nativehook/native_image.h"
 #include <array>
 #include <cstring>
+#include <fstream>
 #include <istream>
+#include <memory>
+#include <new>
 
 namespace home_layout {
 inline constexpr size_t kLayoutInventoryBlockBytes=8192;
@@ -75,6 +78,23 @@ inline std::vector<nhk::FileMapping> layout_inventory(std::istream& maps,
     // unterminated final row. Never return an earlier valid prefix on overflow.
     if (!partial.empty() && (bytes>=nhk::kMaxFileInventoryBytes || !consume(partial, true))) return {};
     return candidates;
+}
+
+// libc++ normally refills its filebuf in 4 KiB chunks. A larger, per-open
+// buffer can reduce underflow/fread calls without changing the parser's
+// block size, accounting or independent snapshots. The local stream is
+// destroyed before its buffer parameter. Allocation failure leaves the
+// stream's normal buffering in place.
+using LayoutInventoryBuffer=std::array<char,32*1024>;
+inline std::vector<nhk::FileMapping> read_layout_inventory_file(
+    const char* path, std::string_view native_path, std::string_view dart_path,
+    InventoryCost* cost=nullptr, std::unique_ptr<LayoutInventoryBuffer> buffer=
+        std::unique_ptr<LayoutInventoryBuffer>(new(std::nothrow) LayoutInventoryBuffer)) {
+    std::ifstream maps;
+    if(buffer)maps.rdbuf()->pubsetbuf(buffer->data(),static_cast<std::streamsize>(buffer->size()));
+    maps.open(path);
+    if(!maps)return {};
+    return layout_inventory(maps,native_path,dart_path,cost);
 }
 
 // The caller does not know which APK contains the launcher yet. Keep all

@@ -157,12 +157,15 @@ public final class WeatherNativeEndpointOS4 {
         Object registeredResolver = null;
         Object registeredObserver = null;
         WeatherNativeEndpointOS4 observedEndpoint = null;
+        boolean retryObserver = false;
         try {
             for (;;) {
                 final WeatherNativeEndpointOS4 current;
                 final int pid;
                 synchronized (WORKER_LOCK) {
                     while (owner != null && owner.refreshPid == 0) {
+                        // Release a retired generation even when its replacement has no demand yet.
+                        if (observedEndpoint != null && observedEndpoint != owner) return;
                         try { WORKER_LOCK.wait(); } catch (InterruptedException changedOwner) { }
                     }
                     current = owner;
@@ -170,12 +173,15 @@ public final class WeatherNativeEndpointOS4 {
                     pid = current.refreshPid;
                     Thread.interrupted();
                 }
-                if (observedEndpoint != current) {
+                boolean newOwner = observedEndpoint != current;
+                if (newOwner || retryObserver) {
                     unregisterPrefObserver(registeredResolver, registeredObserver, observedEndpoint);
                     registeredResolver = null;
                     registeredObserver = null;
                     observedEndpoint = current;
                     Object[] reg = registerPrefObserver(current);
+                    // Retry once on the next already scheduled query, then keep the polling fallback.
+                    retryObserver = newOwner && reg == null;
                     if (reg != null) {
                         registeredResolver = reg[0];
                         registeredObserver = reg[1];
@@ -243,8 +249,16 @@ public final class WeatherNativeEndpointOS4 {
             Object[] pair = WeatherPrefObserverOS4.register(context, PREFS_URI,
                 WeatherNativeEndpointOS4::isWeatherRelevantChange, endpoint::onPreferenceChanged);
             if (pair != null) {
-                endpoint.observerActive = true;
-                return pair;
+                synchronized (endpoint.lock) {
+                    if (!endpoint.retired) {
+                        // A row fetched before registration may have missed changes. Never extend it.
+                        if (endpoint.published != null && endpoint.published.values() != null)
+                            endpoint.onPreferenceChanged();
+                        endpoint.observerActive = true;
+                        return pair;
+                    }
+                }
+                unregisterPrefObserver(pair[0], pair[1], endpoint);
             }
         } catch (Throwable unavailable) {
             endpoint.observerActive = false;

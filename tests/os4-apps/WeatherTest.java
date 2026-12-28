@@ -64,6 +64,7 @@ public final class WeatherTest {
         System.out.println("PASS: weather observer, interleaved provider read, invalidation, recovery and retirement");
         checkColdPidRecovery();
         checkSupersededReads();
+        checkObserverRecovery();
     }
 
     // Wait for the real worker to finish its attempt before advancing simulated time.
@@ -197,6 +198,113 @@ public final class WeatherTest {
             }
         }
         System.out.println("PASS: weather superseded reads, bounded third attempt and unchanged failure backoff");
+    }
+
+    private static void awaitWorkerShutdown() throws Exception {
+        var monitor = WeatherNativeEndpointOS4.class.getDeclaredField("WORKER_LOCK");
+        var worker = WeatherNativeEndpointOS4.class.getDeclaredField("worker");
+        monitor.setAccessible(true);
+        worker.setAccessible(true);
+        long limit = System.nanoTime() + 3_000_000_000L;
+        while (true) {
+            synchronized (monitor.get(null)) {
+                if (worker.get(null) == null) return;
+            }
+            if (System.nanoTime() >= limit) throw new AssertionError("weather worker retained");
+            Thread.sleep(1);
+        }
+    }
+
+    private enum ObserverCase { LIVE, EXPIRED, OUTAGE, PERMANENT, EDIT, RETIRE_REGISTER, RETIRE_QUERY }
+
+    private static void checkObserverRecovery() throws Exception {
+        String card = "prefs_key_weather_card_display_type";
+        String blur = "prefs_key_weather_unlock_blur";
+        Uri changed = Uri.parse("content://com.sevtinge.hyperceiler.provider.sharedprefs/pref/boolean/" + blur);
+        awaitWorkerShutdown();
+        for (var scenario : ObserverCase.values()) {
+            var endpoint = new WeatherNativeEndpointOS4((uid, pid) -> uid == 10123 && pid == 81);
+            var next = new WeatherNativeEndpointOS4((uid, pid) -> uid == 10123 && pid == 81);
+            ContentResolver.queries = ContentResolver.registers = ContentResolver.unregisters = 0;
+            ContentResolver.failures = scenario == ObserverCase.PERMANENT ? 99 : 1;
+            ContentResolver.allow = true;
+            ContentResolver.weather.put(card, "2");
+            endpoint.activate();
+            try {
+                poll(endpoint, 82, 0, 0);
+                check(ContentResolver.registers == 0);
+                if (scenario == ObserverCase.OUTAGE)
+                    ContentResolver.duringQuery = () -> { throw new IllegalStateException("provider unavailable"); };
+                poll(endpoint, 81, 0, 1);
+                ContentResolver.duringQuery = null;
+                check(ContentResolver.observer == null && ContentResolver.registers == 1);
+                if (scenario == ObserverCase.OUTAGE) {
+                    poll(endpoint, 81, 249, 1);
+                    check(ContentResolver.registers == 1);
+                    poll(endpoint, 81, 1, 2);
+                    check(ContentResolver.observer != null && endpoint.readSnapshot(81).flags() == 1);
+                } else if (scenario == ObserverCase.PERMANENT) {
+                    for (int n = 2; n <= 9; n++) poll(endpoint, 81, 1500, n);
+                    check(ContentResolver.registers == 2 && ContentResolver.observer == null);
+                    check(endpoint.readSnapshot(81).flags() == 1);
+                } else if (scenario == ObserverCase.RETIRE_REGISTER || scenario == ObserverCase.RETIRE_QUERY) {
+                    android.database.ContentObserver[] previous = {null};
+                    Runnable retire = () -> {
+                        previous[0] = ContentResolver.observer;
+                        endpoint.retire();
+                        next.activate();
+                    };
+                    boolean registering = scenario == ObserverCase.RETIRE_REGISTER;
+                    if (registering) ContentResolver.duringRegister = retire;
+                    else ContentResolver.duringQuery = retire;
+                    poll(endpoint, 81, 1500, registering ? 1 : 2);
+                    ContentResolver.duringQuery = ContentResolver.duringRegister = null;
+                    awaitWorkerShutdown();
+                    check(ContentResolver.observer == null && ContentResolver.unregisters == 1);
+                    check(endpoint.readSnapshot(81).available() == 0 && previous[0] != null);
+                    poll(next, 81, 0, registering ? 2 : 3);
+                    previous[0].onChange(false, null);
+                    check(ContentResolver.registers == 3 && next.readSnapshot(81).flags() == 1);
+                } else {
+                    check(endpoint.readSnapshot(81).cardType() == 2);
+                    ContentResolver.weather.put(card, "3");
+                    int[] during = {-1};
+                    ContentResolver.duringQuery = () -> {
+                        during[0] = endpoint.readSnapshot(81).available();
+                        if (scenario == ObserverCase.EDIT) {
+                            ContentResolver.allow = false;
+                            ContentResolver.observer.onChange(false, null);
+                        }
+                    };
+                    poll(endpoint, 81, scenario == ObserverCase.EXPIRED ? 6000 : 1500, 2);
+                    ContentResolver.duringQuery = null;
+                    check(during[0] == 0 && ContentResolver.registers == 2 && ContentResolver.observer != null);
+                    if (scenario == ObserverCase.EDIT) {
+                        check(endpoint.readSnapshot(81).available() == 0);
+                        poll(endpoint, 81, 250, 3);
+                        check(endpoint.readSnapshot(81).available() == 1 && endpoint.readSnapshot(81).flags() == 0);
+                    } else {
+                        check(endpoint.readSnapshot(81).cardType() == 3);
+                        ContentResolver.weather.put(blur, true);
+                        ContentResolver.observer.onChange(false, changed);
+                        check(endpoint.readSnapshot(81).available() == 0);
+                        poll(endpoint, 81, 250, 3);
+                        poll(endpoint, 81, 6000, 3);
+                        check(endpoint.readSnapshot(81).blur() == 1 && ContentResolver.registers == 2);
+                    }
+                }
+            } finally {
+                endpoint.retire();
+                next.retire();
+                awaitWorkerShutdown();
+                check(ContentResolver.observer == null);
+                ContentResolver.duringQuery = ContentResolver.duringRegister = null;
+                ContentResolver.failures = 0;
+                ContentResolver.allow = true;
+                ContentResolver.weather.clear();
+            }
+        }
+        System.out.println("PASS: weather observer recovery, lease expiry, bounded fallback and owner retirement");
     }
 
     private static void checkVisualOptions() {

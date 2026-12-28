@@ -194,16 +194,19 @@ JAVA = {
         public String[] getPackagesForUid(int id) { return null; }
         public ContentResolver getContentResolver() { return new ContentResolver(); }''',
     'android.content.SharedPreferences': 'public java.util.Map<String, ?> getAll() { return null; }',
-    'android.content.ContentResolver': '''public static Runnable duringQuery;
+    'android.content.ContentResolver': '''public static Runnable duringQuery, duringRegister;
+        public static int registers, failures, unregisters;
         public static int queries;
         public static int level = 2;
         public static boolean allow = true;
         public static final java.util.Map<String, Object> weather = new java.util.HashMap<>();
         public static android.database.ContentObserver observer;
         public void registerContentObserver(android.net.Uri uri, boolean subtree, android.database.ContentObserver o) {
+            if (++registers <= failures) throw new IllegalStateException("registration unavailable");
             observer = o;
+            if (duringRegister != null) duringRegister.run();
         }
-        public void unregisterContentObserver(android.database.ContentObserver o) { observer = null; }
+        public void unregisterContentObserver(android.database.ContentObserver o) { unregisters++; if (observer == o) observer = null; }
         public android.database.Cursor query(android.net.Uri uri, Object a, Object b, Object c, Object d) {
             queries++;
             var prefs = new SharedPreferences() {

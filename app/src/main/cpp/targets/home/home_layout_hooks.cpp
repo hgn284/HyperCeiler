@@ -1290,14 +1290,14 @@ struct MeasureWidgetInstall {
 
 std::optional<std::vector<nhk::ExecutableMapping>> current_mappings() {
     cold::Measure time(g_widget_startup_cost ? &g_widget_startup_cost->maps : nullptr);
-    std::ifstream maps("/proc/self/maps");
-    if (!maps) return {};
     // Only time the individual stream reads on one of every eleven snapshots.
     // The stride rotates across the six checks per new slot. Every snapshot
     // still reads and validates its entire inventory, sampled or otherwise.
     auto* sample = g_widget_startup_cost && g_widget_startup_cost->maps.count % 11 == 0
         ? &g_widget_startup_cost->sample : nullptr;
-    const auto all = home_layout::layout_inventory(maps, g_container_path, g_dart_container_path, sample);
+    const auto all = home_layout::read_layout_inventory_file(
+        "/proc/self/maps",g_container_path,g_dart_container_path,sample);
+    if(all.empty())return {};
     cold::Measure ownership(sample ? &sample->ownership : nullptr);
     std::vector<nhk::ExecutableMapping> owned;
     const auto collect = [&](const std::string &path, uint64_t begin, uint64_t end) {
