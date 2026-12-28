@@ -249,4 +249,13 @@ static void check_layout_inventory() {
     std::istringstream same(row),only_dart(row);
     assert(home_layout::layout_inventory(same,apk,apk).size()==1);
     assert(home_layout::layout_inventory(only_dart,{},apk).size()==1);
+    home_layout::InventoryCost timing;
+    std::istringstream split(std::string(block-1,'x')+"\n"+row);
+    const auto measured=home_layout::layout_inventory(split,apk,lib,&timing);
+    assert(measured.size()==1 && measured.front().path==apk+" (deleted)");
+    assert(timing.inventory.count==1 && timing.stream.count==2 && !timing.ownership.count);
+    std::istringstream invalid(row);
+    invalid.setstate(std::ios::badbit);
+    assert(home_layout::layout_inventory(invalid,apk,lib,&timing).empty());
+    assert(timing.inventory.count==2 && timing.stream.count==3);
 }

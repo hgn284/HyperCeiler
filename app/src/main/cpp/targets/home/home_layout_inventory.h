@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 #pragma once
+#include "home_first_render_cost.h"
 #include "nativehook/native_image.h"
 #include <array>
 #include <cstring>
@@ -8,13 +9,20 @@
 namespace home_layout {
 inline constexpr size_t kLayoutInventoryBlockBytes=8192;
 
+// Optional cold-start diagnostics. The stream time is part of inventory,
+// not an independent phase. Keep ownership lookup outside the parser.
+struct InventoryCost {
+    first_render::Cost inventory, stream, ownership;
+};
+
 // Each stable read still takes two independent, complete inventories. A line
 // that could belong to either container must end with its exact path (optionally
 // followed by the kernel deletion marker). Keep every possible row, including
 // writable/duplicate/sibling mappings. Only the normal NHK parser and image
 // windows decide ownership. No state is reused across reads.
 inline std::vector<nhk::FileMapping> layout_inventory(std::istream& maps,
-    std::string_view native_path, std::string_view dart_path) {
+    std::string_view native_path, std::string_view dart_path, InventoryCost* cost=nullptr) {
+    first_render::Measure elapsed(cost ? &cost->inventory : nullptr);
     std::vector<nhk::FileMapping> candidates;
     std::string selected, partial;
     size_t lines=0, bytes=0;
@@ -35,7 +43,10 @@ inline std::vector<nhk::FileMapping> layout_inventory(std::istream& maps,
     // boundary or could belong to one of the two containers.
     std::array<char,kLayoutInventoryBlockBytes> block;
     for (;;) {
-        maps.read(block.data(),block.size());
+        {
+            first_render::Measure reading(cost ? &cost->stream : nullptr);
+            maps.read(block.data(),block.size());
+        }
         const auto n=maps.gcount();
         if (maps.bad() || (maps.fail()&&!maps.eof()) || n<0 || size_t(n)>block.size()
             || size_t(n)>nhk::kMaxFileInventoryBytes-bytes) return {};

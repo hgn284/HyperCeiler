@@ -1272,6 +1272,7 @@ void init_knob_hooks() {
 namespace cold = home_layout::first_render;
 struct WidgetStartupCost {
     cold::Cost scan, install, maps, reads, diagnostics;
+    home_layout::InventoryCost sample;
 };
 
 // Slot callbacks have no context argument. Only the installing worker
@@ -1291,7 +1292,13 @@ std::optional<std::vector<nhk::ExecutableMapping>> current_mappings() {
     cold::Measure time(g_widget_startup_cost ? &g_widget_startup_cost->maps : nullptr);
     std::ifstream maps("/proc/self/maps");
     if (!maps) return {};
-    const auto all = home_layout::layout_inventory(maps, g_container_path, g_dart_container_path);
+    // Only time the individual stream reads on one of every eleven snapshots.
+    // The stride rotates across the six checks per new slot. Every snapshot
+    // still reads and validates its entire inventory, sampled or otherwise.
+    auto* sample = g_widget_startup_cost && g_widget_startup_cost->maps.count % 11 == 0
+        ? &g_widget_startup_cost->sample : nullptr;
+    const auto all = home_layout::layout_inventory(maps, g_container_path, g_dart_container_path, sample);
+    cold::Measure ownership(sample ? &sample->ownership : nullptr);
     std::vector<nhk::ExecutableMapping> owned;
     const auto collect = [&](const std::string &path, uint64_t begin, uint64_t end) {
         if (path.empty() || end <= begin) return;
@@ -8852,6 +8859,9 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
         report("scan",cost.scan);
         report("widgets",cost.install);
         report("maps",cost.maps);
+        report("sample_inventory",cost.sample.inventory);
+        report("sample_stream",cost.sample.stream);
+        report("sample_ownership",cost.sample.ownership);
         report("read",cost.reads);
         report("diagnostics",cost.diagnostics);
     }
