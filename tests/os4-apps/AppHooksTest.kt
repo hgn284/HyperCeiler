@@ -37,6 +37,7 @@ class ShellResourceFetcher {
 }
 
 fun main() {
+    testPowerRankDuration()
     testBatteryTemperature()
     testChargeTemperatureUpdates()
     testBatteryTemperatureRows()

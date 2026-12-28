@@ -278,6 +278,7 @@ def main():
         run(compiler, *tmp.glob('*.kt'), HERE / 'AppHooksTest.kt', HERE / 'BatteryTemperatureTest.kt',
             HERE / 'MoreBatteryInfoTest.kt', HERE / 'ChargeTemperatureUpdatesTest.kt',
             HERE / 'BatteryTemperatureRowsTest.kt', SRC / 'rules/securitycenter/battery/BatteryTemperatureRows.kt',
+            HERE / 'PowerRankDurationTest.kt', SRC / 'rules/securitycenter/battery/PowerRankDuration.kt',
             SRC / 'rules/securitycenter/battery/BatteryTemperature.kt',
             SRC / 'rules/securitycenter/battery/ChargeInfoRefresh.kt',
             SRC / 'rules/securitycenter/battery/ChargeTemperatureUpdates.kt',

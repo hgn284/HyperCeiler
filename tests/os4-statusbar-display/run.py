@@ -168,7 +168,8 @@ def main():
             "-include-runtime", "-d", jar, RULE / "battery/BatteryDisplayOS4.kt",
             RULE / "battery/BatteryDetailStyle.kt", RULE / "clock/ClockSlotsOS4.kt",
             RULE / "clock/ClockTextSizeOverride.kt", RULE / "clock/ClockLineAlignment.kt",
-            RULE / "clock/ClockTypography.kt",
+            RULE / "clock/ClockTypography.kt", RULE / "clock/HeaderClockSizeOS4.kt",
+            HERE / "HeaderClockSizeOS4Test.kt",
             HERE / "DisplayTest.kt", *tmp.glob("*.kt")
         ], check=True)
         subprocess.run(["java", "-jar", jar], check=True)
