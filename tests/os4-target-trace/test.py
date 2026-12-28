@@ -48,13 +48,17 @@ class Test {
         rule(camera + "UnlockTrackEyes", "CONDITION_NOT_MET");
         begin("com.miui.mediaeditor:photo_editor");
         rule("com.sevtinge.hyperceiler.libhook.rules.mediaeditor.UnlockCustomPhotoFrames", "INIT_BEGIN");
+        String editor = "com.sevtinge.hyperceiler.libhook.rules.mediaeditor.";
+        rule(editor + "UnlockAigc", "DEXKIT_DECLINED");
+        rule(editor + "UnlockLeicaFilter", "INIT_COMPLETE");
+        rule(editor + "UnlockAigc", "private");
         begin("other");
         rule(id, "INIT_COMPLETE");
         module("module.target", "MODULE_DISABLED");
         List<String> expected = BuildConfig.DEBUG
             ? List.of("ENTRY", "CONFIG_READY", "TARGET_READY", "TINT INIT_COMPLETE", "TINT FAILURE",
                 "LAB INIT_BEGIN", "QUALITY INIT_COMPLETE", "EYES CONDITION_NOT_MET",
-                "ENTRY", "FRAME INIT_BEGIN")
+                "ENTRY", "FRAME INIT_BEGIN", "AIGC DEXKIT_DECLINED", "FILTER INIT_COMPLETE")
             : List.of();
         if (!expected.equals(Log.seen)) throw new AssertionError(Log.seen);
     }

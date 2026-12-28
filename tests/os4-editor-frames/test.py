@@ -50,3 +50,9 @@ for stub in (owner, owner.replace('static boolean e', 'boolean e'),
                         *map(str, folder.glob('*.java'))], check=True)
         subprocess.run(['java', '-cp', tmp, package + '.Test', str(stub == owner)], check=True)
 print('PASS frame roles, independent classic condition, type guards and deferred initialization')
+
+with tempfile.TemporaryDirectory() as tmp:
+    test = Path(__file__).with_name('AiDeviceSupportTest.java')
+    subprocess.run(['javac', '--release', '17', '-d', tmp, str(src.with_name('AiDeviceSupport.java')),
+                    str(test)], check=True)
+    subprocess.run(['java', '-ea', '-cp', tmp, package + '.AiDeviceSupportTest'], check=True)
