@@ -55,6 +55,8 @@ object CCGridForHyperOSKt {
         val loader = classLoader ?: return
         val targetRadius = radius
         val iconViewClass = loadClass("miui.systemui.controlcenter.qs.tileview.QSTileItemIconView", loader)
+        // OS4's blended background skips both drawable setters and the corner radius.
+        QSPluginColors.installShape(iconViewClass)
         val stateClass = runCatching {
             loadClass("com.android.systemui.plugins.qs.QSTile\$State", loader)
         }.getOrNull()

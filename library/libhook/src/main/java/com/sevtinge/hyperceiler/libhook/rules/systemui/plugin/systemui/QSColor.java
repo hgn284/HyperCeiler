@@ -49,7 +49,7 @@ public class QSColor extends BaseHook {
     public static void pluginHook(ClassLoader classLoader) {
         String TAG = "QSColor";
         load();
-        if (small) {
+        if (small && !QSPluginColors.installSmall(classLoader, bgColor, color)) {
             try {
                 findAndHookConstructor("miui.systemui.controlcenter.qs.tileview.QSTileItemIconView", classLoader, Context.class, Context.class, AttributeSet.class, new IMethodHook() {
                     @Override
@@ -89,7 +89,7 @@ public class QSColor extends BaseHook {
             } catch (Throwable ignore) {}
         }
 
-        if (big) {
+        if (big && !QSPluginColors.installCard(classLoader, bigBgColor, bigColor)) {
             findAndHookConstructor("miui.systemui.controlcenter.qs.tileview.QSCardItemIconView", classLoader, Context.class, Context.class, AttributeSet.class, new IMethodHook() {
                 @Override
                 public void after(HookParam param) {
@@ -102,7 +102,8 @@ public class QSColor extends BaseHook {
                 public void after(HookParam param) {
                     LinearLayout linearLayout = (LinearLayout) param.getThisObject();
                     int cornerRadius = linearLayout.getContext().getResources().getIdentifier("control_center_universal_corner_radius", "dimen", "miui.systemui.plugin");
-                    cornerRadiusF = linearLayout.getContext().getResources().getDimensionPixelSize(cornerRadius);
+                    cornerRadiusF = cornerRadius == 0 ? -1 :
+                        linearLayout.getContext().getResources().getDimensionPixelSize(cornerRadius);
                     id = linearLayout.getContext().getResources().getIdentifier("qs_card_wifi_background_enabled", "drawable", "miui.systemui.plugin");
                 }
             });
@@ -116,12 +117,12 @@ public class QSColor extends BaseHook {
                     int i = com.sevtinge.hyperceiler.libhook.base.BaseHook.getIntField(state, "state");
                     LinearLayout linearLayout = (LinearLayout) param.getThisObject();
                     if (i == 2) {
-                        if (id == -1) {
-                            XposedLog.w(TAG, "QSCardItemView id is -1!!");
+                        if (id <= 0) {
+                            XposedLog.w(TAG, "Card background unavailable");
                             return;
                         }
                         Drawable drawable = linearLayout.getContext().getTheme().getResources().getDrawable(id, linearLayout.getContext().getTheme());
-                        drawable.setTint(bigBgColor);
+                        drawable.mutate().setTint(bigBgColor);
                         linearLayout.setBackground(drawable);
                     }
                 }
