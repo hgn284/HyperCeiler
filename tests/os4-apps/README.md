@@ -11,6 +11,15 @@ python tests/os4-apps/sticky.py
 
 `run.py` 会直接编译 `ChargeInfoRefresh.kt` 和 `ChargeTemperatureUpdates.kt`，一并运行 `MoreBatteryInfoTest.kt` 与温度监听测试，无需预编译的模块 JAR。测试会反复创建、替换和销毁 50 轮页面，检查后台热重载、旧广播延迟送达以及注册被拒绝后再次绑定。测试结束时，模拟环境的注册和注销次数必须一致，接收器数量必须为零。
 
+## 控制中心磁贴与安全模式配置
+
+```sh
+python tests/os4-apps/fix_tiles.py
+python tests/os4-apps/safe_mode_config.py --kotlin-home "$KOTLIN_HOME"
+```
+
+第一个用例直接执行 `FixTilesList` 的回调，核对手机和平板资源合并、原始顺序、自定义磁贴及重复项处理。第二个用例用实际的安全模式页面 XML 对照 `CrashScope`，检查五个开关、系统设置新旧键的九种组合、单项和全局重置范围，以及崩溃属性的独立性。`KOTLIN_HOME` 为包含 `lib/kotlin-compiler.jar` 的 Kotlin 编译器目录。两个用例均在主机临时目录运行，不读写设备设置。
+
 ## 天气启动配置通道
 
 在仓库根目录将 `CXX` 指向 Android NDK 的 `aarch64-linux-android35-clang++`，使用以下命令编译独立测试。
