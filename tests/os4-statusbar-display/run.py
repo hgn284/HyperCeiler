@@ -53,12 +53,12 @@ def verify(index):
     prefix = "com.android.systemui."
     targets = []
 
-    def check(owner, fields=None, methods=None):
+    def check(owner, fields=None, methods=None, static=False):
         c = classes[owner]
         for key, expected in [("fields", fields), ("methods", methods)]:
             for name, desc in (expected or {}).items():
                 matches = [m for m in c[key] if m["name"] == name and
-                           m.get("descriptor", m.get("type")) == desc and not m["flags"] & 8
+                           m.get("descriptor", m.get("type")) == desc and bool(m["flags"] & 8) == static
                            and (key == "fields" or m["code_offset"])]
                 if len(matches) != 1:
                     raise ValueError((owner, name, desc))
@@ -99,6 +99,13 @@ def verify(index):
           methods={"getActivityInOutRes": "()Lkotlinx/coroutines/flow/Flow;"})
     check(prefix + "statusbar.phone.NotificationIconContainer", {"mMaxIcons": "I", "mMaxStaticIcons": "I"},
           {"onMeasure": "(II)V", "calculateIconXTranslations": "()V", "setMaxIconsAmount": "(I)V"})
+    check(prefix + "statusbar.phone.ui.StatusBarIconList",
+          {"mSlots": "Ljava/util/ArrayList;", "mViewOnlySlots": "Ljava/util/List;"})
+    check(prefix + "statusbar.phone.ui.StatusBarIconList$Slot", {"mName": "Ljava/lang/String;"})
+    check(prefix + "statusbar.dagger.CentralSurfacesDependenciesModule_ProvideStatusBarIconListFactory",
+          methods={"provideStatusBarIconList":
+                   "(Landroid/content/Context;)Lcom/android/systemui/statusbar/phone/ui/StatusBarIconList;"},
+          static=True)
     print(f'PASS {index.name}: {len(targets)} static signatures, not device behavior')
 
 
@@ -167,6 +174,7 @@ def main():
             "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-kotlin-home", args.kotlin_home,
             "-include-runtime", "-d", jar, RULE / "battery/BatteryDisplayOS4.kt",
             RULE / "battery/BatteryDetailStyle.kt", RULE / "clock/ClockSlotsOS4.kt",
+            RULE / "icon/all/SignalSlotOrderOS4.kt", HERE / "SignalSlotOrderOS4Test.kt",
             RULE / "clock/ClockTextSizeOverride.kt", RULE / "clock/ClockLineAlignment.kt",
             RULE / "clock/ClockTypography.kt", RULE / "clock/HeaderClockSizeOS4.kt",
             HERE / "HeaderClockSizeOS4Test.kt",

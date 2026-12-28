@@ -312,6 +312,7 @@ private fun testClockTypography() {
 }
 
 fun main() {
+    testSignalSlotOrderOS4()
     testHeaderClockSizeOS4()
     testClockTypography()
     testClockLineAlignment()
