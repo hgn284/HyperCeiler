@@ -20,6 +20,8 @@ package com.sevtinge.hyperceiler.libhook.rules.systemui.navigation;
 
 import static com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isHyperOSVersion;
 
+import android.content.res.Configuration;
+import android.content.res.Resources;
 import android.graphics.RectF;
 import android.view.View;
 
@@ -64,13 +66,27 @@ public class HandleLineCustom extends BaseHook {
             if (compute.getReturnType() != void.class || Modifier.isStatic(compute.getModifiers())
                     || bounds.getType() != RectF.class || Modifier.isStatic(bounds.getModifiers())) return;
             bounds.setAccessible(true);
+            final int portrait = PrefsBridge.getInt("system_ui_navigation_handle_custom_width", -1);
+            final int landscape = PrefsBridge.getInt("system_ui_navigation_handle_custom_width_land", -1);
+            final int bottom = PrefsBridge.getInt("system_ui_navigation_handle_custom_height", 600);
+            final Field width = portrait >= 0 || landscape >= 0 ? nativeWidth(type) : null;
             hookMethod(compute, new IMethodHook() {
                 @Override
                 public void after(HookParam param) {
                     if (!Boolean.TRUE.equals(param.getArgs()[0])) return;
                     View handle = (View) param.getThisObject();
                     try {
-                        fitPill((RectF) bounds.get(handle), handle.getHeight());
+                        RectF pill = (RectF) bounds.get(handle);
+                        int height = handle.getHeight();
+                        fitPill(pill, height);
+                        if (width == null && bottom == 600) return;
+                        Resources res = handle.getResources();
+                        int orientation = res.getConfiguration().orientation;
+                        boolean land = orientation == Configuration.ORIENTATION_LANDSCAPE;
+                        if (!land && orientation != Configuration.ORIENTATION_PORTRAIT) return;
+                        sizePill(pill, handle.getWidth(), height, res.getDisplayMetrics().density,
+                            width == null ? 0f : width.getFloat(handle), land ? landscape : portrait,
+                            land ? 600 : 400, bottom);
                     } catch (IllegalAccessException ignored) {
                         // Leave the host's geometry intact if the field becomes inaccessible.
                     }
@@ -79,6 +95,38 @@ public class HandleLineCustom extends BaseHook {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
             // Other SystemUI layouts still use the radius and color resources above.
         }
+    }
+
+    private static Field nativeWidth(Class<?> type) {
+        try {
+            Field field = type.getDeclaredField("mHandleWidth");
+            if (field.getType() != float.class || Modifier.isStatic(field.getModifiers())) return null;
+            field.setAccessible(true);
+            return field;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+            return null;
+        }
+    }
+
+    // Called only after the host has recomputed its rectangle. Scale the animated
+    // width relative to the stock resting width without changing gesture targets.
+    static void sizePill(RectF pill, int width, int height, float density, float nativeWidth,
+                         int widthDp, int maxWidthDp, int bottomTenths) {
+        if (pill == null || pill.isEmpty() || width <= 0 || height <= 0
+                || !Float.isFinite(density) || density <= 0f
+                || !Float.isFinite(pill.width()) || !Float.isFinite(pill.height())) return;
+        // The XML default 600 means the original position. Other values are tenths of a dp.
+        if (bottomTenths != 600 && bottomTenths >= 0 && bottomTenths <= 1000 && pill.height() <= height) {
+            float inset = Math.min(bottomTenths * density / 10f, height - pill.height());
+            pill.offset(0f, height - inset - pill.bottom);
+        }
+        if (widthDp < 0 || widthDp > maxWidthDp || !Float.isFinite(nativeWidth) || nativeWidth <= 0f) return;
+        float center = (pill.left + pill.right) / 2f;
+        float room = Math.min(center, width - center);
+        if (room <= 0f) return;
+        float half = Math.min(room, widthDp * density * (pill.width() / nativeWidth) / 2f);
+        pill.left = center - half;
+        pill.right = center + half;
     }
 
     // OS4 subtracts both the bottom inset and the full diameter from the view

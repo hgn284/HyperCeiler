@@ -28,7 +28,28 @@ public class RectF {
     public void offset(float x,float y){left+=x;right+=x;top+=y;bottom+=y;}
 }
 """)
-    write('android.view.View', 'public class View { public int getHeight(){return 33;} }')
+    write('android.util.DisplayMetrics', 'public class DisplayMetrics { public float density=3f; }')
+    write('android.content.res.Configuration', """
+public class Configuration {
+    public static final int ORIENTATION_LANDSCAPE=2, ORIENTATION_PORTRAIT=1;
+    public int orientation=1;
+}
+""")
+    write('android.content.res.Resources', """
+public class Resources {
+    private final Configuration config=new Configuration();
+    public Configuration getConfiguration(){return config;}
+    public android.util.DisplayMetrics getDisplayMetrics(){return new android.util.DisplayMetrics();}
+}
+""")
+    write('android.view.View', """
+public class View {
+    private final android.content.res.Resources res=new android.content.res.Resources();
+    public android.content.res.Resources getResources(){return res;}
+    public int getHeight(){return 33;}
+    public int getWidth(){return 480;}
+}
+""")
     write(BASE + '.utils.api.DeviceHelper', """
 public class DeviceHelper {
     public static class System {
@@ -40,7 +61,18 @@ public class DeviceHelper {
     write('com.sevtinge.hyperceiler.common.log.XposedLog',
           'public class XposedLog { public static void w(Object... args){} }')
     write('com.sevtinge.hyperceiler.common.utils.PrefsBridge', """
-public class PrefsBridge { public static int getInt(String key,int fallback){return fallback;} }
+public class PrefsBridge {
+    public static boolean size;
+    public static int getInt(String key,int fallback){
+        if(!size)return fallback;
+        return switch(key){
+            case "system_ui_navigation_handle_custom_width" -> 100;
+            case "system_ui_navigation_handle_custom_width_land" -> 120;
+            case "system_ui_navigation_handle_custom_height" -> 15;
+            default -> fallback;
+        };
+    }
+}
 """)
     write(API + '.common.HookParam', """
 public record HookParam(Object owner, boolean dirty) {
@@ -90,6 +122,11 @@ public class Check {
         private final RectF mLastPillRect=new RectF(-14.4f,8.48f);
         private void computePillGeometry(boolean dirty){}
     }
+    static class Sized extends View {
+        private float mHandleWidth=460f;
+        private final RectF mLastPillRect=new RectF(10,22);
+        private void computePillGeometry(boolean dirty){}
+    }
     static class WrongField extends View {
         private Object mLastPillRect;
         private void computePillGeometry(boolean dirty){}
@@ -127,6 +164,45 @@ public class Check {
         BaseHook.hook.after(new HookParam(view,true));
         near(view.mLastPillRect.top,5.06f);
         near(view.mLastPillRect.bottom,27.94f);
+        com.sevtinge.hyperceiler.common.utils.PrefsBridge.size=true;
+        init(true,Sized.class,true);
+        Sized sized=new Sized();
+        RectF rect=sized.mLastPillRect;
+        BaseHook.hook.after(new HookParam(sized,true));
+        near(rect.left,90);near(rect.width(),300);near(rect.bottom,28.5f);
+        BaseHook.hook.after(new HookParam(sized,false));
+        near(rect.width(),300);
+        sized.getResources().getConfiguration().orientation=2;
+        rect.left=10;rect.right=470;
+        BaseHook.hook.after(new HookParam(sized,true));
+        near(rect.left,60);near(rect.width(),360);near(rect.bottom,28.5f);
+        near(sized.mHandleWidth,460);
+        // Retain press scale and center. Oversized insets and widths stay inside the host.
+        rect.left=-13;rect.right=493;
+        HandleLineCustom.sizePill(rect,480,33,3f,460,100,400,0);
+        near(rect.width(),330);near(rect.left,75);near(rect.bottom,33);
+        HandleLineCustom.sizePill(rect,480,33,3f,330,350,400,900);
+        near(rect.left,0);near(rect.width(),480);near(rect.top,0);
+        for (float unusable : new float[]{0,-1,Float.NaN,Float.POSITIVE_INFINITY}) {
+            HandleLineCustom.sizePill(rect,480,33,3f,unusable,110,400,600);
+            near(rect.width(),480);near(rect.top,0);
+            HandleLineCustom.sizePill(rect,480,33,unusable,460,110,400,15);
+            near(rect.width(),480);near(rect.top,0);
+        }
+        // A build without mHandleWidth can still use the bottom control.
+        init(true,Handle.class,true);
+        view=new Handle();
+        BaseHook.hook.after(new HookParam(view,true));
+        near(view.mLastPillRect.width(),460);near(view.mLastPillRect.bottom,28.5f);
+        for (int dpi:new int[]{240,320,420,480,523,560,640})
+            for (int target:new int[]{0,85,100,254,400,430,600})
+                for(int limit:new int[]{400,600}) {
+                    RectF r=new RectF(8,20);
+                    float density=dpi/160f;
+                    HandleLineCustom.sizePill(r,480,33,density,460,target,limit,15);
+                    near(r.width(),target>limit?460:Math.min(480,target*density));
+                    near(r.bottom,33-1.5f*density);
+                }
         // Vary density, available height and radius independently.
         for(int dpi:new int[]{320,420,480,523,560,640})
             for(int dp:new int[]{8,10,14,20})
@@ -141,7 +217,7 @@ public class Check {
         check(-4,34,33,-4);
         check(0,12,33,0);
         HandleLineCustom.fitPill(null,33);
-        System.out.println("PASS handle geometry, 120 dimension combinations, callback, fallback and idempotence");
+        System.out.println("PASS OS4 portrait, landscape, insets, press scale, 98 width and 120 radius combinations, callback, fallback and idempotence");
     }
 }
 """)

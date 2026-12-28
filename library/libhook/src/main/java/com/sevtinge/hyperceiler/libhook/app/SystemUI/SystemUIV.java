@@ -83,6 +83,7 @@ import com.sevtinge.hyperceiler.libhook.rules.systemui.lockscreen.NotificationSh
 import com.sevtinge.hyperceiler.libhook.rules.systemui.lockscreen.RemoveCamera;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.lockscreen.ScramblePIN;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.navigation.HandleLineCustom;
+import com.sevtinge.hyperceiler.libhook.rules.systemui.navigation.HideGestureLine;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.navigation.NavigationCustom;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.navigation.RotationButton;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.other.AutoSEffSwitchForSystemUi;
@@ -221,9 +222,15 @@ public class SystemUIV extends BaseLoad {
         initHook(HideStrongToast.INSTANCE, PrefsBridge.getBoolean("system_ui_status_bar_hide_smart_strong_toast"));
 
         // 导航栏
-        initHook(new HandleLineCustom(), PrefsBridge.getBoolean("system_ui_navigation_handle_custom"));
+        final boolean hideLine = PrefsBridge.getBoolean("system_ui_hide_navigation_bar");
+        final boolean hideHandleOnly = hideLine && isHyperOSVersion(4f);
+        initHook(new HandleLineCustom(), !hideHandleOnly && PrefsBridge.getBoolean("system_ui_navigation_handle_custom"));
         initHook(new NavigationCustom(), PrefsBridge.getBoolean("system_ui_navigation_custom"));
-        initHook(new HideNavigationBar(), PrefsBridge.getBoolean("system_ui_hide_navigation_bar"));
+        if (hideHandleOnly) {
+            initHook(new HideGestureLine(), true);
+        } else {
+            initHook(new HideNavigationBar(), hideLine);
+        }
         initHook(new RotationButton(), PrefsBridge.getStringAsInt("system_framework_other_rotation_button_int", 0) != 0);
 
         // 通知与控制中心

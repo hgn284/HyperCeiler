@@ -151,8 +151,11 @@ public class SystemUIB extends BaseLoad {
         initHook(new com.sevtinge.hyperceiler.libhook.rules.systemui.navigation.BackGestureWidthOS4(),
             isHyperOSVersion(4f));
         final boolean os4 = isHyperOSVersion(4f);
+        final boolean hideLine = PrefsBridge.getBoolean("system_ui_hide_navigation_bar");
+        final boolean customLine = PrefsBridge.getBoolean("system_ui_navigation_handle_custom");
         if (os4) {
-            initHook(new HandleLineCustom(), PrefsBridge.getBoolean("system_ui_navigation_handle_custom"));
+            // The hide switch disables its dependents but keeps their saved choices.
+            initHook(new HandleLineCustom(), customLine && !hideLine);
             initHook(new NavigationCustom(), PrefsBridge.getBoolean("system_ui_navigation_custom"));
         }
         // PluginHelper
@@ -230,8 +233,7 @@ public class SystemUIB extends BaseLoad {
 
         // 导航栏
         // Hides only the drawn gesture line via color replacements; keeps touch area intact.
-        initHook(new HideGestureLine(), PrefsBridge.getBoolean("system_ui_hide_navigation_bar")
-            && !PrefsBridge.getBoolean("system_ui_navigation_handle_custom"));
+        initHook(new HideGestureLine(), hideLine && (os4 || !customLine));
         initHook(RotationButtonB.INSTANCE, PrefsBridge.getStringAsInt("system_framework_other_rotation_button_int", 0) != 0);
 
         // 控制与通知中心
