@@ -280,6 +280,25 @@ def main():
             SRC / 'base/FrameworkHookGate.java', SRC / 'provider/WeatherPrefsSnapshot.java',
             SRC / 'rules/weather/WeatherNativeEndpointOS4.java', SRC / 'rules/weather/WeatherPrefObserverOS4.java')
         run(jdk / 'java', '-cp', tmp, 'com.sevtinge.hyperceiler.libhook.rules.weather.WeatherTest')
+        (tmp / 'Log.java').write_text('''package android.util;
+public class Log {
+    public static final java.util.List<String> lines = new java.util.concurrent.CopyOnWriteArrayList<>();
+    public static boolean fail;
+    public static int i(String tag, String line) {
+        if (fail) throw new IllegalStateException("no logging");
+        lines.add(tag + "/" + line);
+        return 0;
+    }
+}''', encoding='utf-8')
+        for debug in ('false', 'true'):
+            (tmp / 'BuildConfig.java').write_text(
+                'package com.sevtinge.hyperceiler.libhook; public class BuildConfig {'
+                f'public static final boolean DEBUG = {debug};}}', encoding='utf-8')
+            run(jdk / 'javac', '--release', '21', '-d', tmp, tmp / 'Log.java',
+                tmp / 'BuildConfig.java', HERE / 'LauncherStartupTraceTest.java',
+                SRC / 'rules/home/other/LauncherStartupTrace.java')
+            run(jdk / 'java', '-cp', tmp,
+                'com.sevtinge.hyperceiler.libhook.rules.home.other.LauncherStartupTraceTest')
 
 
 if __name__ == '__main__':
