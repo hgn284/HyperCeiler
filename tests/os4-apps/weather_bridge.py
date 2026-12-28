@@ -16,6 +16,14 @@ FILES = ["rules/weather/WeatherNativeBridgeOS4.java", "rules/weather/WeatherNati
          "rules/weather/WeatherPrefObserverOS4.java", "rules/weather/WeatherDisplayLevelOS4.java",
          "base/FrameworkHookGate.java", "provider/WeatherPrefsSnapshot.java"]
 stubs = dict(JAVA)
+stubs["com.sevtinge.hyperceiler.libhook.BuildConfig"] = "public static final boolean DEBUG=true;"
+stubs["android.util.Log"] = """
+    public static final java.util.concurrent.atomic.AtomicInteger count = new java.util.concurrent.atomic.AtomicInteger();
+    public static int d(String tag,String event) {
+        if (!tag.equals("HCWeather")) throw new AssertionError(tag);
+        return count.incrementAndGet();
+    }
+"""
 stubs["android.os.Parcel"] += " public int dataPosition(){return 0;}"
 stubs["android.os.Looper"] = " public static Looper getMainLooper(){return new Looper();}"
 stubs["android.os.Handler"] = """

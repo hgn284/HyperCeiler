@@ -18,7 +18,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicIntegerArray;
 
 /** HWS1 configuration transport; transporting a setting does not implement its native consumer. */
 public final class WeatherNativeEndpointOS4 {
@@ -59,12 +59,24 @@ public final class WeatherNativeEndpointOS4 {
     private boolean lastSuperseded;
     private long lastRefreshNs;
     private long retryDelayNs = ACTIVE_REFRESH_NS;
-    private final AtomicInteger traceCount = new AtomicInteger();
+    private final AtomicIntegerArray traceCounts = BuildConfig.DEBUG ? new AtomicIntegerArray(6) : null;
 
     // Correlate native startup and worker timings in debug builds without logging
-    // identities, provider data or preferences. Bound output even for a broken peer.
+    // identities, provider data or preferences. Reserve independent slots so
+    // display hints and retries cannot consume the publication/response logs.
     void trace(String event) {
-        if (BuildConfig.DEBUG && traceCount.get() < 80 && traceCount.getAndIncrement() < 80) {
+        if (traceCounts == null) return;
+        int group = switch (event) {
+            case "published" -> 0;
+            case "pending" -> 1;
+            case "available" -> 2;
+            case "display hint applied" -> 3;
+            case "refresh failed" -> 4;
+            default -> 5;
+        };
+        // Keep the previous 80-message ceiling across all groups.
+        int limit = group < 4 ? 16 : 8;
+        if (traceCounts.get(group) < limit && traceCounts.getAndIncrement(group) < limit) {
             Log.d("HCWeather", event);
         }
     }

@@ -21,6 +21,8 @@ extern "C" void hc_home_diagnostic_sample();
 #include "home_infinite_scroll.h"
 #include "home_binding_retry.h"
 #include "home_first_render.h"
+#include "home_first_render_cost.h"
+#include <cinttypes>
 #include "home_scalar_feature_resolver.h"
 #include "home_columns_feature_resolver.h"
 #include "home_indicator_feature_resolver.h"
@@ -1267,7 +1269,26 @@ void init_knob_hooks() {
 #undef HC_SET_HOOK
 }
 
+namespace cold = home_layout::first_render;
+struct WidgetStartupCost {
+    cold::Cost scan, install, maps, reads, diagnostics;
+};
+
+// Slot callbacks have no context argument. Only the installing worker
+// contributes, and only inside a complete first-render widget group.
+thread_local WidgetStartupCost* g_widget_startup_cost = nullptr;
+struct MeasureWidgetInstall {
+    WidgetStartupCost* previous;
+    cold::Measure elapsed;
+    explicit MeasureWidgetInstall(WidgetStartupCost& cost)
+        : previous(g_widget_startup_cost), elapsed(&cost.install) {
+        g_widget_startup_cost = &cost;
+    }
+    ~MeasureWidgetInstall() { g_widget_startup_cost = previous; }
+};
+
 std::optional<std::vector<nhk::ExecutableMapping>> current_mappings() {
+    cold::Measure time(g_widget_startup_cost ? &g_widget_startup_cost->maps : nullptr);
     std::ifstream maps("/proc/self/maps");
     if (!maps) return {};
     const auto all = home_layout::layout_inventory(maps, g_container_path, g_dart_container_path);
@@ -1290,7 +1311,10 @@ bool stable_read(const Slot &slot, Words &words) {
     const auto before = current_mappings();
     if (!before || nhk::mapping_state(*before, address, expected, sizeof(words))
             != nhk::MappingState::same) return false;
-    if (!nhk::safe_read(slot.address, std::as_writable_bytes(std::span(&words, 1)))) return false;
+    {
+        cold::Measure time(g_widget_startup_cost ? &g_widget_startup_cost->reads : nullptr);
+        if (!nhk::safe_read(slot.address, std::as_writable_bytes(std::span(&words, 1)))) return false;
+    }
     const auto after = current_mappings();
     return after && nhk::mapping_state(*after, address, expected, sizeof(words))
         == nhk::MappingState::same;
@@ -1430,6 +1454,7 @@ nhk::InlineHookHost<kPatchWords> &slot_host() {
 #endif
         };
         value.on_diagnostic=[](const nhk::DiagnosticEvent& event){
+            cold::Measure time(g_widget_startup_cost ? &g_widget_startup_cost->diagnostics : nullptr);
             size_t index=0;for(;index<g_slots.size();++index)if(g_slots[index].address==event.address)break;
             nhk::android_diagnostics::bank("home.layout",index,event,diagnostic_feature(index));
         };
@@ -8609,7 +8634,12 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
 #ifdef HYPERCEILER_DOCK_NATIVE_MOTION
     const auto scan_started=monotonic_ms();
 #endif
-    if(!ensure_runtime_features(insets,scale,std::move(opened)))return;
+    WidgetStartupCost cost;
+    const bool measure_widgets = worker && config.object_scales[2].enabled;
+    {
+        cold::Measure time(measure_widgets ? &cost.scan : nullptr);
+        if(!ensure_runtime_features(insets,scale,std::move(opened)))return;
+    }
 #ifdef HYPERCEILER_DOCK_NATIVE_MOTION
     const auto scan_finished=monotonic_ms();
 #endif
@@ -8718,7 +8748,13 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
     const bool order_valid=nhk::valid_slot_order(g_slots,order);
     auto install_first_render=[&] {
         if(!order_valid)return false;
-        const auto ensure=[](std::span<const size_t> part){
+        const auto ensure=[&](std::span<const size_t> part){
+            if (measure_widgets && !part.empty() && part.front() == kWidgetScaleSlot
+                && g_runtime_features.widget && part.size() == g_runtime_features.widget->builders.size()
+                && part.back() == kWidgetScaleSlot + part.size() - 1) {
+                MeasureWidgetInstall measure(cost);
+                return nhk::ensure_slots_live(g_slots,slot_host(),part);
+            }
             return nhk::ensure_slots_live(g_slots,slot_host(),part);
         };
         // Both the hotseat and off-screen widgets can cache stock dimensions
@@ -8804,6 +8840,21 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
     for(unsigned i=6;i<=7;++i)g_knobs[i].hook_armed=nhk::slot_ready(g_slots[kKnobHookSlotBase+i]);
     hc_layout_dart_IndicatorDot_armed=nhk::slot_ready(g_slots[kIndicatorDotSlot]);
     (void)publish_hooks();
+    // Log after publication, outside the slot callbacks. No per-slot log,
+    // process paths, positions or widget names. A failed clock reports -1.
+    if (cost.install.count) {
+        const auto report=[](const char* stage, const cold::Cost& sample) {
+            __android_log_print(ANDROID_LOG_INFO,kTag,
+                "first-render cost stage=%s calls=%u elapsed_us=%" PRId64
+                " cpu_us=%" PRId64 " max_us=%" PRId64,
+                stage, sample.count, sample.wall, sample.cpu, sample.peak);
+        };
+        report("scan",cost.scan);
+        report("widgets",cost.install);
+        report("maps",cost.maps);
+        report("read",cost.reads);
+        report("diagnostics",cost.diagnostics);
+    }
     // The normal worker adopts these slots. Never wait for it while the first
     // icon/Hotseat controller is about to cache its dimensions.
     // Do not finish the general loader prime: the other layout knobs still

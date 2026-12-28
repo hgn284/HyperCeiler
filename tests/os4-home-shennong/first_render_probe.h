@@ -1,10 +1,32 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 #pragma once
 #include "home_feature_code.h"
+#include "home_first_render_cost.h"
 #include "home_layout_inventory.h"
 #include "nativehook/memory_read.h"
 #include <cassert>
+#include <sstream>
 #include <tuple>
+
+static void check_first_render_cost() {
+    using namespace home_layout::first_render;
+    Cost totals;
+    totals.add({20,10},{120,23});
+    totals.add({121,24},{144,35});
+    assert(totals.count==2 && totals.wall==123 && totals.peak==100 && totals.cpu==24);
+    // A clock failure must not turn into a large unsigned duration. Keep
+    // counting calls and sampling the other clock independently.
+    totals.add({145,-1},{160,36});
+    totals.add({160,36},{160,36});
+    assert(totals.count==4 && totals.cpu==-1 && totals.wall==138 && totals.peak==100);
+    Cost reversed;
+    reversed.add({10,2},{9,3});
+    reversed.add({11,3},{14,4});
+    assert(reversed.wall==-1 && reversed.peak==-1 && reversed.cpu==2);
+    { Measure idle(nullptr); }
+    { Measure measure(&reversed); }
+    assert(reversed.count==3);
+}
 
 static void check_read_regions() {
     const std::string a=" 1000-2000\tr-xp 0000a000 08:02 17 /space between words\n";
@@ -136,6 +158,21 @@ static void check_layout_inventory() {
     const std::string sibling="2000-3000 rw-s 00003000 0a:02 533 /other/split.apk";
     const std::string alt="3000-4000 r-xp 00000000 08:01 534 "+apk+"\n";
     compare_apks(row+sibling+".bak\n"+alt+row+sibling,4);
+    // An ignored, malformed or shorter line cannot reuse the tail of a
+    // previously selected row. Check literal fields independently of the
+    // full stream parser, which shares the same single-row decoder.
+    const std::string last="9000-a000 rw-s 00003000 0a:02 533 /z.apk";
+    for (size_t split=0;split<=last.size();++split) {
+        const auto prefix=row+"malformed.apk\n";
+        const auto pad=std::string(block-prefix.size()-1-split,'x')+"\n";
+        std::istringstream in(prefix+pad+last);
+        const auto rows=home_layout::launcher_apk_inventory(in);
+        assert(rows.size()==2 && rows[0].path==apk+" (deleted)" && rows[0].executable);
+        const auto& m=rows[1];
+        assert(m.begin==0x9000 && m.end==0xa000 && m.file_offset==0x3000);
+        assert(m.device_major==10 && m.device_minor==2 && m.inode==533);
+        assert(!m.executable && m.writable && m.path=="/z.apk");
+    }
     compare_apks(row+sibling+" (deleted) (deleted)\n"+sibling+"/x.so\n",1);
     compare_apks(row+std::string(nhk::kMaxFileInventoryLines,'\n'),0);
     compare_apks(row+std::string(nhk::kMaxFileInventoryBytes-row.size(),'x'),0);

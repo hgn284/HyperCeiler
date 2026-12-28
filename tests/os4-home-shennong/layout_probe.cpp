@@ -370,6 +370,7 @@ int main(int argc, char** argv) {
     const Code& code = *parsed;
     check_executable_inventory(image,code);
     check_boundary_budgets();
+    check_first_render_cost();
     check_layout_inventory();
     check_read_regions();
     std::cout << "first-render inventory equivalence and rejection guards passed\n";

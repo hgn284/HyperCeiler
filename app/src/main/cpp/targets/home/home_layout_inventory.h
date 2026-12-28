@@ -3,7 +3,7 @@
 #include "nativehook/native_image.h"
 #include <array>
 #include <cstring>
-#include <sstream>
+#include <istream>
 
 namespace home_layout {
 inline constexpr size_t kLayoutInventoryBlockBytes=8192;
@@ -15,15 +15,18 @@ inline constexpr size_t kLayoutInventoryBlockBytes=8192;
 // windows decide ownership. No state is reused across reads.
 inline std::vector<nhk::FileMapping> layout_inventory(std::istream& maps,
     std::string_view native_path, std::string_view dart_path) {
-    std::string candidates, partial;
+    std::vector<nhk::FileMapping> candidates;
+    std::string selected, partial;
     size_t lines=0, bytes=0;
-    const auto consume=[&](std::string_view line) {
+    const auto consume=[&](std::string_view line, bool joined) {
         if (++lines>nhk::kMaxFileInventoryLines) return false;
         const auto normalized=nhk::strip_deleted(line);
         if ((!native_path.empty() && normalized.ends_with(native_path))
             || (!dart_path.empty() && normalized.ends_with(dart_path))) {
-            candidates.append(line.data(),line.size());
-            candidates.push_back('\n');
+            // Most lines can be discarded without copying. Only the split
+            // rows already have their own trailing NUL in partial.
+            if (!joined) selected.assign(line);
+            nhk::append_file_mapping(candidates, joined ? partial : selected);
         }
         return true;
     };
@@ -46,10 +49,10 @@ inline std::vector<nhk::FileMapping> layout_inventory(std::istream& maps,
                 break;
             }
             if (partial.empty()) {
-                if (!consume({p,size_t(nl-p)})) return {};
+                if (!consume({p,size_t(nl-p)}, false)) return {};
             } else {
                 partial.append(p,size_t(nl-p));
-                if (!consume(partial)) return {};
+                if (!consume(partial, true)) return {};
                 partial.clear();
             }
             p=nl+1;
@@ -59,10 +62,8 @@ inline std::vector<nhk::FileMapping> layout_inventory(std::istream& maps,
     }
     // As in parse_file_mappings, charge a virtual newline even for an
     // unterminated final row. Never return an earlier valid prefix on overflow.
-    if (!partial.empty() && (bytes>=nhk::kMaxFileInventoryBytes || !consume(partial))) return {};
-    if (candidates.empty()) return {};
-    std::istringstream selected(std::move(candidates));
-    return nhk::parse_file_mappings(selected);
+    if (!partial.empty() && (bytes>=nhk::kMaxFileInventoryBytes || !consume(partial, true))) return {};
+    return candidates;
 }
 
 // The caller does not know which APK contains the launcher yet. Keep all

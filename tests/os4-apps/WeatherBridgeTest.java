@@ -41,6 +41,24 @@ public class WeatherBridgeTest {
     }
 
     public static void main(String[] args) {
+        var endpoint = new WeatherNativeEndpointOS4();
+        var count = android.util.Log.count;
+        for (int i=0; i<100; i++) endpoint.trace("display hint applied");
+        assert count.get()==16;
+        endpoint.trace("pending");
+        endpoint.trace("published");
+        endpoint.trace("available");
+        assert count.get()==19;
+        java.util.stream.IntStream.range(0,256).parallel().forEach(i -> {
+            endpoint.trace("pending");
+            endpoint.trace("published");
+            endpoint.trace("available");
+            endpoint.trace("route registered");
+            endpoint.trace("refresh failed");
+        });
+        assert count.get()==80;
+        System.out.println("PASS separate display and weather response diagnostics within 80 messages");
+
         final String name = "com.miui.weather2", key = "deviceLevelList";
         var prefs = PrefsBridge.prefs;
         prefs.put(ALLOW,true);
