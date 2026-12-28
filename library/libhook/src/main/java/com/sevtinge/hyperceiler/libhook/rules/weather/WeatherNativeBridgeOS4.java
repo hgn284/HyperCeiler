@@ -22,20 +22,24 @@ public final class WeatherNativeBridgeOS4 extends BaseHook {
             int.class, Parcel.class, Parcel.class, int.class, new IMethodHook() {
                 @Override public void before(HookParam param) {
                     if ((int) param.getArgs()[0] != WeatherNativeEndpointOS4.TRANSACTION_CODE) return;
+                    endpoint.trace("HWS1 transaction matched");
                     Parcel data = (Parcel) param.getArgs()[1];
                     Parcel reply = (Parcel) param.getArgs()[2];
                     if (reply == null) { param.setResult(false); return; }
                     if (data == null) {
                         WeatherNativeEndpointOS4.writeReply(reply, null);
+                        endpoint.trace("HWS1 reply written");
                         param.setResult(true);
                         return;
                     }
+                    endpoint.trace("HWS1 parcels present");
                     int position = data.dataPosition();
                     WeatherNativeEndpointOS4.Snapshot result = null;
                     try { result = endpoint.receive(data, (int) param.getArgs()[3]); }
                     catch (RuntimeException unavailable) { endpoint.trace("transaction failed"); }
                     finally { data.setDataPosition(position); }
                     WeatherNativeEndpointOS4.writeReply(reply, result);
+                    endpoint.trace("HWS1 reply written");
                     param.setResult(true);
                 }
             });

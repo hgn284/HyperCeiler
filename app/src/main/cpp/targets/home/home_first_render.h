@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
+#include "home_first_render_cost.h"
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
@@ -7,6 +8,19 @@
 #include <type_traits>
 
 namespace home_layout {
+// Attribute only validated, independently installed groups. The clock stops
+// before publication, even when a group is declined by the installer.
+struct EarlyInstallCost {
+    first_render::Cost bottom, icons, folders;
+};
+
+template<class Ensure>
+bool measure_early_install(Ensure& ensure, std::span<const std::size_t> slots,
+                           first_render::Cost* sample) {
+    first_render::Measure timer(sample);
+    return ensure(slots);
+}
+
 // Only borrow the exact entry opened by this first-render attempt. Runtime
 // discovery after that attempt must read its own container as before.
 template<class Entry, class Image>
@@ -169,7 +183,8 @@ bool install_scale_order(std::span<const std::size_t> order,
                          std::size_t builders, std::span<const std::size_t> folders,
                          std::span<const std::size_t> tail, Ensure ensure, PublishIcons publish_icons,
                          PublishWidgets publish_widgets, PublishFolders publish_folders,
-                         FirstRenderInsets installed = {}, std::span<const std::size_t> titles = {}) {
+                         FirstRenderInsets installed = {}, std::span<const std::size_t> titles = {},
+                         EarlyInstallCost* cost = nullptr) {
     if (!with_icons && folders.empty()) return ensure(order);
     const auto complete = order;
     if (!titles.empty()) {
@@ -207,11 +222,13 @@ bool install_scale_order(std::span<const std::size_t> order,
     // icon dimensions. Animation (5) and app return (2) are published only
     // by the final pass. Validate every segment before any early publication.
     if (with_icons) {
-        if (!ensure(order.first(icons))) return false;
+        if (!measure_early_install(ensure, order.first(icons), cost ? &cost->icons : nullptr))
+            return false;
         publish_icons();
     }
     if (!folders.empty()) {
-        if (!ensure(order.subspan(prefix, dimensions))) return false;
+        if (!measure_early_install(ensure, order.subspan(prefix, dimensions),
+                                   cost ? &cost->folders : nullptr)) return false;
         publish_folders();
     }
     if (!ensure(order.subspan(widget_start, builders))) return false;
@@ -229,7 +246,7 @@ template<class Ensure, class Publish, class Settled, class Finish = std::nullptr
 bool install_first_order(std::span<const std::size_t> slots, std::size_t workspace_end,
                          std::size_t dock_end, Ensure ensure, Publish publish, Settled settled,
                          std::size_t margin_end = 0, bool margin_first = false,
-                         Finish finish = nullptr) {
+                         Finish finish = nullptr, EarlyInstallCost* cost = nullptr) {
     struct Group { std::size_t end, width; };
     Group groups[]={{workspace_end,2},{dock_end,2},{margin_end,1}};
     std::size_t prefix=0, last=0;
@@ -253,7 +270,8 @@ bool install_first_order(std::span<const std::size_t> slots, std::size_t workspa
     for (auto [end,width] : groups) {
         if (!end) continue;
         const auto group = slots.subspan(end - width, width);
-        if (ensure(group)) publish(group);
+        auto* sample = cost && end == margin_end ? &cost->bottom : nullptr;
+        if (measure_early_install(ensure, group, sample)) publish(group);
         else {
             if (!settled(group)) return false;
             ready = false;

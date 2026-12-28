@@ -283,6 +283,7 @@ static void check_first_render_safety() {
         if (!horizontal) plan.insert(plan.end(),{120,121});
         if (!bottom) plan.push_back(130);
         for (int fail : {0,1,2,3}) {
+            home_layout::EarlyInstallCost cost;
             size_t steps=0,controls=0;
             std::vector<size_t> seen,ready;
             auto ensure=[&](auto part){
@@ -297,9 +298,13 @@ static void check_first_render_safety() {
                     assert(controls==prefix && suffix.data()==plan.data()+prefix);
                     return home_layout::install_scale_order(suffix,icons,2,11,20,25,folders,dock,
                         ensure,[&]{ready.push_back(1);},[&]{ready.push_back(3);},
-                        [&]{ready.push_back(2);},requested);
-                });
+                        [&]{ready.push_back(2);},requested,{},&cost);
+                },&cost);
             assert(ok==(fail==0));
+            const bool reached_scales=!fail || fail==3;
+            assert(cost.icons.count==unsigned(icons && reached_scales));
+            assert(cost.folders.count==unsigned(reached_scales));
+            assert(cost.bottom.count==unsigned(bottom && (fail!=2 || (!workspace && !horizontal))));
             if (!fail || fail==1)
                 assert(std::is_permutation(seen.begin(),seen.end(),plan.begin(),plan.end()));
             if (fail==2) assert(steps==1);
@@ -331,11 +336,13 @@ static void check_first_render_safety() {
             },publish,publish,publish,requested,titles));
         assert(visited==labeled.size());
         auto unsplit=[&](auto input){
+            home_layout::EarlyInstallCost cost;
             size_t calls=0;
             assert(home_layout::install_scale_order(input,icons,2,11,20,25,folders,dock,
                 [&](auto part){++calls;return part.data()==input.data() && part.size()==input.size();},
-                no,no,no,requested,titles));
+                no,no,no,requested,titles,&cost));
             assert(calls==1);
+            assert(!cost.icons.count && !cost.folders.count && !cost.bottom.count);
         };
         for (size_t i=0;i<labeled.size();++i) {
             auto mutated=labeled;

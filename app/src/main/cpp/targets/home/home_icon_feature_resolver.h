@@ -7,6 +7,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 
 namespace home_layout::features {
 struct IconFeature { uint32_t app=0,current=0; IconRenderSites render{}; };
@@ -173,9 +174,10 @@ inline bool folder_config_phi(const Function& f,size_t at,uint32_t current,const
     }
     return false;
 }
-inline std::optional<FolderCloseFeature> folder_close_feature(const Code& code,const IconFeature& icon) {
+namespace folder_detail {
+inline std::optional<FolderCloseFeature> close_roles(std::span<const Function> functions,
+    const IconFeature& icon,const home_dynamic::Body& config) {
     using namespace home_dynamic;
-    Body config;if(!code.body(icon.current,config))return {};
     // Normalize only a complete, independently matched inlined producer in a
     // private analysis copy. Runtime instructions and all Dart call PCs stay put.
     const auto observed=[&](const Function& f){
@@ -188,7 +190,6 @@ inline std::optional<FolderCloseFeature> folder_close_feature(const Code& code,c
         }
         return b;
     };
-    std::optional<FolderCloseFeature> out;
     // Both validators require an ADD at i+2 and the boxed-double load at
     // i+4. observed() only rewrites BLs, so neither word can be introduced.
     const auto possible=[](const auto& b){
@@ -197,21 +198,34 @@ inline std::optional<FolderCloseFeature> folder_close_feature(const Code& code,c
             if(b[i+4]==0xa9460740u&&b[i+2]==0x8b1c8021u)return true;
         return false;
     };
-    for(const auto& f:code.functions()) {
-        std::array<uint32_t,3> sites{};
+    // The two roles depend only on the same icon and configuration. Exactly
+    // one pair exists iff each role matches once, in either discovery order.
+    FolderCloseFeature out{};
+    bool have_init=false,have_cache=false;
+    for(const auto& f:functions) {
         if(!possible(f.words))continue;
         const auto b=observed(f);
-        if(!folder_animation_scale_sites(b,f.va,icon.current,sites))continue;
-        if(sites[0]<12||imm9(b[sites[0]/4-3])!=icon.render.grid
-            ||imm9(b[sites[0]/4-1])!=icon.render.value)continue;
-        for(const auto& c:code.functions()) {
-            std::array<uint32_t,2> cached{};
-            if(!possible(c.words)||!folder_animation_cache_sites(observed(c),c.va,icon.current,icon.render.grid,icon.render.value,cached))continue;
-            if(out)return {};
-            out=FolderCloseFeature{f.va,c.va,sites,cached};
+        std::array<uint32_t,3> sites{};
+        if(folder_animation_scale_sites(b,f.va,icon.current,sites)
+            &&sites[0]>=12&&imm9(b[sites[0]/4-3])==icon.render.grid
+            &&imm9(b[sites[0]/4-1])==icon.render.value) {
+            if(have_init)return {};
+            out.init=f.va;out.sites=sites;have_init=true;
+        }
+        std::array<uint32_t,2> cached{};
+        if(folder_animation_cache_sites(b,f.va,icon.current,icon.render.grid,icon.render.value,cached)) {
+            if(have_cache)return {};
+            out.cache=f.va;out.cache_sites=cached;have_cache=true;
         }
     }
+    if(!have_init||!have_cache)return {};
     return out;
+}
+} // namespace folder_detail
+inline std::optional<FolderCloseFeature> folder_close_feature(const Code& code,const IconFeature& icon) {
+    home_dynamic::Body config;
+    if(!code.body(icon.current,config))return {};
+    return folder_detail::close_roles(code.functions(),icon,config);
 }
 struct FolderReturnFeature {uint32_t stable=0,caller=0;std::array<uint32_t,2> sites{};};
 inline std::optional<FolderReturnFeature> folder_return_feature(const Code& code,const IconFeature& icon) {

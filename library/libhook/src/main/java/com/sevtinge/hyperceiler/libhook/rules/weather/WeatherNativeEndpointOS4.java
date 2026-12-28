@@ -59,23 +59,35 @@ public final class WeatherNativeEndpointOS4 {
     private boolean lastSuperseded;
     private long lastRefreshNs;
     private long retryDelayNs = ACTIVE_REFRESH_NS;
-    private final AtomicIntegerArray traceCounts = BuildConfig.DEBUG ? new AtomicIntegerArray(6) : null;
+    // Keep 80 total debug messages. Each transport stage has four independent slots
+    // so a busy display route or repeated denials cannot hide first verified demand.
+    private static final int[] TRACE_LIMITS = {8, 8, 12, 16, 8, 8, 4, 4, 4, 4, 4};
+    private final AtomicIntegerArray traceCounts = BuildConfig.DEBUG ? new AtomicIntegerArray(TRACE_LIMITS.length) : null;
 
     // Correlate native startup and worker timings in debug builds without logging
     // identities, provider data or preferences. Reserve independent slots so
     // display hints and retries cannot consume the publication/response logs.
     void trace(String event) {
-        if (traceCounts == null) return;
+        if (traceCounts == null || event == null) return;
         int group = switch (event) {
             case "published" -> 0;
             case "pending" -> 1;
             case "available" -> 2;
             case "display hint applied" -> 3;
             case "refresh failed" -> 4;
-            default -> 5;
+            case "route registered", "route unavailable", "transaction failed", "invalid frame",
+                "unverified caller", "no system context", "package mismatch", "process mismatch",
+                "identity unavailable", "display observer ready", "display route registered",
+                "display route unavailable" -> 5;
+            case "HWS1 transaction matched" -> 6;
+            case "HWS1 parcels present" -> 7;
+            case "HWS1 frame accepted" -> 8;
+            case "HWS1 caller verified" -> 9;
+            case "HWS1 reply written" -> 10;
+            default -> -1;
         };
-        // Keep the previous 80-message ceiling across all groups.
-        int limit = group < 4 ? 16 : 8;
+        if (group < 0) return;
+        int limit = TRACE_LIMITS[group];
         if (traceCounts.get(group) < limit && traceCounts.getAndIncrement(group) < limit) {
             Log.d("HCWeather", event);
         }
@@ -516,12 +528,14 @@ public final class WeatherNativeEndpointOS4 {
             trace("invalid frame");
             return unavailable(null);
         }
+        trace("HWS1 frame accepted");
         int uid = Binder.getCallingUid();
         int pid = Binder.getCallingPid();
         if (!verifiedWeatherCaller(uid, pid)) {
             trace("unverified caller");
             return unavailable(null);
         }
+        trace("HWS1 caller verified");
         requestRefresh(pid);
         Snapshot reply = readSnapshot(pid);
         trace(reply.available() == 0 ? "pending" : "available");

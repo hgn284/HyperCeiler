@@ -36,6 +36,57 @@ static bool check(const char* name, bool match) {
     return match;
 }
 
+static void check_folder_close_roles(const Code& code,const IconFeature& icon,
+                                     const FolderCloseFeature& expected) {
+    home_dynamic::Body config;
+    assert(code.body(icon.current,config));
+    std::array<Function,2> pair{};
+    pair[0].va=expected.init;
+    pair[1].va=expected.cache;
+    for(auto& f:pair)assert(code.body(f.va,f.words));
+    const auto original=pair;
+    const auto resolve=[&](std::span<const Function> input){
+        return folder_detail::close_roles(input,icon,config);
+    };
+    // Both source orders must give the same owners and all five sites.
+    for(unsigned i=0;i<2;++i) {
+        const auto result=resolve(pair);
+        assert(result&&result->init==expected.init&&result->cache==expected.cache);
+        assert(result->sites==expected.sites&&result->cache_sites==expected.cache_sites);
+        assert(!resolve(std::span(pair).first(1)));
+        assert(!resolve(std::array{pair[0],pair[0],pair[1]}));
+        assert(!resolve(std::array{pair[0],pair[1],pair[0]}));
+        std::swap(pair[0],pair[1]);
+    }
+    assert(!resolve({}));
+    for(size_t role=0;role<2;++role) {
+        assert(pair[role].words==original[role].words);
+        const auto sites=role ? std::span<const uint32_t>(expected.cache_sites)
+                              : std::span<const uint32_t>(expected.sites);
+        for(uint32_t offset:sites) {
+            auto broken=pair;
+            const auto index=offset/4;
+            auto& words=broken[role].words;
+            assert(offset%4==0&&index<words.size());
+            words[index]^=1;
+            assert(!resolve(broken));
+            words.resize(index);
+            assert(!resolve(broken));
+        }
+        auto short_body=pair;
+        for(size_t n : {0u,7u}) {
+            short_body[role].words.assign(original[role].words.begin(),original[role].words.begin()+n);
+            assert(!resolve(short_body));
+        }
+    }
+    for(bool grid : {false,true}) {
+        auto wrong=icon;
+        (grid ? wrong.render.grid : wrong.render.value)^=8;
+        assert(!folder_detail::close_roles(pair,wrong,config));
+    }
+    std::cout<<"folder close independent roles and ambiguity guards passed\n";
+}
+
 static void check_center_guards() {
     using home_layout::folder_center_pool;
     uint32_t pool = 0;
@@ -405,7 +456,8 @@ int main(int argc, char** argv) {
         const auto desktop = desktop_icon_feature(code, *icon);
         check("desktop", bool(desktop));
         check("progress", desktop && progress_icon_feature(code, *icon, *desktop));
-        check("folder_close", bool(folder_close_feature(code, *icon)));
+        const auto close=folder_close_feature(code,*icon);
+        if(check("folder_close",bool(close)))check_folder_close_roles(code,*icon,*close);
         check("folder_return", bool(folder_return_feature(code, *icon)));
         check("drawer_font", bool(drawer_font_feature(code, *icon)));
         FolderFeatures folders;

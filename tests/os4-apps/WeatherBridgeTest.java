@@ -3,10 +3,18 @@
 package com.sevtinge.hyperceiler.libhook.rules.weather;
 
 import android.content.AttributionSource;
+import android.content.ContentResolver;
 import android.os.Bundle;
+import android.os.IBinder;
+import android.os.Parcel;
+import android.os.SystemClock;
+import android.util.Log;
 import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
+import com.sevtinge.hyperceiler.libhook.BuildConfig;
 import com.sevtinge.hyperceiler.libhook.base.BaseHook;
 import io.github.lingqiqi5211.ezhooktool.xposed.common.HookParam;
+import java.util.Collections;
+import java.util.List;
 
 public class WeatherBridgeTest {
     static final String LEVEL = "prefs_key_weather_device_level";
@@ -15,6 +23,11 @@ public class WeatherBridgeTest {
     static final String HINT = "android.content.ContentProvider$Transport.call";
     static final String ORIGINAL = "v:1,c:3,g:3";
     static final String LOW = "v:1,c:1,g:1";
+    static final String MATCHED = "HWS1 transaction matched";
+    static final String PARCELS = "HWS1 parcels present";
+    static final String FRAME = "HWS1 frame accepted";
+    static final String VERIFIED = "HWS1 caller verified";
+    static final String WRITTEN = "HWS1 reply written";
 
     static void register() {
         var bridge = new WeatherNativeBridgeOS4(new WeatherNativeEndpointOS4(
@@ -40,24 +53,86 @@ public class WeatherBridgeTest {
         return LOW.equals(result.getString("value"));
     }
 
+    enum Request { UNRELATED, NO_REPLY, NO_DATA, BAD_DESCRIPTOR, ONEWAY, EXTRA, DENIED, VERIFIED_PENDING }
+
+    static void transaction(Request kind, String... events) {
+        int[] checks = {0};
+        var endpoint = new WeatherNativeEndpointOS4((uid,pid) -> {
+            checks[0]++;
+            return kind == Request.VERIFIED_PENDING && uid == 10123 && pid == 81;
+        });
+        new WeatherNativeBridgeOS4(endpoint).init();
+        Log.events.clear();
+        var data = new Parcel();
+        var reply = new Parcel();
+        data.invalid = kind == Request.BAD_DESCRIPTOR;
+        data.extra = kind == Request.EXTRA ? 4 : 0;
+        int code = WeatherNativeEndpointOS4.TRANSACTION_CODE;
+        var args = new Object[]{kind == Request.UNRELATED ? code + 1 : code,
+            kind == Request.NO_DATA ? null : data, kind == Request.NO_REPLY ? null : reply,
+            kind == Request.ONEWAY ? IBinder.FLAG_ONEWAY : 0};
+        var call = new HookParam(args, null);
+        long before = SystemClock.now;
+        int queries = ContentResolver.queries;
+        try {
+            SystemClock.now = 0; // Keep the verified case pending without starting an asynchronous worker.
+            BaseHook.slots.get(HWS).before(call);
+            assert Log.events.equals(BuildConfig.DEBUG ? List.of(events) : List.of()) : kind;
+            assert data.dataPosition() == 7;
+            assert ContentResolver.queries == queries;
+            assert checks[0] == (kind == Request.DENIED || kind == Request.VERIFIED_PENDING ? 1 : 0);
+            if (kind == Request.UNRELATED || kind == Request.NO_REPLY) {
+                assert call.getResult() == (kind == Request.NO_REPLY ? Boolean.FALSE : null);
+                assert reply.bytes.position() == 0;
+            } else {
+                assert Boolean.TRUE.equals(call.getResult());
+                assert reply.bytes.position() == 48;
+                reply.bytes.flip();
+                for (int i=0; i<12; i++)
+                    assert reply.bytes.getInt() == (i == 0 ? 0x48575331 : i == 9 ? 3 : 0);
+            }
+        } finally {
+            SystemClock.now = before;
+            BaseHook.clear();
+        }
+    }
+
     public static void main(String[] args) {
+        assert BuildConfig.DEBUG == Boolean.parseBoolean(args[0]);
         var endpoint = new WeatherNativeEndpointOS4();
-        var count = android.util.Log.count;
+        var count = Log.count;
+        endpoint.trace("not a fixed message");
+        assert count.get() == 0;
         for (int i=0; i<100; i++) endpoint.trace("display hint applied");
-        assert count.get()==16;
+        assert count.get()==(BuildConfig.DEBUG ? 16 : 0);
         endpoint.trace("pending");
         endpoint.trace("published");
         endpoint.trace("available");
-        assert count.get()==19;
+        assert count.get()==(BuildConfig.DEBUG ? 19 : 0);
         java.util.stream.IntStream.range(0,256).parallel().forEach(i -> {
             endpoint.trace("pending");
             endpoint.trace("published");
             endpoint.trace("available");
             endpoint.trace("route registered");
             endpoint.trace("refresh failed");
+            endpoint.trace(MATCHED);
+            endpoint.trace(PARCELS);
+            endpoint.trace(FRAME);
+            endpoint.trace(VERIFIED);
+            endpoint.trace(WRITTEN);
         });
-        assert count.get()==80;
-        System.out.println("PASS separate display and weather response diagnostics within 80 messages");
+        assert count.get()==(BuildConfig.DEBUG ? 80 : 0);
+        for (String event : List.of(MATCHED, PARCELS, FRAME, VERIFIED, WRITTEN))
+            assert Collections.frequency(Log.events,event)==(BuildConfig.DEBUG ? 4 : 0);
+        transaction(Request.UNRELATED);
+        transaction(Request.NO_REPLY, MATCHED);
+        transaction(Request.NO_DATA, MATCHED, WRITTEN);
+        transaction(Request.BAD_DESCRIPTOR, MATCHED, PARCELS, "transaction failed", WRITTEN);
+        transaction(Request.ONEWAY, MATCHED, PARCELS, "invalid frame", WRITTEN);
+        transaction(Request.EXTRA, MATCHED, PARCELS, "invalid frame", WRITTEN);
+        transaction(Request.DENIED, MATCHED, PARCELS, FRAME, "unverified caller", WRITTEN);
+        transaction(Request.VERIFIED_PENDING, MATCHED, PARCELS, FRAME, VERIFIED, "pending", WRITTEN);
+        System.out.println("PASS Weather transaction stages, neutral replies and trace limits debug=" + args[0]);
 
         final String name = "com.miui.weather2", key = "deviceLevelList";
         var prefs = PrefsBridge.prefs;
@@ -117,6 +192,7 @@ public class WeatherBridgeTest {
         BaseHook.clear();
         PrefsBridge.current=remote;
         if (enabled) checkLifecycle(name,key);
+        assert BuildConfig.DEBUG || count.get()==0;
         System.out.println("synthetic_checks=PASS no_stale_install=true no_duplicate=true");
         System.out.println("first_low_without_framework_reload=" + enabled);
         if (!enabled)

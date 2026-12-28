@@ -16,15 +16,32 @@ FILES = ["rules/weather/WeatherNativeBridgeOS4.java", "rules/weather/WeatherNati
          "rules/weather/WeatherPrefObserverOS4.java", "rules/weather/WeatherDisplayLevelOS4.java",
          "base/FrameworkHookGate.java", "provider/WeatherPrefsSnapshot.java"]
 stubs = dict(JAVA)
-stubs["com.sevtinge.hyperceiler.libhook.BuildConfig"] = "public static final boolean DEBUG=true;"
 stubs["android.util.Log"] = """
     public static final java.util.concurrent.atomic.AtomicInteger count = new java.util.concurrent.atomic.AtomicInteger();
+    public static final java.util.List<String> events = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
     public static int d(String tag,String event) {
         if (!tag.equals("HCWeather")) throw new AssertionError(tag);
+        events.add(event);
         return count.incrementAndGet();
     }
 """
-stubs["android.os.Parcel"] += " public int dataPosition(){return 0;}"
+stubs["android.os.Parcel"] = """
+    private int position = 7;
+    public int extra;
+    public boolean invalid;
+    public final java.nio.ByteBuffer bytes = java.nio.ByteBuffer.allocate(48).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+    public int dataPosition(){return position;}
+    public void enforceInterface(String name){
+        if (!"android.view.IWindowManager".equals(name)) throw new AssertionError();
+        position++;
+        if (invalid) throw new SecurityException("synthetic descriptor error");
+    }
+    public int dataAvail(){return extra;}
+    public void setDataPosition(int n){position=n; bytes.position(n);}
+    public void setDataSize(int n){if(n!=0) throw new AssertionError(); bytes.clear();}
+    public void writeInt(int n){bytes.putInt(n);}
+    public void writeLong(long n){bytes.putLong(n);}
+"""
 stubs["android.os.Looper"] = " public static Looper getMainLooper(){return new Looper();}"
 stubs["android.os.Handler"] = """
     private static final java.util.Queue<Runnable> pending = new java.util.ArrayDeque<>();
@@ -93,8 +110,9 @@ stubs["com.sevtinge.hyperceiler.libhook.base.BaseHook"] = """
  }
 """
 
-with tempfile.TemporaryDirectory() as folder:
+def test_build(folder, debug):
     out = Path(folder)
+    stubs["com.sevtinge.hyperceiler.libhook.BuildConfig"] = f"public static final boolean DEBUG={str(debug).lower()};"
     for name,body in stubs.items():
         package,cls = name.rsplit(".",1)
         (out/(cls.split()[0]+".java")).write_text(f"package {package}; public class {cls} {{\n{body}\n}}",encoding="utf8")
@@ -102,4 +120,8 @@ with tempfile.TemporaryDirectory() as folder:
     subprocess.run([jdk("javac"),"--release","21","-encoding","UTF-8","-d",out,
                     *out.glob("*.java"),HERE/"WeatherBridgeTest.java",*sources],check=True)
     subprocess.run([jdk("java"),"-ea","-cp",out,
-                    "com.sevtinge.hyperceiler.libhook.rules.weather.WeatherBridgeTest"],check=True)
+                    "com.sevtinge.hyperceiler.libhook.rules.weather.WeatherBridgeTest", str(debug).lower()],check=True)
+
+for debug in (True, False):
+    with tempfile.TemporaryDirectory() as folder:
+        test_build(folder, debug)

@@ -1272,6 +1272,7 @@ void init_knob_hooks() {
 namespace cold = home_layout::first_render;
 struct WidgetStartupCost {
     cold::Cost scan, install, maps, reads, diagnostics;
+    home_layout::EarlyInstallCost early;
     home_layout::InventoryCost sample;
 };
 
@@ -8643,6 +8644,7 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
 #endif
     WidgetStartupCost cost;
     const bool measure_widgets = worker && config.object_scales[2].enabled;
+    auto* early_cost = measure_widgets ? &cost.early : nullptr;
     {
         cold::Measure time(measure_widgets ? &cost.scan : nullptr);
         if(!ensure_runtime_features(insets,scale,std::move(opened)))return;
@@ -8797,7 +8799,7 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
                     publish_folder_dimensions();
                     __android_log_print(ANDROID_LOG_INFO,kTag,"first-render folder dimensions ready=%u",
                         __atomic_load_n(&hc_folder_icon_scale_enabled,__ATOMIC_ACQUIRE));
-                },controls,early_title ? Slots(titles) : Slots{});
+                },controls,early_title ? Slots(titles) : Slots{},early_cost);
         };
         return home_layout::install_first_order(order,workspace_end,dock_end,ensure,
             [](std::span<const size_t> group){
@@ -8824,7 +8826,7 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
                     if(nhk::slot_has_pending(slot)||(slot.backend_owned&&!nhk::slot_ready(slot)))return false;
                 }
                 return true;
-            },margin_end,insets.dock_bottom,finish);
+            },margin_end,insets.dock_bottom,finish,early_cost);
     };
 #ifdef HYPERCEILER_DOCK_NATIVE_MOTION
     const auto bound=monotonic_ms();
@@ -8859,6 +8861,9 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
                 stage, sample.count, sample.wall, sample.cpu, sample.peak);
         };
         report("scan",cost.scan);
+        if (cost.early.bottom.count) report("bottom",cost.early.bottom);
+        if (cost.early.icons.count) report("icons",cost.early.icons);
+        if (cost.early.folders.count) report("folders",cost.early.folders);
         report("widgets",cost.install);
         report("maps",cost.maps);
         report("sample_inventory",cost.sample.inventory);
