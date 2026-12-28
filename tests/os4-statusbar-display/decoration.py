@@ -67,7 +67,7 @@ fun Class<*>.findFieldOrNull(configure: FieldQuery.()->Unit): Field? {
 """,
     "Hooks.kt": """package io.github.lingqiqi5211.ezhooktool.xposed.dsl
 import io.github.lingqiqi5211.ezhooktool.core.Method
-class Param(val thisObject: Any)
+class Param(val thisObject: Any, val result: Any?=null)
 object Hooks {
     val constants=mutableMapOf<String,Any?>()
     val afters=mutableMapOf<String,(Param)->Unit>()
@@ -100,6 +100,37 @@ fun main(){
     check(Hooks.constants==mapOf(base+"decoration.MiuiDecorationInfo.getFreeformBottomCaptionHeight" to 0))
     val callback=Hooks.afters.getValue(base+"decoration.MiuiDecorationBottom.getBottomCaptionHeight")
     fun hit(host: Any?, mode: Int=5){callback(Param(Bottom(mode,host)))}
+    val created=Hooks.afters.getValue(base+"decoration.MiuiDecorationBottomViewHost.createRootView")
+    val late=MiuiDecorationBottomViewHost(null)
+    val sibling=MiuiDecorationBottomViewHost(null)
+    hit(late)
+    hit(sibling,6)
+    val firstRoot=MiuiDecorationBottomView()
+    created(Param(late,firstRoot))
+    // Real shell publishes mRootView only after createRootView returns.
+    late.mRootView=firstRoot
+    check(firstRoot.alpha==0f){"initial freeform root must be transparent before first layout"}
+    repeat(41){ hit(late) }
+    check(firstRoot.queue.isEmpty()){"redundant post after async root creation"}
+    val untracked=MiuiDecorationBottomView()
+    created(Param(MiuiDecorationBottomViewHost(null),untracked))
+    created(Param(late,null))
+    check(untracked.alpha==1f && untracked.queue.isEmpty())
+    val outside=MiuiDecorationBottomView()
+    created(Param(sibling,outside))
+    check(outside.alpha==1f)
+    val unrelatedDot=MiuiDecorationDotView()
+    created(Param(late,unrelatedDot))
+    check(unrelatedDot.alpha==1f)
+    hit(late,1)
+    firstRoot.drain()
+    check(firstRoot.alpha==1f)
+    late.mRootView=null
+    hit(late,5)
+    hit(late,1)
+    val switched=MiuiDecorationBottomView()
+    created(Param(late,switched))
+    check(switched.alpha==1f)
     val legacy=View()
     val current=MiuiDecorationBottomView()
     hit(Legacy(legacy,current))
@@ -147,8 +178,22 @@ fun main(){
         Hooks.constants.clear()
         Registry.missing.add(name)
         DisableBottomBar.init()
-        check(Hooks.afters.size==1 && Hooks.constants.isEmpty())
+        check(Hooks.afters.size==2 && Hooks.constants.isEmpty())
         Registry.missing.clear()
+    }
+    Hooks.afters.clear()
+    Hooks.constants.clear()
+    for (missing in listOf("createRootView",base+"decoration.MiuiDecorationBottomViewHost")){
+        Registry.missing.add(missing)
+        DisableBottomBar.init()
+        check(Hooks.constants.size==1 && Hooks.afters.size==1)
+        val fallback=View()
+        Hooks.afters.values.single()(Param(Bottom(5,Legacy(fallback,View()))))
+        fallback.drain()
+        check(fallback.alpha==0f)
+        Registry.missing.clear()
+        Hooks.afters.clear()
+        Hooks.constants.clear()
     }
     Hooks.afters.clear()
     Hooks.constants.clear()
@@ -173,7 +218,7 @@ fun main(){
     Registry.missing.clear()
     RemoveMiuiMultiWinSwitch.init()
     check(Hooks.constants==mapOf(base+"decoration.MiuiDecorationDot.createHandleMenu" to null))
-    println("PASS legacy, OS4 root, unrelated dot, missing, coalescing, mode 5 to 1, replacement, post failure, 41 callbacks, missing getter, SDK 35, both menu routes")
+    println("PASS legacy, OS4 root, delayed creation, no redundant post, unrelated dot, missing, coalescing, mode 5 to 1, replacement, post failure, 41 callbacks, missing getter, SDK 35, both menu routes")
 }
 """,
 }

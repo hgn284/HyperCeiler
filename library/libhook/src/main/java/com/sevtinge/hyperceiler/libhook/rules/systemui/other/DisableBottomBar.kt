@@ -31,6 +31,8 @@ import java.util.WeakHashMap
 object DisableBottomBar : BaseHook() {
     private const val DECOR = "com.android.wm.shell.multitasking.miuimultiwinswitch.miuiwindowdecor."
     private const val PREFIX = DECOR + "decoration.MiuiDecoration"
+    private const val BOTTOM_VIEW = PREFIX + "BottomView"
+    private const val BOTTOM_HOST = BOTTOM_VIEW + "Host"
     private const val FREEFORM = 5
 
     // Resolve both present and absent fields once per concrete shell class.
@@ -48,6 +50,7 @@ object DisableBottomBar : BaseHook() {
 
     private class Alpha(var target: Float, var queued: Boolean = false)
     private val updates = WeakHashMap<View, Alpha>()
+    private val freeformHosts = WeakHashMap<Any, Boolean>()
 
     override fun init() {
         if (!isMoreAndroidVersion(36)) {
@@ -61,19 +64,43 @@ object DisableBottomBar : BaseHook() {
             ?.findMethodOrNull { name("getFreeformBottomCaptionHeight"); paramCount(0) }
             ?.createHook { returnConstant(0) }
 
-        loadClassOrNull(PREFIX + "Bottom", classLoader)
-            ?.findMethodOrNull { name("getBottomCaptionHeight"); paramCount(0) }
-            ?.createHook {
-                after {
-                    val decoration = it.thisObject ?: return@after
-                    val windowMode = mode.read(decoration) as? Int ?: return@after
-                    val owner = host.read(decoration) ?: return@after
-                    val view = legacyBottom.read(owner) as? View
-                        ?: (root.read(owner) as? View)?.takeIf { v -> v.javaClass.name == PREFIX + "BottomView" }
-                        ?: return@after
-                    updateAlpha(view, if (windowMode == FREEFORM) 0f else 1f)
+        val height = loadClassOrNull(PREFIX + "Bottom", classLoader)
+            ?.findMethodOrNull { name("getBottomCaptionHeight"); paramCount(0) } ?: return
+        val create = loadClassOrNull(BOTTOM_HOST, classLoader)
+            ?.findMethodOrNull { name("createRootView"); paramCount(0) }
+        height.createHook {
+            after {
+                val decoration = it.thisObject
+                val windowMode = mode.read(decoration) as? Int ?: return@after
+                val owner = host.read(decoration) ?: return@after
+                if (create != null && owner.javaClass.name == BOTTOM_HOST) {
+                    synchronized(freeformHosts) {
+                        if (windowMode == FREEFORM) freeformHosts[owner] = true
+                        else freeformHosts.remove(owner)
+                    }
+                }
+                val view = legacyBottom.read(owner) as? View
+                    ?: (root.read(owner) as? View)?.takeIf { v -> v.javaClass.name == BOTTOM_VIEW }
+                    ?: return@after
+                updateAlpha(view, if (windowMode == FREEFORM) 0f else 1f)
+            }
+        }
+
+        // Geometry queries precede the asynchronous creation of the shell's bottom view.
+        // When no follow-up height query arrives, hide the fresh root before its first layout.
+        create?.createHook {
+            after {
+                val created = it.result as? View ?: return@after
+                if (created.javaClass.name != BOTTOM_VIEW) return@after
+                if (!synchronized(freeformHosts) { freeformHosts[it.thisObject] == true }) return@after
+                // The host has not published this root yet. Seed the cache so the first
+                // post-layout query does not enqueue an identical update.
+                synchronized(updates) {
+                    if (created.alpha != 0f) created.alpha = 0f
+                    updates[created] = Alpha(0f)
                 }
             }
+        }
     }
 
     // Repeated height queries can arrive before the UI thread drains its queue.
