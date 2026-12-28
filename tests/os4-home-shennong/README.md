@@ -17,6 +17,7 @@ Java 测试需要 JDK 21 或以上及 Git。测试从提交 `56ab745524d596f6d22
 python3 tests/os4-home-shennong/check_refresh.py
 python3 tests/os4-home-shennong/check_home_routes.py
 python3 tests/os4-home-shennong/check_clear_action.py
+python3 tests/os4-home-shennong/check_recents_inflation.py
 python3 tests/os4-home-shennong/check_startup_config.py
 ```
 
