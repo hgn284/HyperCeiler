@@ -77,28 +77,8 @@ object NewNetworkSpeed : BaseHook() {
     private var newRxBytesFixed = 0L
     private val sampleTrafficBuf = LongArray(2)
 
-    //  隐藏慢速
-    private val hideLow by lazy {
-        PrefsBridge.getBoolean("system_ui_statusbar_network_speed_hide")
-    }
-    // 网速均低于设定值隐藏
-    private val allHideLow by lazy {
-        PrefsBridge.getBoolean("system_ui_statusbar_network_speed_hide_all")
-    }
-    //  慢速水平
-    private val lowLevel by lazy {
-        NetworkSpeedPolicy.thresholdBytes(
-            PrefsBridge.getInt("system_ui_statusbar_network_speed_hide_slow", NetworkSpeedPolicy.DEFAULT_KIB)
-        )
-    }
-    // 交换图标与网速位置
-    private val swapPlaces by lazy {
-        PrefsBridge.getBoolean("system_ui_statusbar_network_speed_swap_places")
-    }
-    // 网速图标
-    private val icons by lazy {
-        PrefsBridge.getStringAsInt("system_ui_statusbar_network_speed_icon", 2)
-    }
+    private val options = NetworkSpeedOptions()
+
     // 网速指示器样式
     private val networkStyle by lazy {
         PrefsBridge.getStringAsInt("system_ui_statusbar_network_speed_style", 0)
@@ -148,9 +128,14 @@ object NewNetworkSpeed : BaseHook() {
 
     @RequiresPermission(Manifest.permission.ACCESS_NETWORK_STATE)
     override fun init() {
+        if (isMoreHyperOSVersion(4f)) {
+            runCatching { options.observe(PrefsBridge.getSharedPreferences()) }
+                .onFailure { XposedLog.e(TAG, lpparam.packageName, "Network speed preferences unavailable", it) }
+        }
         StatusBarRefreshClock.registerVisibilitySyncCallback(visibilitySyncCallback)
         registerHotReloadCleanup {
             StatusBarRefreshClock.unregisterVisibilitySyncCallback(visibilitySyncCallback)
+            options.close()
             dirtyMeters.clear()
             unregisterNetworkCallback()
             preparedSpeedRef.set(null)
@@ -269,13 +254,14 @@ object NewNetworkSpeed : BaseHook() {
             ensureNetworkCallback(mContext)
             updateNetworkSpeed(mContext)
 
+            val format = options.current()
             val text = NetworkSpeedPolicy.render(
-                networkStyle, txSpeed, rxSpeed, lowLevel, hideLow, allHideLow,
+                networkStyle, txSpeed, rxSpeed, format.threshold, format.hideSlow, format.hideTogether,
                 total = { humanReadableByteCount(mContext, it) }
             ) { speed, upload, slow ->
-                val arrow = NetworkSpeedPolicy.arrow(icons, upload, slow)
+                val arrow = NetworkSpeedPolicy.arrow(format.icon, upload, slow)
                 val value = humanReadableByteCount(mContext, speed)
-                if (swapPlaces) "$arrow$value" else "$value$arrow"
+                if (format.swap) "$arrow$value" else "$value$arrow"
             }
             preparedSpeedRef.set(PreparedSpeed(text.orEmpty(), "", text != null, SystemClock.elapsedRealtime()))
         }

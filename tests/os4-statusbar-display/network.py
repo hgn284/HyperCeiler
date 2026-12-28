@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Exercise the real OS4 network width rule against an in-memory UI queue."""
+"""Exercise the OS4 network rules against an in-memory UI queue."""
 import argparse
 import os
 import subprocess
@@ -77,6 +77,78 @@ class SharedPreferences {
     }
 }
 """,
+"Bridge.kt": """package com.sevtinge.hyperceiler.common.utils
+object PrefsBridge {
+    val store = mutableMapOf<String, Any>()
+    var reads = 0
+    var duringRead: () -> Unit = {}
+    private fun read(key: String): Any? {
+        reads++
+        duringRead()
+        return store[key]
+    }
+    fun getInt(key: String, def: Int) = read(key) as? Int ?: def
+    fun getBoolean(key: String) = read(key) as? Boolean ?: false
+    fun getStringAsInt(key: String, def: Int) = (read(key) as? String)?.toIntOrNull() ?: def
+}
+""",
+"OptionsTest.kt": """import android.content.SharedPreferences
+import com.sevtinge.hyperceiler.common.utils.PrefsBridge
+import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.network.NetworkSpeedOptions
+
+fun checkOptions() {
+    val owner = SharedPreferences()
+    val opts = NetworkSpeedOptions()
+    val key = "system_ui_statusbar_network_speed_"
+    opts.observe(owner)
+    opts.observe(owner)
+    check(owner.callbacks.size == 1)
+    val initial = opts.current()
+    check(initial.threshold == 64L * 1024 && initial.icon == 2 && !initial.swap)
+    owner.emit(key + "style")
+    owner.emit("other_" + key + "hide")
+    check(opts.current() === initial)
+    val reads = PrefsBridge.reads
+    for ((name, value) in listOf("hide" to true, "hide_all" to true, "hide_slow" to 2049,
+            "icon" to "5", "swap_places" to true)) {
+        PrefsBridge.store[key + name] = value
+        owner.emit("prefs_key_" + key + name)
+        owner.emit(key + name)
+        check(PrefsBridge.reads == reads)
+    }
+    val updated = opts.current()
+    check(updated.hideSlow && updated.hideTogether && updated.threshold == 2048L * 1024)
+    check(updated.swap && updated.icon == 5 && updated === opts.current())
+    check(PrefsBridge.reads == reads * 2)
+    // Each key alone must invalidate, including changes delivered during a read.
+    for (name in listOf("hide", "hide_all", "hide_slow", "icon", "swap_places")) {
+        val before = opts.current()
+        owner.emit(key + name)
+        check(before !== opts.current())
+    }
+    val beforeFailure = opts.current()
+    PrefsBridge.duringRead = { error("offline") }
+    owner.emit(null)
+    check(opts.current() === beforeFailure)
+    PrefsBridge.duringRead = { PrefsBridge.duringRead = {}; owner.emit(key + "hide") }
+    val first = opts.current()
+    check(first !== beforeFailure && first !== opts.current())
+    PrefsBridge.store.clear()
+    owner.emit(null)
+    val reset = opts.current()
+    check(!reset.hideSlow && !reset.hideTogether && !reset.swap && reset.threshold == initial.threshold)
+    opts.close()
+    check(owner.callbacks.isEmpty())
+    val second = SharedPreferences()
+    opts.observe(second)
+    PrefsBridge.store[key + "hide_slow"] = 1
+    second.emit("prefs_key_" + key + "hide_slow")
+    check(opts.current().threshold == 1024L)
+    opts.close()
+    check(second.callbacks.isEmpty())
+    println("PASS OS4 speed options: coalescing, isolated changes, recovery, reload and cleanup")
+}
+""",
 "Test.kt": """import android.view.*
 import android.content.SharedPreferences
 import android.os.*
@@ -87,6 +159,7 @@ private const val WIDTH = "system_ui_statusbar_network_speed_fixedcontent_width"
 private const val MASTER = "prefs_key_system_ui_statusbar_network_speed_all_status_enable"
 
 fun main() {
+    checkOptions()
     val prefs = SharedPreferences()
     val rule = NetworkSpeedWidthOS4(42)
     rule.observe(prefs)
@@ -188,7 +261,8 @@ def main():
         for name, body in FILES.items():
             (tmp / name).write_text(body, encoding="utf-8")
         subprocess.run(["java", "-cp", args.kotlin_home / "lib/*", "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
-                        "-kotlin-home", args.kotlin_home, "-d", tmp, args.rule, *tmp.glob("*.kt")], check=True)
+                        "-kotlin-home", args.kotlin_home, "-d", tmp, args.rule, RULE / "NetworkSpeedOptions.kt",
+                        RULE / "NetworkSpeedPolicy.kt", *tmp.glob("*.kt")], check=True)
         subprocess.run(["java", "-cp", os.pathsep.join((str(tmp), str(args.kotlin_home / "lib/*"))), "TestKt"],
                        check=True)
 
