@@ -362,7 +362,51 @@ object MediaSeekBar : BaseHook() {
         }
     }
 
+    private fun initDiRenderState(binder: Class<*>) {
+        val slots = MediaRenderBridge.probeIsland(binder) { holder, create ->
+            if (create) getOrCreateRealSeekBar(holder, true)
+            else holder.getAdditionalInstanceField(KEY_REAL_SEEKBAR) as? SeekBar
+        } ?: return
+        // onRenderState commits each slot separately via seekBarChanged(state, holder, dummy).
+        // Observe the committed values. Never replace the original rendering or its touch checks.
+        val methods = slots.first()
+        checkNotNull(hookMethod(methods.render, object : IMethodHook {
+            override fun after(param: HookParam) {
+                if (param.hasThrowable || param.isSkipped) return
+                for (slot in slots) slot.rendered(param.thisObject, param.args[0])
+            }
+        }))
+        checkNotNull(hookMethod(methods.detach, object : IMethodHook {
+            override fun before(param: HookParam) {
+                for (slot in slots) slot.detaching(param.thisObject)
+            }
+        }))
+        // The only creator is installed last, after rendering and cleanup are available.
+        checkNotNull(hookMethod(methods.attach, object : IMethodHook {
+            override fun after(param: HookParam) {
+                if (param.hasThrowable || param.isSkipped) return
+                for (i in slots.indices) {
+                    val holder = param.args[i] ?: continue
+                    slots[i].attached(param.thisObject, holder) ?: continue
+                    if (diProgressColorFromMedia) runCatching {
+                        val color = CustomBackgroundOS4.seekBarColor(holder)
+                            ?: AmbientLightOS4.seekBarColor(holder, true)
+                        if (color != null) applySeekBarColor(holder, color, true)
+                    }.onFailure { XposedLog.e(TAG, lpparam.packageName, "Unable to tint island seek bar", it) }
+                }
+            }
+        }))
+    }
+
     private fun initDiCustomSeekBar() {
+        val binder = miuiIslandMediaViewBinderImpl
+        if (isMoreHyperOSVersion(4f) && binder != null && binder.declaredMethods.none {
+                it.name.contains("seekBarChanged") && java.lang.reflect.Modifier.isStatic(it.modifiers) && it.parameterCount == 3
+            }) {
+            // An unrecognized instance ABI must keep the stock controls, including their listeners.
+            initDiRenderState(binder)
+            return
+        }
         miuiIslandMediaViewHolder?.afterHookConstructor {
             getOrCreateRealSeekBar(it.thisObject, true)
         }

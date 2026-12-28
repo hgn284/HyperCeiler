@@ -15,6 +15,11 @@ pkg="com.android.systemui.statusbar.notification.mediacontrol"
 app="com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.media3"
 vm="com.android.systemui.media.controls.ui.viewmodel"
 mi="miuix.miuixbasewidget.widget"
+assert 'MediaRenderBridge.probeIsland(binder)' in kotlin
+assert kotlin.index('hookMethod(methods.render') < kotlin.index('hookMethod(methods.attach')
+assert kotlin.index('hookMethod(methods.detach') < kotlin.index('hookMethod(methods.attach')
+assert 'Modifier.isStatic(it.modifiers)' in kotlin and 'onProgressChanged(holder, vmProgress, true)' in kotlin
+di='com.android.systemui.statusbar.notification.mediaisland'
 source={
 "android.os.Looper":"""
 public class Looper {
@@ -74,6 +79,102 @@ public class MiuiMediaViewControllerImpl {
     public void detach(){holder=null;seekBarRenderState=null;}
     public void onRenderState(MiuiSeekBarRenderState s){if(holder!=null&&!panelAnimating)seekBarRenderState=s;}
 }""",
+di+".MiuiIslandMediaViewHolder":"""
+import miuix.miuixbasewidget.widget.HyperProgressSeekBar;
+public class MiuiIslandMediaViewHolder {
+    public final HyperProgressSeekBar seekBar=new HyperProgressSeekBar();
+    public android.widget.SeekBar replacement;
+}""",
+di+".MiuiIslandMediaViewBinderImpl":"""
+import com.android.systemui.statusbar.notification.mediacontrol.MiuiSeekBarRenderState;
+public class MiuiIslandMediaViewBinderImpl {
+    public MiuiIslandMediaViewHolder holder,dummyHolder;
+    public MiuiSeekBarRenderState seekBarRenderState,dummySeekBarRenderState;
+    public void attach(MiuiIslandMediaViewHolder h,MiuiIslandMediaViewHolder d){
+        holder=h;dummyHolder=d;seekBarRenderState=dummySeekBarRenderState=null;
+    }
+    public void detach(){attach(null,null);}
+    public void seekBarChanged(MiuiSeekBarRenderState s,MiuiIslandMediaViewHolder h,boolean dummy){
+        if(h==null)return;
+        if(dummy)dummySeekBarRenderState=s;else seekBarRenderState=s;
+    }
+    public void onRenderState(MiuiSeekBarRenderState s){
+        seekBarChanged(s,holder,false);seekBarChanged(s,dummyHolder,true);
+    }
+}""",
+app+".IslandTest":"""
+import android.widget.SeekBar;
+import com.android.systemui.media.controls.ui.viewmodel.SeekBarViewModel.SeekBarChangeListener;
+import com.android.systemui.statusbar.notification.mediacontrol.*;
+import com.android.systemui.statusbar.notification.mediaisland.*;
+public class IslandTest {
+    static int creates;
+    static SeekBar resolve(Object h,boolean create){
+        var role=(MiuiIslandMediaViewHolder)h;
+        if(create && role.replacement==null){
+            role.replacement=new SeekBar();
+            role.seekBar.parent=null;
+            role.replacement.parent=new Object();
+            creates++;
+        }
+        return role.replacement;
+    }
+    static MiuiIslandMediaViewHolder sample(int start){
+        var h=new MiuiIslandMediaViewHolder();
+        h.seekBar.parent=new Object();
+        h.seekBar.max=600000;h.seekBar.progress=start;
+        h.seekBar.mOnSeekBarChangeListener=new SeekBarChangeListener();
+        return h;
+    }
+    public static void main(String[] args){
+        var c=new MiuiIslandMediaViewBinderImpl();
+        var main=sample(275000);
+        var dummy=sample(23000);
+        var s=new MiuiSeekBarRenderState(false);
+        var d=new MiuiSeekBarRenderState(true);
+        var slots=MediaRenderBridge.probeIsland(c.getClass(),IslandTest::resolve);
+        assert slots!=null && slots.length==2;
+        assert slots[0].render.getName().equals("onRenderState") && slots[1].attach.getParameterCount()==2;
+        assert MediaRenderBridge.probeIsland(MiuiMediaViewControllerImpl.class,IslandTest::resolve)==null;
+        assert MediaRenderBridge.probe(c.getClass(),IslandTest::resolve)==null;
+        c.attach(main,dummy);
+        slots[0].attached(c,dummy);slots[1].attached(c,main);
+        assert creates==0;
+        slots[0].attached(c,main);slots[1].attached(c,dummy);
+        var a=main.replacement;var b=dummy.replacement;
+        assert creates==2 && a!=b && a.listener!=b.listener;
+        assert a.listener==main.seekBar.mOnSeekBarChangeListener && b.listener==dummy.seekBar.mOnSeekBarChangeListener;
+        assert a.progress==275000 && b.progress==23000;
+        main.seekBar.progress=300000;dummy.seekBar.progress=100000;
+        c.seekBarChanged(s,main,false);
+        for(var slot:slots)slot.rendered(c,s);
+        assert a.progress==300000 && b.progress==23000;
+        c.onRenderState(s);for(var slot:slots)slot.rendered(c,s);
+        assert b.progress==100000;
+        main.seekBar.progress=310000;dummy.seekBar.progress=110000;
+        c.onRenderState(d);for(var slot:slots)slot.rendered(c,d);
+        assert a.progress==300000 && b.progress==100000;
+        b.pressed=true;c.onRenderState(s);for(var slot:slots)slot.rendered(c,s);
+        assert a.progress==310000 && b.progress==100000;
+        b.pressed=false;dummy.seekBar.enabled=false;dummy.seekBar.progress=0;
+        for(var slot:slots)slot.rendered(c,s);
+        assert !b.enabled && b.progress==0 && a.enabled;
+        assert ((SeekBarChangeListener)a.listener).userEvents==0;
+        for(var slot:slots)slot.detaching(c);c.detach();
+        assert a.listener==null && b.listener==null;
+        var next=sample(123);
+        c.attach(next,null);
+        slots[0].attached(c,next);slots[1].attached(c,null);c.onRenderState(s);
+        for(var slot:slots)slot.rendered(c,s);
+        assert creates==3 && next.replacement.progress==123 && a.progress==310000;
+        for(var slot:slots)slot.detaching(c);c.detach();
+        c.attach(next,dummy);dummy.seekBar.mOnSeekBarChangeListener=null;
+        slots[0].attached(c,next);slots[1].attached(c,dummy);
+        assert creates==3 && next.replacement.listener!=null && b.listener==null;
+        System.out.println("PASS OS4 island main/dummy, independent commits, no drag overwrite, absent dummy, teardown, rebuild");
+    }
+}""",
+
 app+".BridgeTest":"""
 import android.widget.SeekBar;
 import android.os.Looper;
@@ -140,4 +241,5 @@ with tempfile.TemporaryDirectory() as tmp:
         path.write_text('package '+package+';\n'+body)
         files.append(str(path))
     subprocess.run(['javac','-J-XX:-UsePerfData','-J-Djava.io.tmpdir='+tmp,'--release','17','-d',tmp,*files],check=True)
+    subprocess.run(['java','-XX:-UsePerfData','-Djava.io.tmpdir='+tmp,'-ea','-cp',tmp,app+'.IslandTest'],check=True)
     subprocess.run(['java','-XX:-UsePerfData','-Djava.io.tmpdir='+tmp,'-ea','-cp',tmp,app+'.BridgeTest'],check=True)

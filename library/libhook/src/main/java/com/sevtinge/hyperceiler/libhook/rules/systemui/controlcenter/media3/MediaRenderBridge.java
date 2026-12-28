@@ -7,9 +7,10 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 
-/** Draft for the verified public MIUI notification-panel ABI only. No listener construction. */
+/** One notification or island holder. Native listeners and render state remain with SystemUI. */
 final class MediaRenderBridge {
     private static final String BASE = "com.android.systemui.statusbar.notification.mediacontrol.";
+    private static final String ISLAND = "com.android.systemui.statusbar.notification.mediaisland.";
     private static final String LISTENER =
         "com.android.systemui.media.controls.ui.viewmodel.SeekBarViewModel$SeekBarChangeListener";
     interface Bars {
@@ -24,35 +25,53 @@ final class MediaRenderBridge {
         if (controller == null || bars == null || !controller.getName().equals(BASE+"MiuiMediaViewControllerImpl"))
             return null;
         try {
-            return new MediaRenderBridge(controller, bars);
+            return new MediaRenderBridge(controller, bars, false, false);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
             return null;
         }
     }
 
-    private MediaRenderBridge(Class<?> cls, Bars bars) throws ReflectiveOperationException {
+    /** Verify both roles before registering any callbacks. A missing runtime dummy is valid. */
+    static MediaRenderBridge[] probeIsland(Class<?> cls, Bars bars) {
+        if (cls == null || bars == null || !cls.getName().equals(ISLAND+"MiuiIslandMediaViewBinderImpl"))
+            return null;
+        try {
+            MediaRenderBridge main = new MediaRenderBridge(cls, bars, true, false);
+            MediaRenderBridge dummy = new MediaRenderBridge(cls, bars, true, true);
+            Method changed = cls.getMethod("seekBarChanged", main.state.getType(), main.holder.getType(), boolean.class);
+            if (Modifier.isStatic(changed.getModifiers()) || changed.getReturnType()!=void.class
+                    || !main.attach.equals(dummy.attach) || !main.render.equals(dummy.render)) return null;
+            return new MediaRenderBridge[]{main, dummy};
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+            return null;
+        }
+    }
+
+    private MediaRenderBridge(Class<?> cls, Bars bars, boolean island, boolean dummy) throws ReflectiveOperationException {
         this.bars = bars;
-        holder = cls.getField("holder");
-        state = cls.getField("seekBarRenderState");
-        animating = cls.getField("panelAnimating");
+        holder = cls.getField(dummy ? "dummyHolder" : "holder");
+        state = cls.getField(dummy ? "dummySeekBarRenderState" : "seekBarRenderState");
+        animating = island ? null : cls.getField("panelAnimating");
         source = holder.getType().getField("seekBar");
         listener = source.getType().getField("mOnSeekBarChangeListener");
         scrubbing = state.getType().getField("scrubbing");
-        attach = cls.getMethod("attach", holder.getType());
+        attach = island ? cls.getMethod("attach", holder.getType(), holder.getType())
+                        : cls.getMethod("attach", holder.getType());
         detach = cls.getMethod("detach");
         render = cls.getMethod("onRenderState", state.getType());
         for (Field f : new Field[]{holder, state, animating, source, listener, scrubbing}) {
-            if (Modifier.isStatic(f.getModifiers())) throw new NoSuchFieldException(f.getName());
+            if (f!=null && Modifier.isStatic(f.getModifiers())) throw new NoSuchFieldException(f.getName());
         }
         for (Method m : new Method[]{attach, detach, render}) {
             if (Modifier.isStatic(m.getModifiers())) throw new NoSuchMethodException(m.getName());
         }
-        if (!holder.getType().getName().equals(BASE+"MiuiMediaViewHolder")
+        String expected = island ? ISLAND+"MiuiIslandMediaViewHolder" : BASE+"MiuiMediaViewHolder";
+        if (!holder.getType().getName().equals(expected)
                 || !state.getType().getName().equals(BASE+"MiuiSeekBarRenderState")
                 || !source.getType().getName().equals("miuix.miuixbasewidget.widget.HyperProgressSeekBar")
                 || !SeekBar.class.isAssignableFrom(source.getType())
                 || listener.getType()!=SeekBar.OnSeekBarChangeListener.class
-                || animating.getType()!=boolean.class || scrubbing.getType()!=boolean.class
+                || (!island && animating.getType()!=boolean.class) || scrubbing.getType()!=boolean.class
                 || attach.getReturnType()!=void.class || detach.getReturnType()!=void.class
                 || render.getReturnType()!=void.class) throw new NoSuchFieldException();
     }
@@ -80,7 +99,7 @@ final class MediaRenderBridge {
     void rendered(Object owner, Object argument) {
         if (!main() || owner==null || argument==null) return;
         try {
-            if (animating.getBoolean(owner) || state.get(owner)!=argument) return;
+            if ((animating!=null && animating.getBoolean(owner)) || state.get(owner)!=argument) return;
             Object current = holder.get(owner);
             if (current==null) return;
             SeekBar nativeBar = (SeekBar) source.get(current);
