@@ -87,10 +87,14 @@ public class PrefsBridge {
         default -> d;
     };}
 }""",
+    'io.github.lingqiqi5211.ezhooktool.core.MemberNotFoundException':
+        'public final class MemberNotFoundException extends RuntimeException {}',
     'io.github.lingqiqi5211.ezhooktool.core.java.Methods': """
 import android.graphics.drawable.Drawable;
+import io.github.lingqiqi5211.ezhooktool.core.MemberNotFoundException;
 public class Methods {
-    public static boolean fail;
+    public static boolean fail, integerOnly, failSetter;
+    public static int floatCalls, integerCalls;
     public static int roots;
     @SuppressWarnings("unchecked")
     public static <T> T callMethod(Object target,String method,Object... args){
@@ -100,6 +104,14 @@ public class Methods {
             return (T)new Drawable();
         }
         Drawable d=(Drawable)target;int v=((Number)args[0]).intValue();
+        assert args.length==1;
+        if(method.equals("setCornerRadius")){
+            if(args[0] instanceof Float)floatCalls++;
+            else if(args[0] instanceof Integer)integerCalls++;
+            else throw new AssertionError();
+            if(integerOnly!=(args[0] instanceof Integer))throw new MemberNotFoundException();
+            if(failSetter)throw new IllegalStateException();
+        }else assert args[0] instanceof Integer;
         switch(method){
             case "setColor" -> d.color=v;
             case "setCornerRadius" -> d.corner=v;
@@ -150,12 +162,15 @@ public class PanelTest {
         BaseLoad.pkg="third.party";
         hook(0,true,false);assert BaseHook.panel==null;
         BaseLoad.pkg="com.android.settings";
+        for(boolean integerOnly:new boolean[]{false,true})
         for(boolean legacy:new boolean[]{true,false})
         for(int gravity=0;gravity<=2;gravity++)
         for(boolean window:new boolean[]{true,false})
         for(boolean custom:new boolean[]{false,true})
         for(boolean frost:new boolean[]{false,true})
         for(boolean attached:new boolean[]{false,true}){
+            Methods.integerOnly=integerOnly;
+            Methods.floatCalls=Methods.integerCalls=0;
             BaseHook.legacy=legacy;Methods.roots=0;
             PrefsBridge.frost=frost;PrefsBridge.tint=frost?0xffffffff:0x8112aaff;
             PrefsBridge.corner=33;PrefsBridge.amount=79;
@@ -180,12 +195,20 @@ public class PanelTest {
             assert v.updates==1&&v.background.corner==99&&v.background.color==PrefsBridge.tint;
             assert (v.background instanceof GradientDrawable)==!frost;
             assert v.background.radius==(frost?79:0)&&Methods.roots==(frost?1:0);
+            assert Methods.floatCalls==(frost?1:0);
+            assert Methods.integerCalls==(frost&&integerOnly?1:0);
             v.detach();assert v.background==initial;
             v.attach();assert v.updates==3;
             Drawable foreign=new Drawable();v.setBackground(foreign);
             v.detach();assert v.background==foreign;
             v.attach();assert v.background!=foreign;
             if(frost){
+                Drawable direct=com.sevtinge.hyperceiler.libhook.utils.hookapi.blur.BlurUtils.createBlurDrawable(v,74,48,0xff16cb7d);
+                assert direct!=null&&direct.corner==48&&direct.color==0xff16cb7d&&direct.radius==74;
+                View rejected=new View();rejected.attach();Drawable original=rejected.background;
+                controller.mParentPanel=rejected;Methods.failSetter=true;int old=Methods.integerCalls;
+                BaseHook.panel.after(event);Methods.failSetter=false;
+                assert rejected.background==original&&Methods.integerCalls==old+(integerOnly?1:0);
                 View missing=new View();missing.attach();Drawable stock=missing.background;
                 controller.mParentPanel=missing;Methods.fail=true;BaseHook.panel.after(event);
                 assert missing.background==stock;Methods.fail=false;
@@ -197,7 +220,7 @@ public class PanelTest {
             assert v.background==foreign&&v.observers.isEmpty();
             controller.mParentPanel=v;BaseHook.panel.after(event);assert v.background==foreign&&v.observers.isEmpty();
         }
-        System.out.println("PASS 96 production panel cases: both controller signatures, gravity, backdrop, tint, blur, attachment, ownership and reload");
+        System.out.println("PASS 192 production panel cases: float and int corner setters, both controller signatures, gravity, backdrop, tint, blur, attachment, ownership and reload");
     }
 }
 """
