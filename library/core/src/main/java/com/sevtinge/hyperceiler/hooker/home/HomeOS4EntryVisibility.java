@@ -50,8 +50,7 @@ public final class HomeOS4EntryVisibility {
                 || "prefs_key_home_layout_recents_no_clear".equals(key)) return true;
         } else if (xml == R.xml.home_dock) {
             if ("prefs_key_home_dock_bg_all_app".equals(key)
-                || "prefs_key_home_dock_bg_custom".equals(key)
-                || "prefs_key_home_dock_bg_color".equals(key)) return true;
+                || "prefs_key_home_dock_bg_custom".equals(key)) return true;
         } else if (xml == R.xml.home_drawer) {
             if ("prefs_key_home_drawer_blur".equals(key)) return true;
         } else if (xml == R.xml.home_recent) {

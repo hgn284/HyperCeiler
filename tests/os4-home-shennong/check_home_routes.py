@@ -14,7 +14,7 @@ REMOVED = {
     "home_layout": ["layout_searchbar_title", "layout_searchbar_width_enable",
                     "layout_searchbar_width", "layout_searchbar_margin_bottom_enable",
                     "layout_searchbar_margin_bottom"],
-    "home_dock": ["dock_bg_all_app", "dock_bg_custom", "dock_bg_color"],
+    "home_dock": ["dock_bg_all_app", "dock_bg_custom"],
     "home_drawer": ["drawer_blur"],
     "home_recent": ["recent_unlock_pin"],
 }
@@ -28,7 +28,7 @@ OS4_ONLY = {
 }
 COMMON = {
     "home_layout": ["layout_workspace_padding_horizontal_enable", "layout_workspace_padding_horizontal"],
-    "home_dock": ["dock_bg_custom_enable", "dock_bg_margin_horizontal"],
+    "home_dock": ["dock_bg_custom_enable", "dock_bg_margin_horizontal", "dock_bg_color"],
 }
 
 with tempfile.TemporaryDirectory() as temp:
