@@ -5,6 +5,7 @@ import android.widget.TextView
 import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.battery.BatteryDisplayOS4
 import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.battery.BatteryDetailStyle
 import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.clock.ClockSlotsOS4
+import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.clock.ClockLineAlignment
 import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.clock.ClockTextSizeOverride
 import io.github.lingqiqi5211.ezhooktool.xposed.dsl.*
 
@@ -211,7 +212,50 @@ private fun testClockSizeReset() {
     println("PASS per-view clock size reset, repeated preferences and external theme updates")
 }
 
+private fun testClockLineAlignment() {
+    val align = ClockLineAlignment()
+    val content = StringBuilder("AB\nCDEFGH")
+    val clock = TextView().apply { text = content }
+    val other = TextView().apply {
+        textAlignment = 6
+        text = content
+        rebuildOnAlign = true
+    }
+    align.apply(clock, null)
+    check(clock.textWrites == 1)
+    for (next in listOf(2, 4, 3, 4, 2, 3)) {
+        val before = clock.textWrites
+        repeat(60) { align.apply(clock, next) }
+        check(clock.text === content && clock.layout?.alignment == next)
+        check(clock.textWrites == before + 1)
+        align.apply(other, next)
+        check(other.layout?.alignment == next && other.textWrites == 1)
+    }
+    align.apply(other, null)
+    check(other.textAlignment == 6 && other.textWrites == 1)
+    align.apply(clock, null)
+    align.apply(clock, null)
+    check(clock.textAlignment == 1 && clock.layout?.alignment == 1 && clock.textWrites == 8)
+
+    val single = TextView()
+    align.apply(single, 2)
+    check(single.layout == null && single.textWrites == 0)
+    single.text = "AB"
+    align.apply(single, 4)
+    check(single.textWrites == 1)
+    single.textAlignment = 5
+    align.apply(single, null)
+    check(single.textAlignment == 5)
+    align.apply(single, 2)
+    single.textAlignment = 6
+    align.apply(single, 3)
+    align.apply(single, null)
+    check(single.textAlignment == 6 && single.textWrites == 1)
+    println("PASS clock alignment, unchanged lines, automatic relayout, per-view reset and external updates")
+}
+
 fun main() {
+    testClockLineAlignment()
     testClockSizeReset()
     lifecycle.checkDetailLifecycle()
     typography.checkTypography()

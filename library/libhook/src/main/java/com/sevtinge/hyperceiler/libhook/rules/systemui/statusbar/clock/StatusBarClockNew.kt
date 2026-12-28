@@ -70,6 +70,7 @@ object StatusBarClockNew : BaseHook() {
 
     private val secondsFrameCallback = SecondsFrameCallback()
     private val clockTextSize = ClockTextSizeOverride()
+    private val clockLineAlignment = ClockLineAlignment()
 
     private val updateTimeMethodCache = ConcurrentHashMap<Class<*>, Method>()
     private val clockEntryNameCache = ConcurrentHashMap<Int, String>()
@@ -593,9 +594,7 @@ object StatusBarClockNew : BaseHook() {
 
         clockTextSize.apply(text, expectedTextSize)
 
-        if (expectedAlign != null && text.textAlignment != expectedAlign) {
-            text.textAlignment = expectedAlign
-        }
+        if (name == "clock") clockLineAlignment.apply(text, expectedAlign)
 
         if (expectedLineSpacingMult != null && Math.abs(text.lineSpacingMultiplier - expectedLineSpacingMult) > 0.005f) {
             text.setLineSpacing(0f, expectedLineSpacingMult)

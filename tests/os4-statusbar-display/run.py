@@ -167,7 +167,7 @@ def main():
             "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-kotlin-home", args.kotlin_home,
             "-include-runtime", "-d", jar, RULE / "battery/BatteryDisplayOS4.kt",
             RULE / "battery/BatteryDetailStyle.kt", RULE / "clock/ClockSlotsOS4.kt",
-            RULE / "clock/ClockTextSizeOverride.kt",
+            RULE / "clock/ClockTextSizeOverride.kt", RULE / "clock/ClockLineAlignment.kt",
             HERE / "DisplayTest.kt", *tmp.glob("*.kt")
         ], check=True)
         subprocess.run(["java", "-jar", jar], check=True)

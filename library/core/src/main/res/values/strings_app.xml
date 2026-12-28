@@ -1937,7 +1937,7 @@
     <string name="home_layout_fold_major_title">Foldable long side</string>
     <string name="home_layout_fold_minor_title">Foldable short side</string>
     <string name="home_layout_icon_scale_title">App icon scale</string>
-    <string name="home_layout_icon_scale_desc">100% keeps the system icon size. Older versions may round to the nearest supported size.</string>
+    <string name="home_layout_icon_scale_desc">If the icon size stays the same, restart the launcher. 100% keeps the system icon size. Older versions may round to the nearest supported size.</string>
     <string name="home_layout_recents_hide_clear_title">Hide the recents clear button</string>
     <string name="home_layout_recents_hide_clear_desc">Hides the button but keeps its function</string>
     <string name="home_layout_recents_no_clear_title">Disable the recents clear button</string>

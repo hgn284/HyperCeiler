@@ -11,6 +11,21 @@ import android.graphics.Typeface
 import android.util.TypedValue
 import android.view.View
 class TextView : View() {
+    class Paragraph(val alignment: Int, val lineCount: Int)
+    var layout: Paragraph? = null
+    var rebuildOnAlign = false
+    var textAlignment = 1
+        set(value) {
+            field = value
+            if (rebuildOnAlign) layout = layout?.let { Paragraph(value, it.lineCount) }
+        }
+    var textWrites = 0
+    var text: CharSequence = ""
+        set(value) {
+            field = value
+            textWrites++
+            layout = Paragraph(textAlignment, 1 + value.count { it == '\n' })
+        }
     val resources = this
     val displayMetrics = this
     var density = 3f
