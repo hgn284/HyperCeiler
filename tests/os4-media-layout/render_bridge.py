@@ -16,6 +16,17 @@ app="com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.media3"
 vm="com.android.systemui.media.controls.ui.viewmodel"
 mi="miuix.miuixbasewidget.widget"
 assert 'MediaRenderBridge.probeIsland(binder)' in kotlin
+assert 'MediaTrackHeight.probe(miuiMediaViewControllerImpl)' in kotlin
+assert 'track.apply(param.thisObject, param.args[0], ncProgressThickness)' in kotlin
+assert 'if (isDynamicIsland) (diProgressThickness * 8).dp else notificationTrackHeight(origSeekBar)' in kotlin
+assert 'applyProgressHeight(seekBar, notificationTrackHeight(seekBar))' in kotlin
+xml=root.parents[1]/"library/core/src/main/res/xml/system_ui_control_center_media_cards.xml"
+if xml.exists():
+    import xml.etree.ElementTree as ET
+    key='prefs_key_system_ui_control_center_media_control_progress_thickness'
+    slider,=[x for x in ET.parse(xml).iter() if x.get('{http://schemas.android.com/apk/res/android}key')==key]
+    attrs={k.rsplit('}',1)[-1]:v for k,v in slider.attrib.items()}
+    assert [attrs[k] for k in ['minValue','defaultValue','maxValue','dividerValue','format']]==['20','80','110','10','%.1f dp']
 assert kotlin.index('hookMethod(methods.render') < kotlin.index('hookMethod(methods.attach')
 assert kotlin.index('hookMethod(methods.detach') < kotlin.index('hookMethod(methods.attach')
 assert 'Modifier.isStatic(it.modifiers)' in kotlin and 'onProgressChanged(holder, vmProgress, true)' in kotlin
@@ -33,6 +44,12 @@ public class SeekBar {
     public interface OnSeekBarChangeListener {void onProgressChanged(SeekBar bar,int value,boolean user);}
     public OnSeekBarChangeListener listener;
     public boolean enabled=true, pressed;
+    public float density=523f/160;
+    public int invalidations;
+    public boolean fail;
+    public SeekBar getResources(){return this;}
+    public SeekBar getDisplayMetrics(){return this;}
+    public void invalidate(){if(fail)throw new IllegalStateException();invalidations++;}
     public int max=100, progress=0, writes;
     public Object parent;
     public int visibility;
@@ -51,6 +68,9 @@ public class SeekBar {
 mi+".HyperProgressSeekBar":"""
 public class HyperProgressSeekBar extends android.widget.SeekBar {
     public OnSeekBarChangeListener mOnSeekBarChangeListener;
+    public final int mProgressSeekBarMinHeight=Integer.parseInt("20");
+    public final int mProgressSeekBarMaxHeight=Integer.parseInt("32");
+    public int mProgressHeight=20;
 }""",
 vm+".SeekBarViewModel":"""
 public class SeekBarViewModel {
@@ -200,6 +220,40 @@ public class BridgeTest {
         var nativeBar=h.seekBar;
         nativeBar.parent=new Object();nativeBar.visibility=8;
         nativeBar.max=600000;nativeBar.progress=350000;
+        assert MediaTrackHeight.probe(String.class)==null && MediaTrackHeight.probe(null)==null;
+        var height=MediaTrackHeight.probe(c.getClass());
+        assert height!=null && height.attach.getName().equals("attach");
+        assert MediaTrackHeight.pixels(80,523f/160)==26;
+        assert MediaTrackHeight.pixels(20,3)==6 && MediaTrackHeight.pixels(110,4)==44;
+        assert MediaTrackHeight.pixels(19,3)==24 && MediaTrackHeight.pixels(111,3)==24;
+        for(int dpi:new int[]{240,320,420,480,523,560,640}){
+            int previous=0;
+            for(int tenths=20;tenths<=110;++tenths){
+                int px=MediaTrackHeight.pixels(tenths,dpi/160f);
+                assert px>=previous && px%2==0 && px>=2 && Math.abs(px-tenths*dpi/1600f)<=1.51f;
+                previous=px;
+            }
+        }
+        var nativeHolder=new MiuiMediaViewHolder();
+        var track=nativeHolder.seekBar;
+        assert !height.apply(c,nativeHolder,80);
+        c.attach(nativeHolder);
+        assert !height.apply(c,h,80);
+        Looper.mine=null;assert !height.apply(c,nativeHolder,80);Looper.mine=Looper.MAIN;
+        track.pressed=true;assert !height.apply(c,nativeHolder,80);track.pressed=false;
+        track.mProgressHeight=30;assert !height.apply(c,nativeHolder,80);track.mProgressHeight=20;
+        track.fail=true;assert !height.apply(c,nativeHolder,110);track.fail=false;
+        assert track.mProgressHeight==20 && track.mProgressSeekBarMinHeight==20 && track.mProgressSeekBarMaxHeight==32;
+        assert height.apply(c,nativeHolder,80) && height.apply(c,nativeHolder,80);
+        assert track.mProgressHeight==26 && track.mProgressSeekBarMinHeight==26 && track.mProgressSeekBarMaxHeight==32;
+        assert track.invalidations==1 && track.writes==0 && track.listener==null;
+        var newHolder=new MiuiMediaViewHolder();
+        c.attach(newHolder);
+        assert !height.apply(c,nativeHolder,80);
+        assert height.apply(c,newHolder,110);
+        assert newHolder.seekBar.mProgressHeight==36 && newHolder.seekBar.mProgressSeekBarMaxHeight==36;
+        c.detach();assert !height.apply(c,newHolder,80);
+        System.out.println("PASS native track units, density, attach, stale, press, rollback, repeat, maximum");
         var b=MediaRenderBridge.probe(c.getClass(),BridgeTest::resolve);
         assert b!=null && MediaRenderBridge.probe(String.class,BridgeTest::resolve)==null;
         c.attach(h);b.attached(c,h);assert create==0;
@@ -234,7 +288,7 @@ public class BridgeTest {
 }"""
 }
 with tempfile.TemporaryDirectory() as tmp:
-    files=[str(plugin/'MediaRenderBridge.java')]
+    files=[str(plugin/'MediaRenderBridge.java'), str(plugin/'MediaTrackHeight.java')]
     for fqcn,body in source.items():
         package,_,name=fqcn.rpartition('.')
         path=Path(tmp)/(name+'.java')

@@ -197,10 +197,20 @@ object MediaSeekBar : BaseHook() {
 
     private fun initNcDefaultProgressWidth() {
         if (hyperProgressSeekBar == null) return
+        // R8 can leave MiuiMediaViewHolder with no constructors in the OS4 DEX.
+        val track = if (isMoreHyperOSVersion(4f)) MediaTrackHeight.probe(miuiMediaViewControllerImpl) else null
+        if (track != null && hookMethod(track.attach, object : IMethodHook {
+            override fun after(param: HookParam) {
+                if (!param.hasThrowable && !param.isSkipped) {
+                    track.apply(param.thisObject, param.args[0], ncProgressThickness)
+                }
+            }
+        }) != null) return
+
         mediaViewHolderNew?.afterHookConstructor {
             val seekBar = it.thisObject.getObjectFieldOrNullAs<SeekBar>("seekBar") ?: return@afterHookConstructor
             if (hyperProgressSeekBar?.isInstance(seekBar) != true) return@afterHookConstructor
-            applyProgressHeight(seekBar, ncProgressThickness)
+            applyProgressHeight(seekBar, notificationTrackHeight(seekBar))
         }
     }
 
@@ -358,7 +368,7 @@ object MediaSeekBar : BaseHook() {
         miuiIslandMediaViewHolder?.afterHookConstructor {
             val seekBar = it.thisObject.getMediaViewHolderFieldAs<SeekBar>("seekBar", true) ?: return@afterHookConstructor
             if (hyperProgressSeekBar?.isInstance(seekBar) != true) return@afterHookConstructor
-            applyProgressHeight(seekBar, diProgressThickness)
+            applyProgressHeight(seekBar, dp2px(seekBar.context, diProgressThickness.toFloat()))
         }
     }
 
@@ -442,10 +452,11 @@ object MediaSeekBar : BaseHook() {
 
     // ==================== 公共方法 ====================
 
-    private fun applyProgressHeight(seekBar: SeekBar, thickness: Int) {
-        val context = seekBar.context
-        var height = dp2px(context, thickness.toFloat())
-        if (height % 2 != 0) height -= 1
+    private fun notificationTrackHeight(bar: SeekBar): Int =
+        MediaTrackHeight.pixels(ncProgressThickness, bar.resources.displayMetrics.density)
+
+    private fun applyProgressHeight(seekBar: SeekBar, pixels: Int) {
+        val height = pixels and -2
         fldProgressSeekBarMinHeight?.apply { isAccessible = true }?.set(seekBar, height)
         fldProgressHeight?.apply { isAccessible = true }?.set(seekBar, height)
     }
@@ -543,7 +554,6 @@ object MediaSeekBar : BaseHook() {
         if (existing != null) return existing
 
         val mode = if (isDynamicIsland) diProgressMode else ncProgressMode
-        val thickness = if (isDynamicIsland) diProgressThickness * 8 else ncProgressThickness
         val comet = if (isDynamicIsland) diProgressComet else ncProgressComet
         val thumb = if (isDynamicIsland) diCustomThumbStyle else ncCustomThumbStyle
 
@@ -580,7 +590,7 @@ object MediaSeekBar : BaseHook() {
                     layoutParams = origSeekBar.layoutParams?.apply {
                         (this as? ViewGroup.MarginLayoutParams)?.updateMargins(top = 0, bottom = 0)
                     }
-                    progressHeight = thickness.dp
+                    progressHeight = if (isDynamicIsland) (diProgressThickness * 8).dp else notificationTrackHeight(origSeekBar)
                     progressCornerRadius = cornerRadius.dp.toFloat()
                     cometEffect = comet
                     thumbStyle = thumb
