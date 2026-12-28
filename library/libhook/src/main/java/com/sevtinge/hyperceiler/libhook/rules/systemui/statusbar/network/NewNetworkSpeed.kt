@@ -87,7 +87,9 @@ object NewNetworkSpeed : BaseHook() {
     }
     //  慢速水平
     private val lowLevel by lazy {
-        PrefsBridge.getInt("system_ui_statusbar_network_speed_hide_slow", 1) * 1024
+        NetworkSpeedPolicy.thresholdBytes(
+            PrefsBridge.getInt("system_ui_statusbar_network_speed_hide_slow", NetworkSpeedPolicy.DEFAULT_KIB)
+        )
     }
     // 交换图标与网速位置
     private val swapPlaces by lazy {
@@ -106,9 +108,6 @@ object NewNetworkSpeed : BaseHook() {
     private val legacyMeterWidth by lazy { !isMoreHyperOSVersion(4f) }
     private val userFixedWidth by lazy {
         PrefsBridge.getInt("system_ui_statusbar_network_speed_fixedcontent_width", 10)
-    }
-    private val needTotal by lazy {
-        (networkStyle == 1 || networkStyle == 2)
     }
     private val sharedStrArr = arrayOf("", "")
 
@@ -270,61 +269,15 @@ object NewNetworkSpeed : BaseHook() {
             ensureNetworkCallback(mContext)
             updateNetworkSpeed(mContext)
 
-            val txLow = txSpeed < lowLevel
-            val rxLow = rxSpeed < lowLevel
-            val txArrow = when (icons) {
-                2 -> if (txLow) "△" else "▲"
-                3 -> if (txLow) " ▵" else " ▴"
-                4 -> if (txLow) " ☖" else " ☗"
-                5 -> "↑"
-                6 -> "⇧"
-                else -> ""
+            val text = NetworkSpeedPolicy.render(
+                networkStyle, txSpeed, rxSpeed, lowLevel, hideLow, allHideLow,
+                total = { humanReadableByteCount(mContext, it) }
+            ) { speed, upload, slow ->
+                val arrow = NetworkSpeedPolicy.arrow(icons, upload, slow)
+                val value = humanReadableByteCount(mContext, speed)
+                if (swapPlaces) "$arrow$value" else "$value$arrow"
             }
-            val rxArrow = when (icons) {
-                2 -> if (rxLow) "▽" else "▼"
-                3 -> if (rxLow) " ▿" else " ▾"
-                4 -> if (rxLow) " ⛉" else " ⛊"
-                5 -> "↓"
-                6 -> "⇩"
-                else -> ""
-            }
-
-            val txStr = if (hideLow && !allHideLow && txLow) "" else {
-                val v = humanReadableByteCount(mContext, txSpeed)
-                if (swapPlaces) "$txArrow$v" else "$v$txArrow"
-            }
-            val rxStr = if (hideLow && !allHideLow && rxLow) "" else {
-                val v = humanReadableByteCount(mContext, rxSpeed)
-                if (swapPlaces) "$rxArrow$v" else "$v$rxArrow"
-            }
-            val totalStr = if (needTotal) humanReadableByteCount(mContext, txSpeed + rxSpeed) else ""
-
-            val isLowSpeed = hideLow && (txSpeed + rxSpeed) < lowLevel
-            val isAllLowSpeed = hideLow && allHideLow && txLow && rxLow
-
-            var out0 = ""
-            val out1 = ""
-            var hasCustom = true
-            when (networkStyle) {
-                1, 2 -> {
-                    out0 = if (isLowSpeed) "" else totalStr
-                }
-                3 -> {
-                    out0 = if (isAllLowSpeed) "" else if (rxStr.isNotEmpty()) "$txStr $rxStr" else txStr
-                }
-                4 -> {
-                    out0 = if (isAllLowSpeed) "" else "$txStr\n$rxStr"
-                }
-                else -> {
-                    if (isLowSpeed) {
-                        out0 = ""
-                    } else {
-                        hasCustom = false
-                    }
-                }
-            }
-
-            preparedSpeedRef.set(PreparedSpeed(out0, out1, hasCustom, SystemClock.elapsedRealtime()))
+            preparedSpeedRef.set(PreparedSpeed(text.orEmpty(), "", text != null, SystemClock.elapsedRealtime()))
         }
     }
 
