@@ -16,8 +16,11 @@ Java 测试需要 JDK 21 或以上及 Git。测试从提交 `56ab745524d596f6d22
 ```sh
 python3 tests/os4-home-shennong/check_refresh.py
 python3 tests/os4-home-shennong/check_home_routes.py
+python3 tests/os4-home-shennong/check_clear_action.py
 python3 tests/os4-home-shennong/check_startup_config.py
 ```
+
+清理按钮模式测试用独立的内存偏好检查 OS4 下拉框，核对每个存储一次提交、两个布尔键的通知、失败处理和旧值兼容。无需设备，运行时不会清理最近任务。
 
 配置发布测试用可暂停的 Provider 游标模拟图标切换到小组件、读取期间再次写入、短暂失败、持续错误、空配置与热重载。检查旧数据在刷新期间不会作为当前配置返回，恢复查询有次数限制。
 
