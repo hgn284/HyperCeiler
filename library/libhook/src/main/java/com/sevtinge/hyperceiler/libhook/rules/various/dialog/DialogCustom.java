@@ -62,11 +62,10 @@ public class DialogCustom extends BaseHook {
 
         mWindowField = findFieldIfExists(alertControllerCls, "mWindow");
         if (mWindowField != null) mWindowField.setAccessible(true);
-        mParentPanelField = findFieldIfExists(alertControllerCls, "mParentPanel");
-        if (mParentPanelField != null) mParentPanelField.setAccessible(true);
 
         if (PrefsBridge.getBoolean("various_dialog_window_blur")) {
-            final int blurRadius = PrefsBridge.getInt("various_dialog_window_blur_radius", 60);
+            final int blurRadius = Math.max(0, Math.min(300,
+                PrefsBridge.getInt("various_dialog_window_blur_radius", 60)));
             hookAllConstructors(alertControllerCls, new IMethodHook() {
                 @Override
                 public void after(HookParam param) {
@@ -79,6 +78,13 @@ public class DialogCustom extends BaseHook {
             });
         }
 
+        // Backdrop blur is a window property, independent of custom panel placement.
+        mDialogGravity = PrefsBridge.getStringAsInt("various_dialog_gravity", 0);
+        if (mDialogGravity == 0) return;
+
+        mParentPanelField = findFieldIfExists(alertControllerCls, "mParentPanel");
+        if (mParentPanelField != null) mParentPanelField.setAccessible(true);
+
         boolean oldMethodFound = false;
         for (Method method : alertControllerCls.getDeclaredMethods()) {
             if ("setupDialogPanel".equals(method.getName())) {
@@ -88,7 +94,6 @@ public class DialogCustom extends BaseHook {
             }
         }
 
-        mDialogGravity = PrefsBridge.getStringAsInt("various_dialog_gravity", 0);
         mDialogHorizontalMargin = PrefsBridge.getInt("various_dialog_margin_horizontal", 0);
         mDialogBottomMargin = PrefsBridge.getInt("various_dialog_margin_bottom", 0);
 
@@ -125,13 +130,14 @@ public class DialogCustom extends BaseHook {
     }
 
     private Window getWindow(Object controller) {
-        if (mWindowField != null) {
-            try {
-                return (Window) mWindowField.get(controller);
-            } catch (IllegalAccessException ignored) {
-            }
+        try {
+            Object value = mWindowField != null ? mWindowField.get(controller)
+                : getObjectField(controller, "mWindow");
+            return value instanceof Window window ? window : null;
+        } catch (IllegalAccessException | RuntimeException ignored) {
+            // A different controller implementation must keep its original window.
+            return null;
         }
-        return (Window) getObjectField(controller, "mWindow");
     }
 
     private View getParentPanel(Object controller) {

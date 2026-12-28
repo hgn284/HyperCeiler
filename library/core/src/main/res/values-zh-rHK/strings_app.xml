@@ -1614,7 +1614,7 @@
     <string name="various_background_color">背景顏色</string>
     <string name="various_dialog_window_blur_title">模糊</string>
     <string name="various_dialog_gravity">彈窗位置</string>
-    <string name="various_dialog_margin_horizontal">彈窗垂直邊距</string>
+    <string name="various_dialog_margin_horizontal">彈窗左右邊距</string>
     <string name="various_dialog_margin_horizontal_desc">彈窗距熒幕兩側的距離</string>
     <string name="various_dialog_margin_bottom">彈窗底部邊距</string>
     <string name="various_dialog_margin_bottom_desc">彈窗距熒幕底部的距離</string>

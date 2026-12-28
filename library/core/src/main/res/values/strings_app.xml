@@ -1868,7 +1868,7 @@
     <string name="various_background_color">Background color</string>
     <string name="various_dialog_window_blur_title">Blur</string>
     <string name="various_dialog_gravity">Pop-up window location</string>
-    <string name="various_dialog_margin_horizontal">Pop-up window to vertical margin</string>
+    <string name="various_dialog_margin_horizontal">Dialog side margins</string>
     <string name="various_dialog_margin_horizontal_desc">The distance between the pop-up window and the sides of the screen</string>
     <string name="various_dialog_margin_bottom">Pop-up window to bottom margin</string>
     <string name="various_dialog_margin_bottom_desc">The distance from the pop-up window to the bottom of the screen</string>
