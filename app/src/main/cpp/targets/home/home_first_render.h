@@ -10,14 +10,27 @@
 namespace home_layout {
 // Attribute only validated, independently installed groups. The clock stops
 // before publication, even when a group is declined by the installer.
-struct EarlyInstallCost {
-    first_render::Cost bottom, icons, folders;
+struct EarlyGroupCost : first_render::Cost {
+    first_render::Cost maps;
 };
+struct EarlyInstallCost {
+    EarlyGroupCost workspace, dock, bottom, icons, folders;
+};
+
+// Slot callbacks have no context argument. Keep this pointer local to the
+// installing thread and restore it before publication, even on a refusal.
+inline thread_local first_render::Cost* early_mapping_cost = nullptr;
 
 template<class Ensure>
 bool measure_early_install(Ensure& ensure, std::span<const std::size_t> slots,
-                           first_render::Cost* sample) {
+                           EarlyGroupCost* sample) {
+    if (!sample) return ensure(slots);
+    struct Restore {
+        first_render::Cost* previous;
+        ~Restore() { early_mapping_cost = previous; }
+    } restore{early_mapping_cost};
     first_render::Measure timer(sample);
+    early_mapping_cost = &sample->maps;
     return ensure(slots);
 }
 
@@ -270,7 +283,9 @@ bool install_first_order(std::span<const std::size_t> slots, std::size_t workspa
     for (auto [end,width] : groups) {
         if (!end) continue;
         const auto group = slots.subspan(end - width, width);
-        auto* sample = cost && end == margin_end ? &cost->bottom : nullptr;
+        EarlyGroupCost* sample = nullptr;
+        if (cost) sample = end == margin_end ? &cost->bottom :
+                           end == dock_end ? &cost->dock : &cost->workspace;
         if (measure_early_install(ensure, group, sample)) publish(group);
         else {
             if (!settled(group)) return false;

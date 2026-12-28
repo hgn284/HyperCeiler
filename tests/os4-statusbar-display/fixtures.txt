@@ -4,7 +4,7 @@ class Paint(var textSize: Float)
 class Typeface { companion object { val DEFAULT_BOLD = Typeface() } }
 
 package android.util
-object TypedValue { const val COMPLEX_UNIT_DIP = 1 }
+object TypedValue { const val COMPLEX_UNIT_DIP = 1; const val COMPLEX_UNIT_PX = 0 }
 
 package android.widget
 import android.graphics.Typeface
@@ -20,6 +20,8 @@ class TextView : View() {
     var paddingBottom = 0
     var paddingEnd = 0
     var size = 10f
+    val textSize get() = size * density
+    var sizeWrites = 0
     fun setPaddingRelative(start: Int, top: Int, end: Int, bottom: Int) {
         paddingStart = start
         paddingTop = top
@@ -27,8 +29,12 @@ class TextView : View() {
         paddingBottom = bottom
     }
     fun setTextSize(unit: Int, value: Float) {
-        check(unit == TypedValue.COMPLEX_UNIT_DIP)
-        size = value
+        sizeWrites++
+        size = when (unit) {
+            TypedValue.COMPLEX_UNIT_DIP -> value
+            TypedValue.COMPLEX_UNIT_PX -> value / density
+            else -> error("Unexpected unit")
+        }
     }
 }
 

@@ -5,6 +5,7 @@ import android.widget.TextView
 import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.battery.BatteryDisplayOS4
 import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.battery.BatteryDetailStyle
 import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.clock.ClockSlotsOS4
+import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.clock.ClockTextSizeOverride
 import io.github.lingqiqi5211.ezhooktool.xposed.dsl.*
 
 private class Hollow {
@@ -181,7 +182,37 @@ private fun testDetailStyle() {
     println("PASS battery detail defaults, 21 live keys, sampling intervals, current units, layout changes, invalid snapshots and reset")
 }
 
+private fun testClockSizeReset() {
+    val sizes = ClockTextSizeOverride()
+    val clock = TextView().apply { density = 523f / 160; size = 13.5f }
+    val other = TextView().apply { size = 49f }
+    sizes.apply(clock, -1f)
+    check(clock.sizeWrites == 0)
+    sizes.apply(clock, 10f)
+    sizes.apply(clock, 10f)
+    check(clock.size == 10f && clock.sizeWrites == 1)
+    sizes.apply(other, 45f)
+    sizes.apply(clock, 16f)
+    sizes.apply(clock, -1f)
+    sizes.apply(clock, -1f)
+    check(clock.size == 13.5f && clock.sizeWrites == 3 && other.size == 45f)
+    sizes.apply(other, -1f)
+    check(other.size == 49f)
+
+    sizes.apply(clock, 16f)
+    clock.size = 14f
+    sizes.apply(clock, 16f)
+    sizes.apply(clock, -1f)
+    check(clock.size == 14f)
+    sizes.apply(clock, 10f)
+    clock.size = 15f
+    sizes.apply(clock, -1f)
+    check(clock.size == 15f && clock.sizeWrites == 7)
+    println("PASS per-view clock size reset, repeated preferences and external theme updates")
+}
+
 fun main() {
+    testClockSizeReset()
     lifecycle.checkDetailLifecycle()
     typography.checkTypography()
     readings.checkReadings()

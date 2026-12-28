@@ -1272,6 +1272,7 @@ void init_knob_hooks() {
 namespace cold = home_layout::first_render;
 struct WidgetStartupCost {
     cold::Cost scan, install, maps, reads, diagnostics;
+    cold::Cost scan_parse, scan_icons, scan_margin, scan_desktop, scan_dock, scan_folders, scan_geometry, scan_widgets;
     home_layout::EarlyInstallCost early;
     home_layout::InventoryCost sample;
 };
@@ -1290,7 +1291,8 @@ struct MeasureWidgetInstall {
 };
 
 std::optional<std::vector<nhk::ExecutableMapping>> current_mappings() {
-    cold::Measure time(g_widget_startup_cost ? &g_widget_startup_cost->maps : nullptr);
+    cold::Measure time(g_widget_startup_cost ? &g_widget_startup_cost->maps :
+                       home_layout::early_mapping_cost);
     // Only time the individual stream reads on one of every eleven snapshots.
     // The stride rotates across the six checks per new slot. Every snapshot
     // still reads and validates its entire inventory, sampled or otherwise.
@@ -1858,7 +1860,7 @@ bool ensure_dart_library(std::optional<Library>* opened = nullptr) {
 
 bool ensure_runtime_features(home_layout::FirstRenderInsets insets={},
         home_layout::EarlyScale scale=home_layout::EarlyScale::none,
-        std::optional<Library> opened=std::nullopt) {
+        std::optional<Library> opened=std::nullopt, WidgetStartupCost* cost=nullptr) {
     // General discovery belongs to the worker. Only the first-render geometry
     // dependency subset may run before it under the same setup lease; this
     // executable-only pass does not decode symbols or enter Binder/dlsym.
@@ -1891,7 +1893,10 @@ bool ensure_runtime_features(home_layout::FirstRenderInsets insets={},
         image = {storage.get(),static_cast<size_t>(length)};
     }
     const auto before_parse=time_widgets ? monotonic_ms() : 0;
-    auto code=home_layout::features::Code::parse(image);
+    auto code=[&]{
+        cold::Measure timer(cost ? &cost->scan_parse : nullptr);
+        return home_layout::features::Code::parse(image);
+    }();
     if(!code){
         // A structurally unsupported, identity-checked image is immutable. Do
         // not reread it once per binder/pass; generation reset permits retry.
@@ -1909,7 +1914,10 @@ bool ensure_runtime_features(home_layout::FirstRenderInsets insets={},
         }
         auto resolve_widgets=[&] {
             const auto begin=time_widgets ? monotonic_ms() : 0;
-            g_runtime_features.widget=home_layout::features::widget_scale_feature(*code);
+            {
+                cold::Measure timer(cost ? &cost->scan_widgets : nullptr);
+                g_runtime_features.widget=home_layout::features::widget_scale_feature(*code);
+            }
             const auto end=time_widgets ? monotonic_ms() : 0;
             if(before_read && before_read<=before_parse && before_parse<=parsed && parsed<=begin && begin<=end)
                 __android_log_print(ANDROID_LOG_INFO,kTag,
@@ -1936,11 +1944,15 @@ bool ensure_runtime_features(home_layout::FirstRenderInsets insets={},
             g_runtime_features.indicator_policy=home_layout::features::indicator_policy_feature(*code);
             g_runtime_features.indicator_slide=home_layout::features::indicator_slide_feature(*code);
         }
-        if(!insets || insets.dock_bottom || insets.dock_horizontal)
+        if(!insets || insets.dock_bottom || insets.dock_horizontal) {
+            cold::Measure timer(cost ? &cost->scan_icons : nullptr);
             g_runtime_features.icon=home_layout::features::icon_feature(*code);
-        if(g_runtime_features.icon && !home_layout::early_icons(scale) && (!insets || insets.dock_bottom))
+        }
+        if(g_runtime_features.icon && !home_layout::early_icons(scale) && (!insets || insets.dock_bottom)) {
+            cold::Measure timer(cost ? &cost->scan_margin : nullptr);
             g_runtime_features.dock_margin=home_layout::features::layout_scalar_feature(
                 *code,g_runtime_features.icon->current,true);
+        }
         if(insets) {
             if(insets.workspace)
                 g_runtime_features.geometry=home_layout::features::grid_geometry_feature(*code);
@@ -1954,8 +1966,11 @@ bool ensure_runtime_features(home_layout::FirstRenderInsets insets={},
         }
         if(g_runtime_features.icon) {
             const auto& icon=*g_runtime_features.icon;
-            g_runtime_features.desktop=home_layout::features::desktop_icon_feature(*code,icon);
-            if(g_runtime_features.desktop)g_runtime_features.progress=home_layout::features::progress_icon_feature(*code,icon,*g_runtime_features.desktop);
+            {
+                cold::Measure timer(cost ? &cost->scan_desktop : nullptr);
+                g_runtime_features.desktop=home_layout::features::desktop_icon_feature(*code,icon);
+                if(g_runtime_features.desktop)g_runtime_features.progress=home_layout::features::progress_icon_feature(*code,icon,*g_runtime_features.desktop);
+            }
             if(home_layout::early_icons(scale)) {
                 // Keep the full AppIcon, desktop, hotseat and progress checks.
                 // Any requested widget was checked in this same image above.
@@ -1964,7 +1979,11 @@ bool ensure_runtime_features(home_layout::FirstRenderInsets insets={},
                     bool(g_runtime_features.desktop),bool(g_runtime_features.progress));
                 return true;
             }
-            g_runtime_features.dock_position=home_layout::features::dock_position_feature(*code,icon.current);
+            {
+                cold::Measure timer(cost ? &cost->scan_dock : nullptr);
+                g_runtime_features.dock_position=home_layout::features::dock_position_feature(*code,icon.current);
+            }
+            cold::Measure timer(cost ? &cost->scan_folders : nullptr);
             g_runtime_features.medium_folders=home_layout::features::medium_folder_feature(*code,icon.current);
             g_runtime_features.closed_size=home_layout::features::folder_closed_size(*code);
             home_layout::features::FolderFeatures folders;
@@ -1990,8 +2009,10 @@ bool ensure_runtime_features(home_layout::FirstRenderInsets insets={},
         }
         if(g_knobs[2].requested.load(std::memory_order_relaxed)
             ||g_knobs[3].requested.load(std::memory_order_relaxed)
-            ||g_knobs[4].requested.load(std::memory_order_relaxed))
+            ||g_knobs[4].requested.load(std::memory_order_relaxed)) {
+            cold::Measure timer(cost ? &cost->scan_geometry : nullptr);
             g_runtime_features.geometry=home_layout::features::grid_geometry_feature(*code);
+        }
         g_first_render_features_scanned=true;
         __android_log_print(ANDROID_LOG_INFO,kTag,"first-render executable discovery icon=%d desktop=%d margin=%d drawer=%d folders=%d widget=%d columns=%d autofit=%d workspace=%d; no private-symbol lookup or IPC",
             bool(g_runtime_features.icon),bool(g_runtime_features.desktop),bool(g_runtime_features.dock_margin),bool(g_runtime_features.drawer),
@@ -8647,7 +8668,7 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
     auto* early_cost = measure_widgets ? &cost.early : nullptr;
     {
         cold::Measure time(measure_widgets ? &cost.scan : nullptr);
-        if(!ensure_runtime_features(insets,scale,std::move(opened)))return;
+        if(!ensure_runtime_features(insets,scale,std::move(opened),measure_widgets ? &cost : nullptr))return;
     }
 #ifdef HYPERCEILER_DOCK_NATIVE_MOTION
     const auto scan_finished=monotonic_ms();
@@ -8861,9 +8882,27 @@ void prime_home_layout_first_render_locked([[maybe_unused]] bool worker) {
                 stage, sample.count, sample.wall, sample.cpu, sample.peak);
         };
         report("scan",cost.scan);
-        if (cost.early.bottom.count) report("bottom",cost.early.bottom);
-        if (cost.early.icons.count) report("icons",cost.early.icons);
-        if (cost.early.folders.count) report("folders",cost.early.folders);
+        // These are children of scan. Map samples below are children of the
+        // corresponding install group. Keep the widget-only maps total intact.
+        if (cost.scan_parse.count) report("scan_parse",cost.scan_parse);
+        if (cost.scan_icons.count) report("scan_icons",cost.scan_icons);
+        if (cost.scan_margin.count) report("scan_margin",cost.scan_margin);
+        if (cost.scan_desktop.count) report("scan_desktop",cost.scan_desktop);
+        if (cost.scan_dock.count) report("scan_dock",cost.scan_dock);
+        if (cost.scan_folders.count) report("scan_folders",cost.scan_folders);
+        if (cost.scan_widgets.count) report("scan_widgets",cost.scan_widgets);
+        if (cost.scan_geometry.count) report("scan_geometry",cost.scan_geometry);
+        const auto group=[&](const char* stage,const char* maps,const home_layout::EarlyGroupCost& item) {
+            if (item.count) {
+                report(stage,item);
+                report(maps,item.maps);
+            }
+        };
+        group("workspace","workspace_maps",cost.early.workspace);
+        group("dock","dock_maps",cost.early.dock);
+        group("bottom","bottom_maps",cost.early.bottom);
+        group("icons","icons_maps",cost.early.icons);
+        group("folders","folders_maps",cost.early.folders);
         report("widgets",cost.install);
         report("maps",cost.maps);
         report("sample_inventory",cost.sample.inventory);

@@ -69,6 +69,7 @@ object StatusBarClockNew : BaseHook() {
     private val ssRegex by lazy { Regex("(ss|s)") }
 
     private val secondsFrameCallback = SecondsFrameCallback()
+    private val clockTextSize = ClockTextSizeOverride()
 
     private val updateTimeMethodCache = ConcurrentHashMap<Class<*>, Method>()
     private val clockEntryNameCache = ConcurrentHashMap<Int, String>()
@@ -590,16 +591,7 @@ object StatusBarClockNew : BaseHook() {
             text.typeface = Typeface.DEFAULT
         }
 
-        if (expectedTextSize > 0f) {
-            val expectedPx = TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP,
-                expectedTextSize,
-                text.resources.displayMetrics
-            )
-            if (Math.abs(text.textSize - expectedPx) > 0.5f) {
-                text.setTextSize(TypedValue.COMPLEX_UNIT_DIP, expectedTextSize)
-            }
-        }
+        clockTextSize.apply(text, expectedTextSize)
 
         if (expectedAlign != null && text.textAlignment != expectedAlign) {
             text.textAlignment = expectedAlign

@@ -287,12 +287,23 @@ static void check_first_render_safety() {
             size_t steps=0,controls=0;
             std::vector<size_t> seen,ready;
             auto ensure=[&](auto part){
+                // A deterministic sample per validated install group. Never
+                // attribute a fallback batch or a widget to its predecessor.
+                if(auto* maps=home_layout::early_mapping_cost) {
+                    assert(maps==(part.front()==140 ? &cost.workspace.maps :
+                                  part.front()==120 ? &cost.dock.maps :
+                                  part.front()==130 ? &cost.bottom.maps :
+                                  part.front()==2 ? &cost.icons.maps :
+                                  part.front()==90 ? &cost.folders.maps : nullptr));
+                    maps->add({100,50},{140,60});
+                }
                 seen.insert(seen.end(),part.begin(),part.end());
                 if (++steps==1 && (fail==1 || fail==2))return false;
                 return !(fail==3 && part.front()==20);
             };
             const bool ok=home_layout::install_first_order(plan,workspace,horizontal,ensure,
-                [&](auto part){controls+=part.size();},[&](auto){return fail==1;},bottom,false,
+                [&](auto part){assert(!home_layout::early_mapping_cost);controls+=part.size();},
+                [&](auto){assert(!home_layout::early_mapping_cost);return fail==1;},bottom,false,
                 [&](auto suffix){
                     assert(!fail || fail==3);
                     assert(controls==prefix && suffix.data()==plan.data()+prefix);
@@ -302,9 +313,16 @@ static void check_first_render_safety() {
                 },&cost);
             assert(ok==(fail==0));
             const bool reached_scales=!fail || fail==3;
+            assert(!home_layout::early_mapping_cost);
+            assert(cost.workspace.count==unsigned(workspace!=0));
+            assert(cost.dock.count==unsigned(horizontal && (!workspace || fail!=2)));
             assert(cost.icons.count==unsigned(icons && reached_scales));
             assert(cost.folders.count==unsigned(reached_scales));
             assert(cost.bottom.count==unsigned(bottom && (fail!=2 || (!workspace && !horizontal))));
+            for(auto* group:{&cost.workspace,&cost.dock,&cost.bottom,&cost.icons,&cost.folders}) {
+                assert(group->maps.count==group->count);
+                assert(group->maps.wall==40*group->count && group->maps.cpu==10*group->count);
+            }
             if (!fail || fail==1)
                 assert(std::is_permutation(seen.begin(),seen.end(),plan.begin(),plan.end()));
             if (fail==2) assert(steps==1);
