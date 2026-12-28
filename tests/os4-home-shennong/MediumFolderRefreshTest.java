@@ -117,9 +117,43 @@ public final class MediumFolderRefreshTest {
         System.out.println("PASS 14 full layout icon scales including absent and explicit legacy levels");
     }
 
+    private static void checkPreciseIconWire() {
+        for (boolean on : new boolean[]{false, true}) for (int pct = 58; pct <= 141; pct++) {
+            var prefs = new HashMap<String, Object>();
+            prefs.put("prefs_key_home_layout_icon_scale_enable", on);
+            // Exercise the absent, out-of-range, disabled and all 81 selectable values.
+            if (pct != 58) prefs.put("prefs_key_home_layout_icon_scale", pct);
+            int expected = on && pct >= 60 && pct <= 140 ? pct : 0;
+            var reply = Parcel.obtain();
+            try (var cursor = HomeLayoutPrefsSnapshot.cursorValues(prefs)) {
+                var snapshot = HomeLayoutNativeEndpointOS4.readLocalSnapshot(null, cursor);
+                var layout = snapshot.layout();
+                int legacy = pct < 60 || pct > 140 ? 0x70 : pct < 100
+                    ? 0x50 + Math.round(pct * 32 / 100f) : 0x60 + Math.round(pct * 16 / 100f);
+                if (layout.tweaks()[8] != legacy || layout.tweaks()[9] != (on ? 1 : 0)
+                    || layout.iconScalePercent() != expected)
+                    throw new AssertionError("Icon representations disagree at " + pct);
+                HomeLayoutWire.write(reply, layout, snapshot.gestures(), 123);
+                reply.setDataPosition(0);
+                while (reply.dataAvail() > 0 && reply.readInt() != HomeLayoutNativeEndpointOS4.ENDPOINT_DIAGNOSTICS_MAGIC) {}
+                if (reply.readInt() != 1 || reply.readInt() != HomeLayoutNativeEndpointOS4.ENDPOINT_REVISION
+                    || (reply.readInt() & 4095) != 4095 || reply.readInt() != 123)
+                    throw new AssertionError("Missing icon percentage capability");
+                reply.setDataPosition(reply.dataSize() - 16);
+                if (reply.readInt() != 0x48435443 || reply.readInt() != 0
+                    || reply.readInt() != 0x48434950 || reply.readInt() != expected)
+                    throw new AssertionError("Unexpected HCL4 trailer at " + pct);
+            } finally {
+                reply.recycle();
+            }
+        }
+        System.out.println("PASS 168 HCL4 snapshots with exact icon percentages and legacy fallback");
+    }
+
     public static void main(String[] args) throws Exception {
         checkCompanionRoutes();
         checkIconScale();
+        checkPreciseIconWire();
         checkWorkspace();
         String dock = HomeLayoutPrefsSnapshot.DOCK_HORIZONTAL_KEY;
         String workspace = "home_layout_workspace_padding_horizontal";

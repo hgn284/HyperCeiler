@@ -19,6 +19,7 @@ with tempfile.TemporaryDirectory() as temp:
     sources = [*target.rglob("*.java"), LIB / "provider/HomeLayoutPrefsSnapshot.java",
                LIB / "provider/HomeGesturePrefsSnapshot.java", LIB / "provider/HomeRecentsHapticPrefs.java",
                LIB / "base/FrameworkHookGate.java", LIB / "rules/home/dock/HomeLayoutNativeEndpointOS4.java",
+               LIB / "rules/home/dock/HomeLayoutWire.java",
                HERE / "MediumFolderRefreshTest.java", HERE / "LayoutPublicationTest.java"]
     subprocess.run(["javac", "-encoding", "UTF-8", "-d", target, *sources], check=True)
     for test in ("MediumFolderRefreshTest", "LayoutPublicationTest"):

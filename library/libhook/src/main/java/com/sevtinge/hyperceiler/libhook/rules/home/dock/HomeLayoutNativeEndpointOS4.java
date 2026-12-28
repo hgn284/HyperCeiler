@@ -204,7 +204,7 @@ public final class HomeLayoutNativeEndpointOS4 {
             value.knobEnabled().clone(), value.knobDeltaDp().clone(), value.tweaks().clone(),
             value.title().clone(), titles, value.widgetAllowMove(), value.folder().clone(),
             value.backGesture().clone(), value.folderAutoClose(), value.objectScales().clone(),
-            value.dockShowTitle(), value.recent().clone(), value.drawerHideSearch(), value.policies(), value.dockHorizontalDelta(), value.infiniteScroll(), value.titleForceWhite());
+            value.dockShowTitle(), value.recent().clone(), value.drawerHideSearch(), value.policies(), value.dockHorizontalDelta(), value.infiniteScroll(), value.titleForceWhite(), value.iconScalePercent());
     }
 
     private static CombinedSnapshot unavailableCombined(PublishedSnapshot value) {
@@ -737,7 +737,19 @@ public final class HomeLayoutNativeEndpointOS4 {
     public record Snapshot(int acknowledgment, int gridEnabled, int cellX, int cellY,
         int[] knobEnabled, int[] knobDeltaDp, int[] tweaks, int[] title, String[][] customTitles,
         boolean widgetAllowMove, int[] folder, int[] backGesture, boolean folderAutoClose, int[] objectScales,
-        boolean dockShowTitle, int[] recent, boolean drawerHideSearch, long policies, int dockHorizontalDelta, boolean infiniteScroll, boolean titleForceWhite) {
+        boolean dockShowTitle, int[] recent, boolean drawerHideSearch, long policies, int dockHorizontalDelta,
+        boolean infiniteScroll, boolean titleForceWhite, int iconScalePercent) {
+        // Legacy constructors have only the packed scale. Zero preserves that interpretation.
+        public Snapshot(int acknowledgment, int gridEnabled, int cellX, int cellY,
+            int[] knobEnabled, int[] knobDeltaDp, int[] tweaks, int[] title, String[][] customTitles,
+            boolean widgetAllowMove, int[] folder, int[] backGesture, boolean folderAutoClose,
+            int[] objectScales, boolean dockShowTitle, int[] recent, boolean drawerHideSearch,
+            long policies, int dockHorizontalDelta, boolean infiniteScroll, boolean titleForceWhite) {
+            this(acknowledgment, gridEnabled, cellX, cellY, knobEnabled, knobDeltaDp, tweaks, title,
+                customTitles, widgetAllowMove, folder, backGesture, folderAutoClose, objectScales,
+                dockShowTitle, recent, drawerHideSearch, policies, dockHorizontalDelta, infiniteScroll,
+                titleForceWhite, 0);
+        }
         public Snapshot(int acknowledgment, int gridEnabled, int cellX, int cellY,
             int[] knobEnabled, int[] knobDeltaDp, int[] tweaks, int[] title, String[][] customTitles,
             boolean widgetAllowMove, int[] folder, int[] backGesture, boolean folderAutoClose,
@@ -1173,7 +1185,7 @@ public final class HomeLayoutNativeEndpointOS4 {
             if ((read.policies() & ~(3L | SHORTCUT_MENU_POLICY | SHORTCUT_ACTION_POLICIES)) != 0) return denied("unsupported layout policy bits");
             final Snapshot accepted = new Snapshot(ACK, read.gridEnabled(), read.cellX(), read.cellY(),
             read.knobEnabled(), read.knobDeltaDp(), read.tweaks(), read.title(), read.customTitles(),
-            read.widgetAllowMove(), read.folder().clone(), read.backGesture().clone(), read.folderAutoClose(), read.objectScales().clone(), read.dockShowTitle(), read.recent().clone(), read.drawerHideSearch(), read.policies(), read.dockHorizontalDelta(), read.infiniteScroll(), read.titleForceWhite());
+            read.widgetAllowMove(), read.folder().clone(), read.backGesture().clone(), read.folderAutoClose(), read.objectScales().clone(), read.dockShowTitle(), read.recent().clone(), read.drawerHideSearch(), read.policies(), read.dockHorizontalDelta(), read.infiniteScroll(), read.titleForceWhite(), read.iconScalePercent());
             final String summary = describe(accepted);
             if (!summary.equals(lastAccepted)) {
                 lastAccepted = summary;
@@ -1257,7 +1269,10 @@ public final class HomeLayoutNativeEndpointOS4 {
         final int[] deltas = new int[count];
         decodeGeometryKnobs(values, enabled, deltas);
         decodeIndicatorMode(values, enabled, deltas);
-        final int[] tweaks = decodeTweaks(values);
+        // Derive both representations from one read, including during provider refreshes.
+        final int rawScale = readInt(values, "home_layout_icon_scale", 0);
+        final int iconPercent = rawScale >= 60 && rawScale <= 140 ? rawScale : 0;
+        final int[] tweaks = decodeTweaks(values, iconPercent);
         final int color = readInt(values, "home_title_title_color", -1);
         final boolean overrideColor = readBoolean(values, HomeLayoutPrefsSnapshot.TITLE_COLOR_OVERRIDE_KEY, color != -1);
         final int[] title = {
@@ -1283,7 +1298,8 @@ public final class HomeLayoutNativeEndpointOS4 {
                 | (readBoolean(values, HomeLayoutPrefsSnapshot.SHORTCUT_MENU_KEY, false) ? SHORTCUT_MENU_POLICY : 0L)
                 | (readBoolean(values, HomeLayoutPrefsSnapshot.SHARE_APK_KEY, false) ? SHARE_APK_POLICY : 0L)
                 | (readBoolean(values, HomeLayoutPrefsSnapshot.FREEFORM_SHORTCUT_KEY, false) ? FREEFORM_SHORTCUT_POLICY : 0L),
-            readDockHorizontal(values), readBoolean(values, HomeLayoutPrefsSnapshot.INFINITE_KEY, false), overrideColor && color == -1);
+            readDockHorizontal(values), readBoolean(values, HomeLayoutPrefsSnapshot.INFINITE_KEY, false),
+            overrideColor && color == -1, tweaks[ICON_SCALE_ENABLED] != 0 ? iconPercent : 0);
     }
 
     private static int readDockHorizontal(java.util.Map<String,Object> values) {
@@ -1322,7 +1338,7 @@ public final class HomeLayoutNativeEndpointOS4 {
         deltas[6] = deltas[7] = indicatorMode;
     }
 
-    private static int[] decodeTweaks(java.util.Map<String, Object> values) {
+    private static int[] decodeTweaks(java.util.Map<String, Object> values, int iconPercent) {
         final int[] tweaks = new int[TWEAK_COUNT];
         /* The existing folder-column slider is the single control. Its default keeps the launcher
          * untouched; choosing any other value enables the native patch automatically. */
@@ -1337,7 +1353,7 @@ public final class HomeLayoutNativeEndpointOS4 {
         tweaks[7] = readBoolean(values, "home_layout_fold_grid_enable", false) ? 1 : 0;
         // The render multiplier is relative to the current system icon size.
         // Preserve explicit saved levels, including the previous default of 70.
-        tweaks[8] = iconScaleCodeFor(readInt(values, "home_layout_icon_scale", 100));
+        tweaks[8] = iconScaleCodeFor(iconPercent == 0 ? 100 : iconPercent);
         tweaks[ICON_SCALE_ENABLED] = readBit(values, "home_layout_icon_scale_enable");
         tweaks[10] = readBit(values, "home_layout_recents_hide_clear");
         tweaks[11] = readBit(values, "home_layout_recents_no_clear");
@@ -1356,7 +1372,9 @@ public final class HomeLayoutNativeEndpointOS4 {
     public static final int ENDPOINT_DIAGNOSTICS_MAGIC = 0x48434431;
     public static final int ENDPOINT_DIAGNOSTICS_SCHEMA = 1;
     public static final int ENDPOINT_REVISION = 20261128;
-    public static final int ENDPOINT_CAPABILITIES = 2047;
+    static final int ICON_PERCENT_CAPABILITY = 2048;
+    static final int ICON_PERCENT_MAGIC = 0x48434950; // HCIP
+    public static final int ENDPOINT_CAPABILITIES = 2047 | ICON_PERCENT_CAPABILITY;
 
     public static void writeShortcutMenu(Parcel reply, long policies) {
         reply.writeInt(0x4843534d);
@@ -1513,19 +1531,8 @@ public final class HomeLayoutNativeEndpointOS4 {
     private static final int[] TWEAK_MAX = {16, 1, 16, 16, 1, 16, 16, 1, 0xFF, 1, 1, 1, 1, 200, 1, 200, 1};
 
     /**
-     * The launcher stores an icon scale as a packed code, not as a size, so the percentage shown on
-     * the settings page has to be turned into the nearest code the launcher already accepts. The
-     * packing is the launcher's own: a one-bit flag selects between two exponent forms, and the low
-     * nibble carries the mantissa bits.
-     *
-     * <p>Note that only 80 codes are legal, and inside the settings page's 60..140 window they
-     * collapse to 20 distinct footprints - 59.375, 62.5, 65.625, 68.75, 71.875, 75, ... on a 3.125
-     * step up to 100 and a 6.25 step above it (the exponent boundary). The slider was narrowed to a
-     * 1% step so the value can be <i>set</i> at that granularity, but the launcher quantises it back
-     * to the code: several adjacent percentages resolve to the same code and therefore render
-     * identically. Do not "fix" a reported "it does not change" by widening the step again - the
-     * quantisation is the launcher's, not the page's. Anything that wants a visible per-detent
-     * change has to snap the slider to one of these values instead.
+     * The legacy code represents just 20 distinct sizes in the slider range. Keep this
+     * field for existing readers. HCIP carries the original percentage to newer readers.
      */
     private static int iconScaleCodeFor(int percent) {
         final double wanted = percent / 100.0d;

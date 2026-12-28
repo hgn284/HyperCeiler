@@ -86,7 +86,26 @@ public final class LayoutPublicationTest {
         ContentResolver.signalChange(URI + "boolean/" + WIDGET + "_enable");
         await(() -> HomeLayoutNativeEndpointOS4.readPreferences().objectScales()[4] == 0, "reset");
         var reset = HomeLayoutNativeEndpointOS4.readReadyPreferences();
-        check(reset != null && reset.tweaks()[9] == 0 && reset.objectScales()[4] == 0, "empty reset rejected");
+        check(reset != null && reset.tweaks()[9] == 0 && reset.iconScalePercent() == 0
+            && reset.objectScales()[4] == 0, "empty reset rejected");
+        // All three percentages share the same legacy byte. A percentage-only
+        // change must still reach the next published layout.
+        ContentResolver.putRow(ICON + "_enable", 1);
+        for (int percent : new int[]{99, 100, 103, 99}) {
+            ContentResolver.putRow(ICON, percent);
+            ContentResolver.signalChange(URI + "integer/" + ICON);
+            await(() -> {
+                var live = HomeLayoutNativeEndpointOS4.readReadyPreferences();
+                return live != null && live.iconScalePercent() == percent && live.tweaks()[8] == 0x70;
+            }, "lost same-code icon update " + percent);
+        }
+        ContentResolver.putRow(ICON + "_enable", 0);
+        ContentResolver.signalChange(URI + "boolean/" + ICON + "_enable");
+        await(() -> {
+            var live = HomeLayoutNativeEndpointOS4.readReadyPreferences();
+            return live != null && live.iconScalePercent() == 0 && live.tweaks()[9] == 0;
+        }, "disabled icon percentage retained");
+        System.out.println("PASS same-code icon percentage changes and disable");
         check(HomeLayoutNativeEndpointOS4.pauseForHotReload(), "worker remained alive");
         check(HomeLayoutNativeEndpointOS4.readReadyPreferences() == null, "retired revision served");
         System.out.println("PASS pending revision, in-flight writes, bounded recovery, schema fault, reset and retirement");

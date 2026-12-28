@@ -11,6 +11,61 @@
 
 using namespace home_startup;
 
+static void check_icon_percent() {
+    using namespace home_layout;
+    static_assert(kIconPercentMagic==0x48434950 && kIconPercentCapability==2048);
+    // Upper ends of the legacy Java encoder's buckets, starting at 0x63.
+    constexpr int last[]={60,64,67,70,73,76,79,82,85,89,92,95,98,103,109,115,121,128,134,140};
+    auto decode=[](std::span<const int32_t> wire,int enabled,int code,int& value) {
+        size_t cursor=0;
+        return read_icon_percent([&](int32_t& word){
+            if(cursor>=wire.size())return false;
+            word=wire[cursor++];
+            return true;
+        },enabled,code,value);
+    };
+    for(int percent=60;percent<=140;++percent) {
+        const int code=0x63+int(std::lower_bound(std::begin(last),std::end(last),percent)-std::begin(last));
+        const int32_t wire[]={kIconPercentMagic,percent};
+        for(int candidate=0;candidate<256;++candidate) {
+            int value=-1;
+            assert(decode(wire,1,candidate,value)==(candidate==code));
+            assert(value==(candidate==code ? percent : -1));
+        }
+        TweaksConfig t;
+        t.icon_scale_code=code;
+        assert(!decode(wire,0,code,t.icon_scale_percent));
+        t.icon_scale_enabled=true;
+        assert(decode(wire,1,code,t.icon_scale_percent));
+        assert(icon_render_factor(t,0.8125)==percent/100.0);
+        t.icon_scale_enabled=false;
+        assert(icon_render_factor(t,0.8125)==1.0);
+    }
+    TweaksConfig a,b;
+    a.icon_scale_enabled=b.icon_scale_enabled=true;
+    a.icon_scale_percent=99;b.icon_scale_percent=103;
+    assert(a.icon_scale_code==b.icon_scale_code && a!=b);
+    assert(icon_render_factor(a,1.0)==0.99 && icon_render_factor(b,1.0)==1.03);
+    const int32_t legacy[]={kIconPercentMagic,0};
+    a.icon_scale_code=0x6a;
+    assert(decode(legacy,1,0x6a,a.icon_scale_percent));
+    assert(icon_render_factor(a,0.8125)==0.8125);
+    int value=-1;
+    assert(!decode({},1,0x70,value));
+    assert(!decode(std::span(legacy).first(1),1,0x70,value));
+    for(int raw:{-1,59,141,256,INT32_MAX,INT32_MIN}) {
+        const int32_t bad[]={kIconPercentMagic,raw};
+        assert(!decode(bad,1,0x70,value));
+    }
+    const int32_t wrong[]={kIconPercentMagic^1,100};
+    assert(!decode(wrong,1,0x70,value));
+    assert(!decode(legacy,2,0x70,value));
+    assert(!decode(legacy,1,256,value));
+    assert(!decode(legacy,1,-1,value));
+    assert(value==-1 && decode(legacy,0,0x70,value) && value==0);
+    std::cout<<"icon_percent=81 legacy_code_pairs=20736 malformed_and_same_code_updates=passed\n";
+}
+
 static void check_first_render_safety() {
     // Never reuse another entry from the same container or an incomplete read.
     {
@@ -609,6 +664,7 @@ static void check_guards(const std::vector<unsigned char>& image) {
 }
 
 int main(int argc, char **argv) {
+    check_icon_percent();
     check_workspace_mapping_retry();
     check_first_render_safety();
     image_identity::Identity identity;

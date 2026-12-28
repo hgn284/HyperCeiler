@@ -309,7 +309,7 @@ const AIBinder_Class *window_class() {
  * are the minority.
  */
 constexpr char kCacheMagic[4] = {'H', 'C', 'L', 'C'};
-constexpr uint32_t kCacheVersion = 23;
+constexpr uint32_t kCacheVersion = 24;
 // The first launcher layout can run before credential-encrypted storage unlocks.
 // Bootstrap must survive a device reboot, not only a process restart after unlock.
 constexpr const char *kCacheDir = "/data/user_de/0/com.miui.home/files";
@@ -387,6 +387,8 @@ void serialize_config(const Config &config, std::vector<uint8_t> &out) {
     put_u32(kMediumScaleMagic);
     for(size_t i=3;i<5;++i){put_u32(config.object_scales[i].enabled);put_u32(config.object_scales[i].percent);}
     put_u32(config.title_force_white ? 1U : 0U);
+    put_u32(kIconPercentMagic);
+    put_u32(static_cast<uint32_t>(config.tweaks.icon_scale_percent));
 }
 
 bool parse_config(const std::vector<uint8_t> &data, Config &config) {
@@ -395,7 +397,7 @@ bool parse_config(const std::vector<uint8_t> &data, Config &config) {
     uint32_t version = 0;
     std::memcpy(&version, data.data() + 4, 4);
     if (version != 4 && version != 5 && version != 6 && version != 7 && version != 8
-        && version != 9 && version != 10 && version != 11 && version != 12 && version != 13 && version != 14 && version != 15 && version != 16 && version != 17 && version != 18 && version != 19 && version != 20 && version != 21 && version != 22 && version != kCacheVersion)
+        && version != 9 && version != 10 && version != 11 && version != 12 && version != 13 && version != 14 && version != 15 && version != 16 && version != 17 && version != 18 && version != 19 && version != 20 && version != 21 && version != 22 && version != 23 && version != kCacheVersion)
         return false;
     size_t at = 8;
     auto get_u32 = [&]() -> std::optional<uint32_t> {
@@ -429,6 +431,7 @@ bool parse_config(const std::vector<uint8_t> &data, Config &config) {
     const auto hu = version == 4 ? std::optional<uint32_t>{0} : get_u32();
     if (!fe || !fc || !pe || !pm || !pn || !fle || !flm || !fln || !ie || !ic || !rh || !rn
         || !oe || !op || !re || !rr || !hu || *hu > 1 || *oe > 1 || *re > 1
+        || *ie > 1 || *ic > 0xFF
         || *op < 30 || *op > 200 || *rr < 30 || *rr > 200)
         return false;
     config.tweaks = TweaksConfig{*fe != 0, static_cast<int>(*fc), *pe != 0,
@@ -523,6 +526,12 @@ bool parse_config(const std::vector<uint8_t> &data, Config &config) {
     } else {
         config.title_force_white = false;
     }
+    if (version >= 24 && !read_icon_percent([&](int32_t& word) {
+        const auto next = get_u32();
+        if (!next) return false;
+        word = static_cast<int32_t>(*next);
+        return true;
+    }, *ie, *ic, config.tweaks.icon_scale_percent)) return false;
     if (version >= 8 && at != data.size()) return false;
     return true;
 }
@@ -720,12 +729,17 @@ static bool read_layout_reply(const AParcel *output, Config &result, bool strict
         valid = has_title_color;
         if (valid) candidate.title_force_white = white != 0;
     }
+    int icon_percent = 0;
+    const bool has_icon_percent = endpoint_state == EndpointDiagnosticState::Valid
+        && (endpoint.capabilities & kIconPercentCapability);
+    if (valid && has_icon_percent)
+        valid = has_title_color && read_icon_percent(read_extension, tweaks[9], tweaks[8], icon_percent);
     // Local publications always use this APK's complete payload.
     if(strict&&(count!=HC_LAYOUT_KNOB_COUNT
         ||endpoint_state!=EndpointDiagnosticState::Valid||endpoint.revision!=kEndpointRevision
         ||!has_object_scales||!has_dock_title||!has_recent||!has_drawer||!has_policies
         ||!has_dock_horizontal||!has_infinite_scroll||!has_recent_header||!has_medium_scales
-        ||!has_shortcut_menu||!has_shortcut_actions||!has_title_color
+        ||!has_shortcut_menu||!has_shortcut_actions||!has_title_color||!has_icon_percent
         ||AParcel_getDataPosition(output)!=AParcel_getDataSize(output)))valid=false;
     const auto flag = [](int32_t value) { return value == 0 || value == 1; };
     const auto within = [](int32_t value, int32_t lo, int32_t hi) {
@@ -781,7 +795,7 @@ static bool read_layout_reply(const AParcel *output, Config &result, bool strict
         tweaks[7] != 0, tweaks[5], tweaks[6],
         tweaks[9] != 0, tweaks[8],
         tweaks[10] != 0, tweaks[11] != 0,
-        tweaks[12] != 0, tweaks[13], tweaks[14] != 0, tweaks[15], tweaks[16] != 0};
+        tweaks[12] != 0, tweaks[13], tweaks[14] != 0, tweaks[15], tweaks[16] != 0, icon_percent};
     candidate.title_desktop_sp = title[0];
     candidate.title_drawer_sp = title[1];
     candidate.title_color = title[2];

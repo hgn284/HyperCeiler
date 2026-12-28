@@ -851,9 +851,11 @@ void sync_title_config(const home_layout::Config &config) {
     hc_gestures_config(config.gestures);
     sync_folder_layout(config);
     uint64_t scale_request=uint64_t(config.tweaks.icon_scale_enabled)|(uint64_t(config.tweaks.icon_scale_code)<<1);
+    scale_request|=uint64_t(config.tweaks.icon_scale_percent)<<40;
     for(unsigned i=0;i<3;++i)scale_request|=(uint64_t(config.object_scales[i].enabled)
         |(uint64_t(config.object_scales[i].percent)<<1))<<(10+i*10);
-    if(g_scale_request_diagnostic.exchange(scale_request,std::memory_order_relaxed)!=scale_request)
+    const bool request_changed=g_scale_request_diagnostic.exchange(scale_request,std::memory_order_relaxed)!=scale_request;
+    if(request_changed)
         __android_log_print(ANDROID_LOG_INFO,kTag,
             "scale request icon=%d/code:%#x small_folder=%d/%d%% big_folder=%d/%d%% widget=%d/%d%%",
             config.tweaks.icon_scale_enabled,config.tweaks.icon_scale_code,
@@ -864,9 +866,10 @@ void sync_title_config(const home_layout::Config &config) {
     sync_shortcut_menu_config(config);
     if(g_infinite_requested.exchange(config.infinite_scroll,std::memory_order_acq_rel)!=config.infinite_scroll)
         __android_log_print(ANDROID_LOG_INFO,kTag,"infinite scroll requested=%d",config.infinite_scroll);
-    const double icon_scale = config.tweaks.icon_scale_enabled
+    const double legacy_icon_scale = config.tweaks.icon_scale_enabled
         && home_layout_engine::IconScaleCodeValid(config.tweaks.icon_scale_code)
         ? home_layout_engine::IconScaleValueFromCode(config.tweaks.icon_scale_code) : 1.0;
+    const double icon_scale = home_layout::icon_render_factor(config.tweaks,legacy_icon_scale);
     const auto publish_scale=[](uint64_t* target,double factor){
         uint64_t bits=0;std::memcpy(&bits,&factor,sizeof(bits));
         return __atomic_exchange_n(target,bits,__ATOMIC_ACQ_REL)!=bits;
@@ -877,7 +880,7 @@ void sync_title_config(const home_layout::Config &config) {
     scales_changed|=publish_scale(&hc_big_folder_scale_bits,config.object_scales[1].factor());
     scales_changed|=publish_scale(&hc_widget_scale_bits,config.object_scales[2].factor());
     for(unsigned i=0;i<2;++i)scales_changed|=publish_scale(&hc_medium_folder_scale_bits[i],config.object_scales[i+3].factor());
-    if(scales_changed)__android_log_print(ANDROID_LOG_INFO,kTag,
+    if(scales_changed || (request_changed && config.tweaks.icon_scale_enabled))__android_log_print(ANDROID_LOG_INFO,kTag,
         "render scales icon=%.4f small_folder=%.2f big_folder=%.2f widget=%.2f",
         icon_scale,config.object_scales[0].factor(),config.object_scales[1].factor(),config.object_scales[2].factor());
     g_back_gesture_config.store(static_cast<uint32_t>(config.back_gesture.height)

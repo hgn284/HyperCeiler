@@ -24,6 +24,8 @@ namespace home_layout {
 
 constexpr int32_t kTitleColorCapability = 1024;
 constexpr int32_t kTitleColorMagic = 0x48435443; // HCTC
+constexpr int32_t kIconPercentCapability = 2048;
+constexpr int32_t kIconPercentMagic = 0x48434950; // HCIP
 
 /* One knob's requested state, in logical pixels (dp) - the launcher's own unit. */
 struct KnobConfig {
@@ -60,7 +62,35 @@ struct TweaksConfig {
     bool animation_recents_enabled = false;
     int animation_recents_rate_percent = 100;
     bool hotseat_unlimited = false;
+    // HCL4 extension. Zero preserves the old encoded multiplier, including
+    // when consuming a snapshot that predates percentage support.
+    int icon_scale_percent = 0;
 };
+
+// In the slider range the legacy codes advance in 1/32 steps below 1.0
+// and 1/16 above it. No integer percentage in this range is a midpoint.
+// Verify the old field as well, so the two representations cannot disagree.
+inline constexpr bool icon_percent_matches(int percent, int code) {
+    if (percent < 60 || percent > 140) return false;
+    const int steps = percent < 100 ? 32 : 16;
+    return code == (percent < 100 ? 0x50 : 0x60) + (percent * steps + 50) / 100;
+}
+
+template<class Read>
+bool read_icon_percent(Read read, int enabled, int code, int& percent) {
+    int32_t magic = 0, value = 0;
+    if ((enabled != 0 && enabled != 1) || code < 0 || code > 255
+        || !read(magic) || magic != kIconPercentMagic || !read(value)
+        || (value != 0 && (!enabled || !icon_percent_matches(value, code)))) return false;
+    percent = value;
+    return true;
+}
+
+inline double icon_render_factor(const TweaksConfig& tweaks, double legacy) {
+    if (!tweaks.icon_scale_enabled) return 1.0;
+    return icon_percent_matches(tweaks.icon_scale_percent, tweaks.icon_scale_code)
+        ? tweaks.icon_scale_percent / 100.0 : legacy;
+}
 
 inline bool operator==(const TweaksConfig &a, const TweaksConfig &b) {
     return a.folder_enabled == b.folder_enabled && a.folder_cols == b.folder_cols
@@ -69,6 +99,7 @@ inline bool operator==(const TweaksConfig &a, const TweaksConfig &b) {
         && a.fold_major == b.fold_major && a.fold_minor == b.fold_minor
         && a.icon_scale_enabled == b.icon_scale_enabled
         && a.icon_scale_code == b.icon_scale_code
+        && a.icon_scale_percent == b.icon_scale_percent
         && a.recents_hide_clear == b.recents_hide_clear
         && a.recents_no_clear == b.recents_no_clear
         && a.animation_open_enabled == b.animation_open_enabled
