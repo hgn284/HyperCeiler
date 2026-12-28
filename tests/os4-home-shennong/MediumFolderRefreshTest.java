@@ -150,7 +150,34 @@ public final class MediumFolderRefreshTest {
         System.out.println("PASS 168 HCL4 snapshots with exact icon percentages and legacy fallback");
     }
 
+    private static void checkGridPreferences() {
+        String prefix = "prefs_key_home_layout_unlock_grids_";
+        for (boolean enabled : new boolean[]{false, true}) {
+            for (int x : new int[]{Integer.MIN_VALUE, 2, 3, 4, 9, 10, Integer.MAX_VALUE}) {
+                for (int y : new int[]{Integer.MIN_VALUE, 3, 4, 6, 13, 14, Integer.MAX_VALUE}) {
+                    var prefs = Map.of(prefix + "new", enabled, prefix + "cell_x", x, prefix + "cell_y", y,
+                        "prefs_key_home_layout_icon_scale_enable", true, "prefs_key_home_layout_icon_scale", 103);
+                    try (var cursor = HomeLayoutPrefsSnapshot.cursorValues(prefs)) {
+                        var snapshot = HomeLayoutNativeEndpointOS4.readLocalSnapshot(null, cursor);
+                        if (snapshot == null) throw new AssertionError("Grid discarded unrelated controls");
+                        var layout = snapshot.layout();
+                        boolean valid = x >= 3 && x <= 9 && y >= 4 && y <= 13;
+                        if (layout.gridEnabled() != (valid && enabled ? 1 : 0)
+                            || layout.cellX() != (valid ? x : 4) || layout.cellY() != (valid ? y : 6)
+                            || layout.iconScalePercent() != 103)
+                            throw new AssertionError("Unexpected grid " + enabled + " " + x + "x" + y);
+                    }
+                }
+            }
+        }
+        try (var malformed = HomeLayoutPrefsSnapshot.cursorValues(Map.of(prefix + "cell_x", "4"))) {
+            if (malformed != null) throw new AssertionError("Incorrect grid type accepted");
+        }
+        System.out.println("PASS 98 grid boundaries and stale grid pairs, malformed type rejected");
+    }
+
     public static void main(String[] args) throws Exception {
+        checkGridPreferences();
         checkCompanionRoutes();
         checkIconScale();
         checkPreciseIconWire();

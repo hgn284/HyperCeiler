@@ -7,28 +7,44 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 
-/** SystemUI can inline the holder constructor. Bind only the notification controller's own bar. */
+/** SystemUI can inline the holder constructor. Bind only each controller's own attached bar. */
 final class MediaTrackHeight {
     private static final String BASE = "com.android.systemui.statusbar.notification.mediacontrol.";
+    private static final String ISLAND = "com.android.systemui.statusbar.notification.mediaisland.";
+    private final boolean island;
     final Method attach;
     private final Field holder, source, minimum, current, maximum;
 
     static MediaTrackHeight probe(Class<?> controller) {
         if (controller == null || !controller.getName().equals(BASE + "MiuiMediaViewControllerImpl")) return null;
         try {
-            return new MediaTrackHeight(controller);
+            return new MediaTrackHeight(controller, false, "holder");
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unsupported) {
             return null;
         }
     }
 
-    private MediaTrackHeight(Class<?> controller) throws ReflectiveOperationException {
-        holder = controller.getField("holder");
+    static MediaTrackHeight[] probeIsland(Class<?> controller) {
+        if (controller == null || !controller.getName().equals(ISLAND + "MiuiIslandMediaViewBinderImpl")) return null;
+        try {
+            MediaTrackHeight live = new MediaTrackHeight(controller, true, "holder");
+            MediaTrackHeight dummy = new MediaTrackHeight(controller, true, "dummyHolder");
+            return live.attach.equals(dummy.attach) ? new MediaTrackHeight[]{live, dummy} : null;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unsupported) {
+            return null;
+        }
+    }
+
+    private MediaTrackHeight(Class<?> controller, boolean island, String field) throws ReflectiveOperationException {
+        this.island = island;
+        holder = controller.getField(field);
         Class<?> viewHolder = holder.getType();
         source = viewHolder.getField("seekBar");
         Class<?> bar = source.getType();
-        attach = controller.getMethod("attach", viewHolder);
-        if (!viewHolder.getName().equals(BASE + "MiuiMediaViewHolder")
+        attach = island ? controller.getMethod("attach", viewHolder, viewHolder)
+                        : controller.getMethod("attach", viewHolder);
+        String expected = island ? ISLAND + "MiuiIslandMediaViewHolder" : BASE + "MiuiMediaViewHolder";
+        if (!viewHolder.getName().equals(expected)
                 || !bar.getName().equals("miuix.miuixbasewidget.widget.HyperProgressSeekBar")
                 || !SeekBar.class.isAssignableFrom(bar) || attach.getReturnType() != void.class
                 || Modifier.isStatic(attach.getModifiers()) || Modifier.isStatic(holder.getModifiers())
@@ -51,6 +67,12 @@ final class MediaTrackHeight {
         return Math.max(2, Math.round(tenths / 10f * density) & ~1);
     }
 
+    // The island slider stores whole dp and allows 2..14, unlike the notification slider.
+    static int islandPixels(int stored, float density) {
+        int dp = stored >= 2 && stored <= 14 ? stored : 6;
+        return Math.max(2, Math.round(dp * density) & ~1);
+    }
+
     boolean apply(Object owner, Object argument, int value) {
         if (owner == null || argument == null || Looper.myLooper() != Looper.getMainLooper()) return false;
         try {
@@ -59,7 +81,8 @@ final class MediaTrackHeight {
             if (bar == null || bar.isPressed()) return false;
             int oldMin = minimum.getInt(bar), oldMax = maximum.getInt(bar), oldHeight = current.getInt(bar);
             if (oldMin <= 0 || oldMax < oldMin || oldHeight != oldMin) return false;
-            int target = pixels(value, bar.getResources().getDisplayMetrics().density);
+            float density = bar.getResources().getDisplayMetrics().density;
+            int target = island ? islandPixels(value, density) : pixels(value, density);
             // drawPrimaryMode reads getMaxHeight(), while drawHighEndMode reads mProgressHeight.
             // The widget's own constructor initializes both inherited bounds to its resting height.
             int low = bar.getMinHeight(), high = bar.getMaxHeight();

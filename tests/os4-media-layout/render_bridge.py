@@ -18,7 +18,11 @@ mi="miuix.miuixbasewidget.widget"
 assert 'MediaRenderBridge.probeIsland(binder)' in kotlin
 assert 'MediaTrackHeight.probe(miuiMediaViewControllerImpl)' in kotlin
 assert 'track.apply(param.thisObject, param.args[0], ncProgressThickness)' in kotlin
-assert 'if (isDynamicIsland) (diProgressThickness * 8).dp else notificationTrackHeight(origSeekBar)' in kotlin
+assert 'MediaTrackHeight.probeIsland(miuiIslandMediaViewBinderImpl)' in kotlin
+assert 'tracks[i].apply(param.thisObject, param.args[i], diProgressThickness)' in kotlin
+assert '!isDynamicIsland -> notificationTrackHeight(origSeekBar)' in kotlin
+assert 'isMoreHyperOSVersion(4f) -> MediaTrackHeight.islandPixels(diProgressThickness, resources.displayMetrics.density)' in kotlin
+assert 'else -> (diProgressThickness * 8).dp' in kotlin
 assert 'applyProgressHeight(seekBar, notificationTrackHeight(seekBar))' in kotlin
 xml=root.parents[1]/"library/core/src/main/res/xml/system_ui_control_center_media_cards.xml"
 if xml.exists():
@@ -27,6 +31,12 @@ if xml.exists():
     slider,=[x for x in ET.parse(xml).iter() if x.get('{http://schemas.android.com/apk/res/android}key')==key]
     attrs={k.rsplit('}',1)[-1]:v for k,v in slider.attrib.items()}
     assert [attrs[k] for k in ['minValue','defaultValue','maxValue','dividerValue','format']]==['20','80','110','10','%.1f dp']
+    island = xml.with_name("system_ui_status_bar_island_media_card.xml")
+    key = 'prefs_key_system_ui_island_media_control_progress_thickness'
+    slider, = [x for x in ET.parse(island).iter() if x.get('{http://schemas.android.com/apk/res/android}key') == key]
+    attrs = {k.rsplit('}', 1)[-1]: v for k, v in slider.attrib.items()}
+    assert [attrs[k] for k in ['minValue', 'defaultValue', 'maxValue', 'format']] == ['2', '6', '14', '%s dp']
+    assert attrs.get('dividerValue', '1') == '1'
 assert kotlin.index('hookMethod(methods.render') < kotlin.index('hookMethod(methods.attach')
 assert kotlin.index('hookMethod(methods.detach') < kotlin.index('hookMethod(methods.attach')
 assert 'Modifier.isStatic(it.modifiers)' in kotlin and 'onProgressChanged(holder, vmProgress, true)' in kotlin
@@ -153,6 +163,41 @@ public class IslandTest {
     }
     public static void main(String[] args){
         var c=new MiuiIslandMediaViewBinderImpl();
+        var heights=MediaTrackHeight.probeIsland(c.getClass());
+        assert heights!=null && heights.length==2 && heights[0].attach.equals(heights[1].attach);
+        assert heights[0].attach.getParameterCount()==2;
+        assert MediaTrackHeight.probeIsland(null)==null && MediaTrackHeight.probeIsland(MiuiMediaViewControllerImpl.class)==null;
+        assert MediaTrackHeight.probe(c.getClass())==null;
+        for (int dpi : new int[]{240,320,420,480,523,560,640}) {
+            for (int dp=2; dp<=14; ++dp) {
+                int px=MediaTrackHeight.islandPixels(dp,dpi/160f);
+                assert px>=2 && px%2==0 && Math.abs(px-dp*dpi/160f)<=1.51f;
+            }
+        }
+        assert MediaTrackHeight.islandPixels(1,3)==18 && MediaTrackHeight.islandPixels(15,3)==18;
+        var live=sample(231000);
+        var transition=sample(12000);
+        c.attach(live,transition);
+        assert !heights[0].apply(c,transition,11) && !heights[1].apply(c,live,11);
+        assert heights[0].apply(c,live,11) && heights[1].apply(c,transition,11);
+        for (var bar:new SeekBar[]{live.seekBar,transition.seekBar}) {
+            assert bar.getMinHeight()==36 && bar.getMaxHeight()==36 && bar.invalidations==1 && bar.writes==0;
+        }
+        assert live.seekBar.mProgressHeight==36 && transition.seekBar.mProgressHeight==36;
+        assert live.seekBar.progress==231000 && transition.seekBar.progress==12000;
+        assert heights[0].apply(c,live,11) && live.seekBar.invalidations==1;
+        live.seekBar.pressed=true;
+        assert !heights[0].apply(c,live,2) && live.seekBar.mProgressHeight==36;
+        live.seekBar.pressed=false;
+        live.seekBar.fail=true;
+        assert !heights[0].apply(c,live,2) && live.seekBar.mProgressHeight==36 && live.seekBar.getMaxHeight()==36;
+        c.attach(live,null);
+        assert !heights[1].apply(c,transition,6) && !heights[1].apply(c,null,6);
+        live.seekBar.fail=false;
+        assert heights[0].apply(c,live,6) && live.seekBar.mProgressHeight==20;
+        c.detach();
+        assert !heights[0].apply(c,live,6);
+        System.out.println("PASS island track height, dual roles, slider density, rollback, detach and stale guard");
         var main=sample(275000);
         var dummy=sample(23000);
         var s=new MiuiSeekBarRenderState(false);

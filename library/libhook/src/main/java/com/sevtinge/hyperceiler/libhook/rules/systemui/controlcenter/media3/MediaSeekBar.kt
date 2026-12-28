@@ -366,6 +366,17 @@ object MediaSeekBar : BaseHook() {
 
     private fun initDiDefaultProgressWidth() {
         if (hyperProgressSeekBar == null) return
+        // OS4 can inline both island holder constructors. Match the binder and both roles first.
+        val tracks = if (isMoreHyperOSVersion(4f)) MediaTrackHeight.probeIsland(miuiIslandMediaViewBinderImpl) else null
+        if (tracks != null && hookMethod(tracks.first().attach, object : IMethodHook {
+            override fun after(param: HookParam) {
+                if (param.hasThrowable || param.isSkipped) return
+                for (i in tracks.indices) {
+                    tracks[i].apply(param.thisObject, param.args[i], diProgressThickness)
+                }
+            }
+        }) != null) return
+
         miuiIslandMediaViewHolder?.afterHookConstructor {
             val seekBar = it.thisObject.getMediaViewHolderFieldAs<SeekBar>("seekBar", true) ?: return@afterHookConstructor
             if (hyperProgressSeekBar?.isInstance(seekBar) != true) return@afterHookConstructor
@@ -591,7 +602,11 @@ object MediaSeekBar : BaseHook() {
                     layoutParams = origSeekBar.layoutParams?.apply {
                         (this as? ViewGroup.MarginLayoutParams)?.updateMargins(top = 0, bottom = 0)
                     }
-                    progressHeight = if (isDynamicIsland) (diProgressThickness * 8).dp else notificationTrackHeight(origSeekBar)
+                    progressHeight = when {
+                        !isDynamicIsland -> notificationTrackHeight(origSeekBar)
+                        isMoreHyperOSVersion(4f) -> MediaTrackHeight.islandPixels(diProgressThickness, resources.displayMetrics.density)
+                        else -> (diProgressThickness * 8).dp
+                    }
                     progressCornerRadius = cornerRadius.dp.toFloat()
                     cometEffect = comet
                     thumbStyle = thumb

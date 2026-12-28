@@ -1263,6 +1263,13 @@ public final class HomeLayoutNativeEndpointOS4 {
         boolean gridEnabled = readBoolean(values, "home_layout_unlock_grids_new", false);
         int cellX = readInt(values, "home_layout_unlock_grids_cell_x", 4);
         int cellY = readInt(values, "home_layout_unlock_grids_cell_y", 6);
+        // A restored integer can be outside the slider range even when the grid is off.
+        // Discard that grid as a pair so other valid controls still reach the launcher.
+        if (cellX < 3 || cellX > 9 || cellY < 4 || cellY > 13) {
+            gridEnabled = false;
+            cellX = 4;
+            cellY = 6;
+        }
 
         final int count = KNOB_ROWS.length;
         final int[] enabled = new int[count];

@@ -20,9 +20,27 @@ def route_test(tmp):
     keys = []
     for name in ("system_ui_control_center_media_cards", "system_ui_status_bar_island_media_card"):
         xml = ElementTree.parse(ROOT / "core/src/main/res/xml" / (name + ".xml"))
-        attrs = [el.get("{http://schemas.android.com/apk/res/android}key", "") for el in xml.iter()]
+        key_attr = "{http://schemas.android.com/apk/res/android}key"
+        attrs = [el.get(key_attr, "") for el in xml.iter()]
         (switch,) = [key for key in attrs if key.endswith("media_button_layout_switch")]
         keys.append(switch.removeprefix("prefs_key_"))
+        # Check the units as well as the keys. A padding of 40 represents the
+        # unmodified 4 dp default. Radius still uses the legacy unscaled range.
+        buttons = {"format": "%s px", "defaultValue": "140", "minValue": "50", "maxValue": "200"}
+        controls = {
+            "media_button": buttons,
+            "media_button_custom": buttons,
+            "title_padding": {"format": "%.1f dp", "defaultValue": "40", "dividerValue": "10", "maxValue": "360"},
+            "progress_corner_radius": {"format": "%s", "defaultValue": "36", "minValue": "12", "maxValue": "90"},
+        }
+        attr = "{http://schemas.android.com/apk/res-auto}"
+        for suffix, spec in controls.items():
+            key = switch.removesuffix("media_button_layout_switch") + suffix
+            (slider,) = [el for el in xml.iter() if el.get(key_attr) == key]
+            expected = {**spec, "stepValue": "1", "defaultValueTitle": "@string/array_default"}
+            for field, value in expected.items():
+                if slider.get(attr + field) != value:
+                    raise ValueError((key, field, slider.get(attr + field)))
     java = tmp / "Route.java"
     java.write_text("""
 class Route {
