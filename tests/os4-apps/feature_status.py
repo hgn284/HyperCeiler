@@ -23,9 +23,9 @@ for case in cases:
     previous = text[:case.start()].splitlines()[-1].strip()
     assert re.match(r'//.*[\u3400-\u9fff]', previous), '缺少紧邻的中文注释 ' + key
     result = re.search(r'(?m)^[ \t]*return\s+(\w+)\s*;', text[case.end():])
-    assert result and result[1] in ('HIDDEN', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_THEME_IMPORT', 'NATIVE_WALLPAPER', 'NATIVE_VOLUME_BLUR', 'NATIVE_POWER_RANK', 'NATIVE_SETTINGS_ENTRIES', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_HOME', 'LEGACY_CAMERA', 'LEGACY_RECORDER', 'LEGACY_STRONG_TOAST'), '分组不明确 ' + key
+    assert result and result[1] in ('HIDDEN', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_THEME_IMPORT', 'NATIVE_WALLPAPER', 'NATIVE_VOLUME_BLUR', 'NATIVE_POWER_RANK', 'NATIVE_SETTINGS_ENTRIES', 'NATIVE_FOLDER_BLUR', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_HOME', 'LEGACY_CAMERA', 'LEGACY_RECORDER', 'LEGACY_STRONG_TOAST'), '分组不明确 ' + key
     groups[key] = result[1]
-assert set(groups.values()) == {'HIDDEN', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_THEME_IMPORT', 'NATIVE_WALLPAPER', 'NATIVE_VOLUME_BLUR', 'NATIVE_POWER_RANK', 'NATIVE_SETTINGS_ENTRIES', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_HOME', 'LEGACY_CAMERA', 'LEGACY_RECORDER', 'LEGACY_STRONG_TOAST'}
+assert set(groups.values()) == {'HIDDEN', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_THEME_IMPORT', 'NATIVE_WALLPAPER', 'NATIVE_VOLUME_BLUR', 'NATIVE_POWER_RANK', 'NATIVE_SETTINGS_ENTRIES', 'NATIVE_FOLDER_BLUR', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_HOME', 'LEGACY_CAMERA', 'LEGACY_RECORDER', 'LEGACY_STRONG_TOAST'}
 xml_keys = {e.get('{http://schemas.android.com/apk/res/android}key')
             for module in ('app', 'library/core', 'library/common', 'library/libhook')
             for f in (root/module/'src/main/res/xml').glob('*.xml') for e in ElementTree.parse(f).iter()}
@@ -34,11 +34,15 @@ assert not groups.keys() - xml_keys, '找不到 XML 设置项 ' + str(groups.key
 # 两个背景编辑入口随对应开关隐藏，保留横、竖三宫格和已可用的缩放项。
 for suffix in ('small_folder_icon_bg', 'small_folder_icon_bg_custom', 'small_folder_icon_bg_size',
                'big_folder_icon_bg', 'big_folder_icon_bg_custom', 'big_folder_icon_bg_width',
-               'big_folder_icon_bg_height', 'folder_shade', 'folder_shade_level'):
+               'big_folder_icon_bg_height', 'folder_shade', 'folder_shade_level', 'folder_animation',
+               'folder_anim_1', 'folder_anim_2', 'folder_anim_3', 'folder_anim_4',
+               'other_always_blur_launcher_wallpaper', 'other_blur_radius'):
     assert groups['prefs_key_home_'+suffix] == 'HIDDEN'
 for suffix in ('big_folder_icon_bg_1x2', 'big_folder_icon_bg_2x1', 'layout_small_folder_scale',
                'layout_big_folder_scale', 'folder_columns'):
     assert groups.get('prefs_key_home_'+suffix) != 'HIDDEN'
+assert groups['prefs_key_home_folder_blur'] == 'NATIVE_FOLDER_BLUR'
+assert groups.get('prefs_key_home_folder_unlock_blur_supported') != 'NATIVE_FOLDER_BLUR'
 folder = ElementTree.parse(root/'library/core/src/main/res/xml/home_folder.xml')
 android = '{http://schemas.android.com/apk/res/android}'
 for size in ('small', 'big'):
@@ -245,7 +249,30 @@ class Check {
   assert p.enabled==!blocked && p.selectable==!blocked && old.enabled==!blocked:key;
   assert root.rows.size()==2 && inner.rows.size()==2:key;
  }
+ static void checkFolderSection(){
+  var root=new PreferenceGroup();
+  var small=new PreferenceGroup(); root.rows.add(small);
+  for(String suffix:new String[]{"","_custom","_size"}){
+   var row=new Preference(); row.key="prefs_key_home_small_folder_icon_bg"+suffix; small.rows.add(row);
+  }
+  var mixed=new PreferenceGroup(); root.rows.add(mixed);
+  mixed.rows.addAll(small.rows);
+  var waiting=new Preference(); waiting.visible=false; mixed.rows.add(waiting);
+  var keyed=new PreferenceGroup(); keyed.key="独立页面"; keyed.rows.addAll(small.rows); root.rows.add(keyed);
+  var empty=new PreferenceGroup(); root.rows.add(empty);
+  var dynamicGroup=new PreferenceGroup(); root.rows.add(dynamicGroup);
+  var dynamic=new Preference(); dynamic.key="prefs_key_home_drawer_blur"; dynamicGroup.rows.add(dynamic);
+  Os4FeatureStatus.initialize(false,()->false,()->false,()->false);
+  apply(root);
+  assert small.visible && small.changes==0;
+  Os4FeatureStatus.initialize(true,()->false,()->false,()->false,state->true);
+  apply(root); apply(root);
+  assert !small.visible && small.changes==1 && small.rows.size()==3;
+  assert root.visible && mixed.visible && keyed.visible && empty.visible && dynamicGroup.visible;
+  assert !waiting.visible && !dynamic.enabled;
+ }
  public static void main(String[] args){
+  checkFolderSection();
   // 首次查询通过后立即改变能力，验证同一行的标题与点击状态不会取到两次不同的结果。
   int[] calls={0};
   Os4FeatureStatus.initialize(true,()->false,()->false,()->false,state->++calls[0]==1);
@@ -254,8 +281,9 @@ class Check {
   assert display("prefs_key_home_drawer_blur").selectable && calls[0]==2;
   // 同一键覆盖旧系统、直板机、平板、折叠屏，以及原生触感可用与不可用的组合。
   String[][] entries=java.util.Arrays.stream(args).map(s->s.split("=",2)).toArray(String[][]::new);
-  assert LEGACY_RECORDER==17 && NATIVE_WALLPAPER==18 && NATIVE_VOLUME_BLUR==19 && NATIVE_POWER_RANK==20 && NATIVE_SETTINGS_ENTRIES==21;
-  for(int flags=0;flags<1048576;flags++){
+  assert LEGACY_RECORDER==17 && NATIVE_WALLPAPER==18 && NATIVE_VOLUME_BLUR==19 && NATIVE_POWER_RANK==20 && NATIVE_SETTINGS_ENTRIES==21 && NATIVE_FOLDER_BLUR==22;
+  // 逐个校验新增能力开和关两种状态，并保留所有旧能力的完整组合。
+  for(int flags=0;flags<2097152;flags++){
    boolean on=(flags&1)!=0, tablet=(flags&2)!=0, fold=(flags&4)!=0, haptic=(flags&8)!=0;
    final int bits=flags>>4;
    Os4FeatureStatus.initialize(on,()->tablet,()->fold,()->haptic,state->(bits&(1<<(state-6)))!=0);
@@ -264,6 +292,11 @@ class Check {
    assert !isHidden(nav) && !isUnavailable(nav) && !isPartial(nav);
    assert label(nav,label(nav,"平板设置")).toString().equals(on&&!tablet?"平板设置（OS4不适用）":"平板设置");
    apply(null);check(null,false,false,false);check("",false,false,false);check("prefs_key_unknown_test",false,false,false);
+   if ((bits&65536)!=0) {
+    check("prefs_key_home_folder_blur",on&&!tablet&&!fold,false,false);
+    assert !isExcludedFromIndex("prefs_key_home_folder_blur");
+    continue;
+   }
    for(String[] entry:entries){
     String state=entry[1];
     assert isExcludedFromIndex(entry[0])==(on&&state.equals("HIDDEN"));
@@ -277,7 +310,8 @@ class Check {
       ||(state.equals("NATIVE_WALLPAPER")&&(bits&4096)!=0)
       ||(state.equals("NATIVE_VOLUME_BLUR")&&(bits&8192)!=0)
       ||(state.equals("NATIVE_POWER_RANK")&&!tablet&&!fold&&(bits&16384)!=0)
-      ||(state.equals("NATIVE_SETTINGS_ENTRIES")&&!tablet&&!fold&&(bits&32768)!=0)),
+      ||(state.equals("NATIVE_SETTINGS_ENTRIES")&&!tablet&&!fold&&(bits&32768)!=0)
+      ||(state.equals("NATIVE_FOLDER_BLUR")&&!tablet&&!fold&&(bits&65536)!=0)),
       on&&state.equals("PARTIAL"),on&&(state.equals("LEGACY_STRONG_TOAST")
       ||(state.equals("TABLET_ONLY")&&!tablet)||(state.equals("FOLD_ONLY")&&!fold)
       ||(state.equals("GALLERY_NATIVE")&&(bits&1)!=0)
@@ -297,4 +331,4 @@ with tempfile.TemporaryDirectory() as tmp:
         path.write_text(body, encoding='utf-8')
     subprocess.run(['javac','--release','17','-encoding','UTF-8','-d',tmp,source.resolve(),*files],cwd=tmp,check=True)
     subprocess.run(['java','-Xmx512m','-ea','-cp',tmp,'Check',*(k+'='+v for k,v in groups.items())],cwd=tmp,check=True)
-print('通过一百零四万八千五百七十六组系统及硬件条件，核对设置、搜索、推荐和重建。规则数',len(groups))
+print('原有规则通过一百零四万八千五百七十六组组合，文件夹模糊覆盖双倍组合，检查设置、搜索、推荐和重建。规则数',len(groups))

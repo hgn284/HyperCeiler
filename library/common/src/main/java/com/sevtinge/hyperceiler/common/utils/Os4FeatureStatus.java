@@ -38,7 +38,8 @@ public final class Os4FeatureStatus {
     public static final int NATIVE_VOLUME_BLUR = 19;
     public static final int NATIVE_POWER_RANK = 20;
     public static final int NATIVE_SETTINGS_ENTRIES = 21;
-    private static final int LEGACY_STRONG_TOAST = 22;
+    public static final int NATIVE_FOLDER_BLUR = 22;
+    private static final int LEGACY_STRONG_TOAST = NATIVE_FOLDER_BLUR + 1;
     private static final String UNAVAILABLE = "（OS4不适用）";
     private static volatile boolean enabled;
     private static BooleanSupplier tablet;
@@ -69,7 +70,7 @@ public final class Os4FeatureStatus {
         if (state == HIDDEN) return true;
         if (state == NATIVE_HAPTIC) return nativeHaptic.getAsBoolean();
         if (state == NATIVE_WALLPAPER || state == NATIVE_VOLUME_BLUR) return capabilities.test(state);
-        if (state == NATIVE_POWER_RANK || state == NATIVE_SETTINGS_ENTRIES) {
+        if (state == NATIVE_POWER_RANK || state == NATIVE_SETTINGS_ENTRIES || state == NATIVE_FOLDER_BLUR) {
             return !tablet.getAsBoolean() && !foldable.getAsBoolean() && capabilities.test(state);
         }
         if (state < NATIVE_DOUBLE_PRESS || state > NATIVE_THEME_IMPORT) return false;
@@ -149,11 +150,16 @@ public final class Os4FeatureStatus {
         if (enabled && screen != null) applyGroup(screen);
     }
 
-    private static void applyGroup(PreferenceGroup group) {
-        for (int i = 0, count = group.getPreferenceCount(); i < count; i++) {
+    // 复用逐项标记的遍历结果。只折叠子项全部固定隐藏的无键分组，
+    // 保留暂时不可见、依赖其他开关、按能力判断和稍后才填充的分组。
+    private static boolean applyGroup(PreferenceGroup group) {
+        int count = group.getPreferenceCount();
+        int fixedHidden = 0;
+        for (int i = 0; i < count; i++) {
             Preference item = group.getPreference(i);
             int state = status(item.getKey());
             if (hidden(state)) {
+                if (state == HIDDEN) fixedHidden++;
                 if (item.isVisible()) item.setVisible(false);
                 continue;
             }
@@ -178,8 +184,12 @@ public final class Os4FeatureStatus {
                     item.setTitle(marked);
                 }
             }
-            if (item instanceof PreferenceGroup child) applyGroup(child);
+            if (item instanceof PreferenceGroup child && applyGroup(child)
+                    && item.getKey() == null && item.isVisible()) {
+                item.setVisible(false);
+            }
         }
+        return count > 0 && fixedHidden == count;
     }
 
     private static int status(String key) {
@@ -282,6 +292,9 @@ public final class Os4FeatureStatus {
             // 原厂壁纸资源已允许超级壁纸，且主题设置页可用时，无需重复解锁。资源或入口不明时保留开关。
             case "prefs_key_miwallpaper_unlock_super_wallpaper":
                 return NATIVE_WALLPAPER;
+            // 原厂桌面关闭模块后仍在打开文件夹时模糊背景、关闭后还原。仅在对应桌面和系统模糊均可用时隐藏。
+            case "prefs_key_home_folder_blur":
+                return NATIVE_FOLDER_BLUR;
 
             // 原厂插件 18.3.2.91.0 的音量条模糊判定恒为真。关闭此项后四组底图仍有模糊，重复开启无额外效果。
             case "prefs_key_system_ui_plugin_enable_volume_blur":
@@ -524,6 +537,20 @@ public final class Os4FeatureStatus {
             case "prefs_key_home_folder_shade":
             // 纯色强度从 15% 切到 90% 后两侧及底部未变化，四代没有应用颜色覆盖的强度参数。
             case "prefs_key_home_folder_shade_level":
+            // 四代原生桌面没有接入旧弹簧动画。开关和四组参数冷启后，同一文件夹的开合曲线未跟随设置变化。
+            case "prefs_key_home_folder_animation":
+            // 同一速度下把打开回弹从 50 调至 150，未观察到可重复的回弹变化，旧阻尼参数无接收方。
+            case "prefs_key_home_folder_anim_1":
+            // 打开慢放从 10 调至 60，画面变化的中段用时仍约 173 毫秒，未接入旧响应参数。
+            case "prefs_key_home_folder_anim_2":
+            // 同一速度下切换两端的关闭回弹幅度，收拢轨迹未随设置改变，旧阻尼回调未注册。
+            case "prefs_key_home_folder_anim_3":
+            // 关闭慢放从 10 调至 60，收拢中段仍约 287 毫秒，四代没有读取该参数。
+            case "prefs_key_home_folder_anim_4":
+            // 四代桌面未注册旧壁纸模糊回调。仅开启常驻模糊后，文件夹闭合和返回时两侧壁纸与原始关闭一致。
+            case "prefs_key_home_other_always_blur_launcher_wallpaper":
+            // 四代没有旧桌面的快速模糊倍率入口。相同文件夹展开时，半径设为零和三倍的两侧背景完全一致。
+            case "prefs_key_home_other_blur_radius":
             // 调低返回手势区域后，两侧中上方仍触发返回，触控边界未随高度变化。
             case "prefs_key_home_navigation_back_area_height":
             // 放大返回手势区域后，左右两边的返回触发边界均未随倍率扩大。

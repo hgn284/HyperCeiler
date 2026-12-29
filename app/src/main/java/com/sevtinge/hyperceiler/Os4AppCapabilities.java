@@ -21,7 +21,7 @@ import java.util.function.IntPredicate;
 /** 只读当前用户能访问的原厂能力。仅在对应入口需要时查询，查询失败时保留旧入口。 */
 public final class Os4AppCapabilities implements IntPredicate {
     private final Context app;
-    private final long[] expiry = new long[NATIVE_SETTINGS_ENTRIES + 1];
+    private final long[] expiry = new long[NATIVE_FOLDER_BLUR + 1];
     private int available;
 
     public Os4AppCapabilities(Context context) {
@@ -89,7 +89,7 @@ public final class Os4AppCapabilities implements IntPredicate {
             case NATIVE_SETTINGS_ENTRIES -> nativeSettingsEntries(pm);
             case LEGACY_USB -> missingUsbChooser(pm);
             case LEGACY_RESIZE -> missingResizeClasses(pm);
-            case LEGACY_HOME -> missingLegacyHome(pm);
+            case LEGACY_HOME, NATIVE_FOLDER_BLUR -> homeCapability(pm, state);
             case LEGACY_CAMERA, LEGACY_RECORDER -> missingMediaTarget(pm, state == LEGACY_CAMERA);
             default -> false;
         };
@@ -127,14 +127,24 @@ public final class Os4AppCapabilities implements IntPredicate {
         return page != null && page.enabled && page.exported;
     }
 
-    private static boolean missingLegacyHome(PackageManager pm) throws PackageManager.NameNotFoundException {
+    private boolean homeCapability(PackageManager pm, int state) throws PackageManager.NameNotFoundException {
         var home = pm.getPackageInfo("com.miui.home", PackageManager.GET_META_DATA);
-        var info = home.applicationInfo;
         long version = home.getLongVersionCode();
-        // 只匹配两版已核实没有旧桌面类的纯原生桌面，带分包或字节码的桌面保留原入口。
-        return (version == 801030343L || version == 801027719L) && active(info) && availableBase(info)
-            && (info.flags & ApplicationInfo.FLAG_HAS_CODE) == 0 && info.metaData != null
-            && info.metaData.getBoolean("hyperos_package")
+        var info = home.applicationInfo;
+        // 两版纯原生桌面都缺少旧桌面类，只有新版实测了文件夹背景模糊。
+        boolean verifiedBlur = version == 801030343L;
+        if (state == LEGACY_HOME) return (verifiedBlur || version == 801027719L) && pureNativeHome(info);
+
+        // 关闭模块后原厂仍会在打开文件夹时模糊背景。系统不支持、用户关闭或查询失败时保留入口。
+        return verifiedBlur && pureNativeHome(info) && info.sourceDir != null
+            && new File(info.sourceDir).length() == 61_506_900L
+            && PropUtils.getProp("persist.sys.background_blur_supported", false)
+            && Settings.Secure.getInt(app.getContentResolver(), "background_blur_enable", 0) == 1;
+    }
+
+    private static boolean pureNativeHome(ApplicationInfo info) {
+        return active(info) && availableBase(info) && (info.flags & ApplicationInfo.FLAG_HAS_CODE) == 0
+            && info.metaData != null && info.metaData.getBoolean("hyperos_package")
             && "libapp_launcher.so".equals(info.metaData.getString("hyperos_app_lib_name"));
     }
 
