@@ -23,9 +23,9 @@ for case in cases:
     previous = text[:case.start()].splitlines()[-1].strip()
     assert re.match(r'//.*[\u3400-\u9fff]', previous), '缺少紧邻的中文注释 ' + key
     result = re.search(r'(?m)^[ \t]*return\s+(\w+)\s*;', text[case.end():])
-    assert result and result[1] in ('HIDDEN', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_THEME_IMPORT', 'NATIVE_WALLPAPER', 'NATIVE_VOLUME_BLUR', 'NATIVE_POWER_RANK', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_HOME', 'LEGACY_CAMERA', 'LEGACY_RECORDER'), '分组不明确 ' + key
+    assert result and result[1] in ('HIDDEN', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_THEME_IMPORT', 'NATIVE_WALLPAPER', 'NATIVE_VOLUME_BLUR', 'NATIVE_POWER_RANK', 'NATIVE_SETTINGS_ENTRIES', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_HOME', 'LEGACY_CAMERA', 'LEGACY_RECORDER', 'LEGACY_STRONG_TOAST'), '分组不明确 ' + key
     groups[key] = result[1]
-assert set(groups.values()) == {'HIDDEN', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_THEME_IMPORT', 'NATIVE_WALLPAPER', 'NATIVE_VOLUME_BLUR', 'NATIVE_POWER_RANK', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_HOME', 'LEGACY_CAMERA', 'LEGACY_RECORDER'}
+assert set(groups.values()) == {'HIDDEN', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_THEME_IMPORT', 'NATIVE_WALLPAPER', 'NATIVE_VOLUME_BLUR', 'NATIVE_POWER_RANK', 'NATIVE_SETTINGS_ENTRIES', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_HOME', 'LEGACY_CAMERA', 'LEGACY_RECORDER', 'LEGACY_STRONG_TOAST'}
 xml_keys = {e.get('{http://schemas.android.com/apk/res/android}key')
             for module in ('app', 'library/core', 'library/common', 'library/libhook')
             for f in (root/module/'src/main/res/xml').glob('*.xml') for e in ElementTree.parse(f).iter()}
@@ -123,12 +123,20 @@ assert groups[wallpaper_key] == 'NATIVE_WALLPAPER'
 assert groups['prefs_key_system_ui_plugin_enable_volume_blur'] == 'NATIVE_VOLUME_BLUR'
 assert groups['prefs_key_security_center_power_consumption_ranking'] == 'NATIVE_POWER_RANK'
 assert groups['prefs_key_security_center_unlock_screen_time'] == 'PARTIAL'
+assert groups['prefs_key_system_settings_unlock_xiaomihyperai_entrance'] == 'NATIVE_SETTINGS_ENTRIES'
+assert groups['prefs_key_system_settings_apps_freezer'] == 'NATIVE_SETTINGS_ENTRIES'
+assert groups['prefs_key_system_settings_ai_image_unlock_sr'] == 'PARTIAL'
+assert groups.get('prefs_key_system_settings_ai_image_unlock_memc') != 'NATIVE_SETTINGS_ENTRIES'
 # 首页仅在整页只含这一项时才能一并隐藏。未来增加其他功能时，必须先重新判断入口。
 wallpaper = ElementTree.parse(root/'library/core/src/main/res/xml/miwallpaper.xml')
 android_key = '{http://schemas.android.com/apk/res/android}key'
 assert [node.get(android_key) for node in wallpaper.iter() if node.get(android_key)] == [wallpaper_key]
 assert 'NATIVE_HAPTIC' == groups['prefs_key_system_settings_novelty_haptic']
-assert sum(v=='TABLET_ONLY' for v in groups.values())==17
+assert sum(v=='TABLET_ONLY' for v in groups.values())==19
+for key in ('system_settings_unlock_ui_mode', 'system_ui_disable_infinitymode_gesture'):
+    assert groups['prefs_key_'+key]=='TABLET_ONLY'
+for size in ('short','long'):
+    assert groups['prefs_key_system_ui_status_bar_strong_toast_test_'+size+'_text']=='LEGACY_STRONG_TOAST'
 assert 'new Os4AppCapabilities(this)' in app
 assert sum(v=='GALLERY_NATIVE' for v in groups.values())==6
 assert sum(v=='FOLD_ONLY' for v in groups.values())==3
@@ -219,8 +227,8 @@ class Check {
   assert display("prefs_key_home_drawer_blur").selectable && calls[0]==2;
   // 同一键覆盖旧系统、直板机、平板、折叠屏，以及原生触感可用与不可用的组合。
   String[][] entries=java.util.Arrays.stream(args).map(s->s.split("=",2)).toArray(String[][]::new);
-  assert LEGACY_RECORDER==17 && NATIVE_WALLPAPER==18 && NATIVE_VOLUME_BLUR==19 && NATIVE_POWER_RANK==20;
-  for(int flags=0;flags<524288;flags++){
+  assert LEGACY_RECORDER==17 && NATIVE_WALLPAPER==18 && NATIVE_VOLUME_BLUR==19 && NATIVE_POWER_RANK==20 && NATIVE_SETTINGS_ENTRIES==21;
+  for(int flags=0;flags<1048576;flags++){
    boolean on=(flags&1)!=0, tablet=(flags&2)!=0, fold=(flags&4)!=0, haptic=(flags&8)!=0;
    final int bits=flags>>4;
    Os4FeatureStatus.initialize(on,()->tablet,()->fold,()->haptic,state->(bits&(1<<(state-6)))!=0);
@@ -241,8 +249,10 @@ class Check {
       ||(state.equals("NATIVE_THEME_IMPORT")&&(bits&64)!=0)
       ||(state.equals("NATIVE_WALLPAPER")&&(bits&4096)!=0)
       ||(state.equals("NATIVE_VOLUME_BLUR")&&(bits&8192)!=0)
-      ||(state.equals("NATIVE_POWER_RANK")&&!tablet&&!fold&&(bits&16384)!=0)),
-      on&&state.equals("PARTIAL"),on&&((state.equals("TABLET_ONLY")&&!tablet)||(state.equals("FOLD_ONLY")&&!fold)
+      ||(state.equals("NATIVE_POWER_RANK")&&!tablet&&!fold&&(bits&16384)!=0)
+      ||(state.equals("NATIVE_SETTINGS_ENTRIES")&&!tablet&&!fold&&(bits&32768)!=0)),
+      on&&state.equals("PARTIAL"),on&&(state.equals("LEGACY_STRONG_TOAST")
+      ||(state.equals("TABLET_ONLY")&&!tablet)||(state.equals("FOLD_ONLY")&&!fold)
       ||(state.equals("GALLERY_NATIVE")&&(bits&1)!=0)
       ||(state.equals("LEGACY_USB")&&(bits&128)!=0)
       ||(state.equals("LEGACY_RESIZE")&&(bits&256)!=0)
@@ -260,4 +270,4 @@ with tempfile.TemporaryDirectory() as tmp:
         path.write_text(body, encoding='utf-8')
     subprocess.run(['javac','--release','17','-encoding','UTF-8','-d',tmp,source.resolve(),*files],cwd=tmp,check=True)
     subprocess.run(['java','-Xmx512m','-ea','-cp',tmp,'Check',*(k+'='+v for k,v in groups.items())],cwd=tmp,check=True)
-print('通过五十二万四千二百八十八组系统及硬件条件，核对设置、搜索、推荐和重建。规则数',len(groups))
+print('通过一百零四万八千五百七十六组系统及硬件条件，核对设置、搜索、推荐和重建。规则数',len(groups))

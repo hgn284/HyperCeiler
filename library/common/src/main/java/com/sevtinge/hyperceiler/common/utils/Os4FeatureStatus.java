@@ -37,6 +37,8 @@ public final class Os4FeatureStatus {
     public static final int NATIVE_WALLPAPER = 18;
     public static final int NATIVE_VOLUME_BLUR = 19;
     public static final int NATIVE_POWER_RANK = 20;
+    public static final int NATIVE_SETTINGS_ENTRIES = 21;
+    private static final int LEGACY_STRONG_TOAST = 22;
     private static final String UNAVAILABLE = "（OS4不适用）";
     private static volatile boolean enabled;
     private static BooleanSupplier tablet;
@@ -67,7 +69,7 @@ public final class Os4FeatureStatus {
         if (state == HIDDEN) return true;
         if (state == NATIVE_HAPTIC) return nativeHaptic.getAsBoolean();
         if (state == NATIVE_WALLPAPER || state == NATIVE_VOLUME_BLUR) return capabilities.test(state);
-        if (state == NATIVE_POWER_RANK) {
+        if (state == NATIVE_POWER_RANK || state == NATIVE_SETTINGS_ENTRIES) {
             return !tablet.getAsBoolean() && !foldable.getAsBoolean() && capabilities.test(state);
         }
         if (state < NATIVE_DOUBLE_PRESS || state > NATIVE_THEME_IMPORT) return false;
@@ -77,7 +79,8 @@ public final class Os4FeatureStatus {
     }
 
     private static boolean unavailable(int state) {
-        return (state == TABLET_ONLY && !tablet.getAsBoolean())
+        return state == LEGACY_STRONG_TOAST
+            || (state == TABLET_ONLY && !tablet.getAsBoolean())
             || (state == FOLD_ONLY && !foldable.getAsBoolean())
             || (state == LEGACY_HOME && !tablet.getAsBoolean() && !foldable.getAsBoolean() && capabilities.test(state))
             || ((state == GALLERY_NATIVE || state == LEGACY_USB || state == LEGACY_RESIZE
@@ -190,6 +193,16 @@ public final class Os4FeatureStatus {
             case "prefs_key_home_layout_fold_minor":
                 return FOLD_ONLY;
 
+            // 短文本输出使用旧版测试接口，焦点通知页已按版本禁用，四代保留只读说明，不影响实际通知。
+            case "prefs_key_system_ui_status_bar_strong_toast_test_short_text":
+            // 长文本输出使用同一旧版测试接口，四代不能从此按钮触发，保留原有版本提示。
+            case "prefs_key_system_ui_status_bar_strong_toast_test_long_text":
+                return LEGACY_STRONG_TOAST;
+
+            // 应用布局优化只在平板系统设置中注册，手机不加载对应规则，保留平板原有开关。
+            case "prefs_key_system_settings_unlock_ui_mode":
+            // 无极缩放手势只在平板系统界面初始化，手机没有对应的平板窗口手势。
+            case "prefs_key_system_ui_disable_infinitymode_gesture":
             // 平板网格需要平板桌面，手机使用独立的网格配置。
             case "prefs_key_home_layout_pad_grid_enable":
             // 长边格数只被平板布局读取，手机端保留原配置。
@@ -276,6 +289,12 @@ public final class Os4FeatureStatus {
             // 开启旧规则只观察到详细数据分隔符前多余空格消失。隐藏重复的排行入口，保留原配置和独立的详细数据开关。
             case "prefs_key_security_center_power_consumption_ranking":
                 return NATIVE_POWER_RANK;
+
+            // 关闭解锁后，原厂设置仍能从首页进入小米澎湃 AI 并显示 AI 服务。只隐藏对应入口解锁项。
+            case "prefs_key_system_settings_unlock_xiaomihyperai_entrance":
+            // 关闭强制显示后，开发者选项仍提供设备默认、已启用、已停用三项。保留用户原有冻结策略。
+            case "prefs_key_system_settings_apps_freezer":
+                return NATIVE_SETTINGS_ENTRIES;
 
             // 两版原厂设置仍有旧选择器声明，但已无对应实现类，禁止弹窗规则不能在新页面生效。
             case "prefs_key_system_settings_usb_mode":
@@ -742,6 +761,8 @@ public final class Os4FeatureStatus {
             case "prefs_key_home_safe_mode_enable":
             // 已验证安全服务对应的手机管家开关可单独开启和关闭，其他四项不受影响。未确认手机管家是否停止加载模块，原因是本次未重启相关进程。
             case "prefs_key_security_center_safe_mode_enable":
+            // 单独关闭超分辨率解锁后只剩视频项，恢复开启后图片项重现。视频勾选状态随之改变，但缺少可比较的渲染样本，未确认实际画质。
+            case "prefs_key_system_settings_ai_image_unlock_sr":
             // 已验证系统设置的安全模式开关可独立切换并复原，其他四项保持不变。未确认设置应用是否停止加载模块，原因是没有重启该应用。
             case "prefs_key_system_settings_safe_mode_enable":
             // 已验证系统界面的安全模式可独立开启和关闭，其他四项不受影响。未确认系统界面是否停止加载模块，原因是测试未重启该进程。

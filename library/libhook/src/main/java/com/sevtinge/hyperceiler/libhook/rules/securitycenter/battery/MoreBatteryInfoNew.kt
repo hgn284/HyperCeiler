@@ -672,25 +672,28 @@ object MoreBatteryInfoNew : BaseHook() {
             resolveTechnologyText(batteryIntent)
         )
 
-        setPreferenceText(
-            statusPreference,
-            resolveStatusText(batteryIntent, modRes)
-        )
+        // 状态行和时间行使用同一份快照。没有相关控件时不额外读取设备节点。
+        val status = if (statusPreference != null || timeToFullPreference != null) {
+            resolveBatteryStatus(batteryIntent)
+        } else {
+            BatteryManager.BATTERY_STATUS_UNKNOWN
+        }
+        if (statusPreference != null) {
+            setPreferenceText(statusPreference, resolveStatusText(status, modRes))
+        }
 
         // 旧版没有可用窗口时仍使用原来的单次刷新。
         if (currentNowPreference != null && !ensureCurrentUpdates(batteryManager)) {
             showReading(currentNowPreference, resolveCurrentNowText(batteryManager))
         }
 
-        setPreferenceText(
-            capacityLevelPreference,
-            resolveCapacityLevelText(batteryIntent, modRes)
-        )
+        if (capacityLevelPreference != null) {
+            setPreferenceText(capacityLevelPreference, resolveCapacityLevelText(batteryIntent, modRes))
+        }
 
-        setPreferenceText(
-            timeToFullPreference,
-            resolveTimeToFullText(batteryManager)
-        )
+        if (timeToFullPreference != null) {
+            setPreferenceText(timeToFullPreference, resolveTimeToFullText(batteryManager, status, modRes))
+        }
 
         val daysToFullText = if (isAlwaysProtectMode(context)) {
             resolveDaysToFullChargeText(context, modRes)
@@ -950,18 +953,27 @@ object MoreBatteryInfoNew : BaseHook() {
         return if (!sysfsTech.isNullOrBlank()) sysfsTech.trim() else "Li-poly"
     }
 
-    private fun resolveStatusText(batteryIntent: Intent?, modRes: Resources): String {
-        val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+    private fun resolveBatteryStatus(batteryIntent: Intent?): Int {
+        val unknown = BatteryManager.BATTERY_STATUS_UNKNOWN
+        val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, unknown) ?: unknown
+        if (status in BatteryManager.BATTERY_STATUS_CHARGING..BatteryManager.BATTERY_STATUS_FULL) return status
+        val raw = readFirstLine("$BATTERY_SYSFS_DIR/status") ?: readFirstLine("$BATTERY_BMS_SYSFS_DIR/status")
+        return when (raw?.trim()?.lowercase(Locale.ROOT)) {
+            "charging" -> BatteryManager.BATTERY_STATUS_CHARGING
+            "discharging" -> BatteryManager.BATTERY_STATUS_DISCHARGING
+            "full" -> BatteryManager.BATTERY_STATUS_FULL
+            "not charging" -> BatteryManager.BATTERY_STATUS_NOT_CHARGING
+            else -> unknown
+        }
+    }
+
+    private fun resolveStatusText(status: Int, modRes: Resources): String {
         return when (status) {
             BatteryManager.BATTERY_STATUS_CHARGING -> modRes.getString(R.string.security_center_battery_status_charging)
             BatteryManager.BATTERY_STATUS_DISCHARGING -> modRes.getString(R.string.security_center_battery_status_discharging)
             BatteryManager.BATTERY_STATUS_FULL -> modRes.getString(R.string.security_center_battery_status_full)
             BatteryManager.BATTERY_STATUS_NOT_CHARGING -> modRes.getString(R.string.security_center_battery_status_not_charging)
-            else -> {
-                val sysfsStatus = readFirstLine("$BATTERY_SYSFS_DIR/status")
-                    ?: readFirstLine("$BATTERY_BMS_SYSFS_DIR/status")
-                if (!sysfsStatus.isNullOrBlank()) sysfsStatus.trim() else "Discharging"
-            }
+            else -> CAPACITY_EMPTY_TEXT
         }
     }
 
@@ -1061,11 +1073,13 @@ object MoreBatteryInfoNew : BaseHook() {
     }
 
     private fun resolveCapacityLevelText(batteryIntent: Intent?, modRes: Resources): String {
-        val sysfsLevel = readFirstLine("$BATTERY_SYSFS_DIR/capacity_level")
-            ?: readFirstLine("$BATTERY_BMS_SYSFS_DIR/capacity_level")
-        if (!sysfsLevel.isNullOrBlank()) {
-            return sysfsLevel.trim()
+        // 非中文资源的行标题仍为电量等级，保留读取电量区间的旧路径，不用健康状态代替。
+        if (modRes.configuration.locales[0]?.language != "zh") {
+            val level = readFirstLine("$BATTERY_SYSFS_DIR/capacity_level")
+                ?: readFirstLine("$BATTERY_BMS_SYSFS_DIR/capacity_level")
+            return level?.trim()?.takeIf { it.isNotEmpty() } ?: CAPACITY_EMPTY_TEXT
         }
+        // 中文行标题为健康等级。电量区间不能推断健康，只有系统明确报告正常时才显示正常。
         val health = batteryIntent?.getIntExtra(BatteryManager.EXTRA_HEALTH, -1) ?: -1
         return when (health) {
             BatteryManager.BATTERY_HEALTH_GOOD -> modRes.getString(R.string.security_center_battery_health_good)
@@ -1073,22 +1087,23 @@ object MoreBatteryInfoNew : BaseHook() {
             BatteryManager.BATTERY_HEALTH_DEAD -> modRes.getString(R.string.security_center_battery_health_dead)
             BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE -> modRes.getString(R.string.security_center_battery_health_over_voltage)
             BatteryManager.BATTERY_HEALTH_COLD -> modRes.getString(R.string.security_center_battery_health_cold)
-            else -> "Normal"
+            else -> CAPACITY_EMPTY_TEXT
         }
     }
 
-    private fun resolveTimeToFullText(batteryManager: BatteryManager?): String {
+    private fun resolveTimeToFullText(batteryManager: BatteryManager?, status: Int, modRes: Resources): String {
+        // 满电、放电、暂停充电或状态不明时直接显示对应状态，避免无效的跨进程估算。
+        if (status != BatteryManager.BATTERY_STATUS_CHARGING) return resolveStatusText(status, modRes)
         val remainingMs = try {
             batteryManager?.computeChargeTimeRemaining()
-        } catch (_: Throwable) {
+        } catch (_: RuntimeException) {
             null
-        } ?: -1L
+        } ?: return CAPACITY_EMPTY_TEXT
+        if (remainingMs <= 0L) return CAPACITY_EMPTY_TEXT
 
-        if (remainingMs > 0) {
-            val minutes = remainingMs / 60000L
-            return "$minutes min"
-        }
-        return "0 min"
+        // 不足一分钟向上取整，先减再除可避免大数加法溢出。
+        val minutes = (remainingMs - 1L) / 60_000L + 1L
+        return if (modRes.configuration.locales[0]?.language == "zh") "$minutes 分钟" else "$minutes min"
     }
 
     private fun setPreferenceText(preference: Any?, text: String) {

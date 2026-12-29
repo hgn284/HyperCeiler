@@ -7,7 +7,7 @@ import tempfile
 root = Path(__file__).resolve().parents[2]
 source = (root/'app/src/main/java/com/sevtinge/hyperceiler/Os4AppCapabilities.java').read_text('utf8')
 assert 'case NATIVE_WALLPAPER -> nativeWallpaper(pm);' in source
-assert 'new long[NATIVE_POWER_RANK + 1]' in source
+assert 'new long[NATIVE_SETTINGS_ENTRIES + 1]' in source
 
 def method(name):
     assert source.count(name) == 1

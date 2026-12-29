@@ -21,7 +21,7 @@ import java.util.function.IntPredicate;
 /** 只读当前用户能访问的原厂能力。仅在对应入口需要时查询，查询失败时保留旧入口。 */
 public final class Os4AppCapabilities implements IntPredicate {
     private final Context app;
-    private final long[] expiry = new long[NATIVE_POWER_RANK + 1];
+    private final long[] expiry = new long[NATIVE_SETTINGS_ENTRIES + 1];
     private int available;
 
     public Os4AppCapabilities(Context context) {
@@ -86,6 +86,7 @@ public final class Os4AppCapabilities implements IntPredicate {
             case NATIVE_WALLPAPER -> nativeWallpaper(pm);
             case NATIVE_VOLUME_BLUR -> nativeVolumeBlur(pm);
             case NATIVE_POWER_RANK -> nativePowerRank(pm);
+            case NATIVE_SETTINGS_ENTRIES -> nativeSettingsEntries(pm);
             case LEGACY_USB -> missingUsbChooser(pm);
             case LEGACY_RESIZE -> missingResizeClasses(pm);
             case LEGACY_HOME -> missingLegacyHome(pm);
@@ -97,6 +98,20 @@ public final class Os4AppCapabilities implements IntPredicate {
     private static boolean availableBase(ApplicationInfo info) {
         return info != null && info.enabled && (info.flags & ApplicationInfo.FLAG_SUSPENDED) == 0
             && (info.splitSourceDirs == null || info.splitSourceDirs.length == 0);
+    }
+
+    private static boolean nativeSettingsEntries(PackageManager pm) throws PackageManager.NameNotFoundException {
+        // 同版设置可能因系统定制而裁剪入口。仅对原厂两项都经过关闭、开启和恢复实测的组合隐藏。
+        if (Build.VERSION.SDK_INT != 37 || !"OS4.0.2.0.XNBCNXM".equals(Build.VERSION.INCREMENTAL)) return false;
+        String pkg = "com.android.settings";
+        var settings = pm.getPackageInfo(pkg, 0);
+        var info = settings.applicationInfo;
+        if (settings.getLongVersionCode() != 37L || !"17".equals(settings.versionName)
+            || !active(info) || !availableBase(info) || info.sourceDir == null
+            || new File(info.sourceDir).length() != 118_401_818L) return false;
+        // 两项共用十秒缓存。若任一目标页已被禁用或不可查询，保留两个开关供用户选择。
+        return pm.getActivityInfo(new ComponentName(pkg, pkg + ".SubSettings"), 0).enabled
+            && pm.getActivityInfo(new ComponentName(pkg, pkg + ".Settings$DevelopmentSettingsActivity"), 0).enabled;
     }
 
     private static boolean nativePowerRank(PackageManager pm) throws PackageManager.NameNotFoundException {

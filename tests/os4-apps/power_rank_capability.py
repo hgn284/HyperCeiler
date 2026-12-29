@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""核实原生耗电排行的系统版本、组件、入口及十秒缓存。可选参数为项目根目录。"""
+"""核实原生耗电排行和系统设置的系统版本、组件、入口及十秒缓存。可选参数为项目根目录。"""
 from pathlib import Path
 import subprocess
 import sys
@@ -7,8 +7,9 @@ import tempfile
 
 root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2]
 source = (root / 'app/src/main/java/com/sevtinge/hyperceiler/Os4AppCapabilities.java').read_text('utf8')
+assert 'case NATIVE_SETTINGS_ENTRIES -> nativeSettingsEntries(pm);' in source
 assert 'case NATIVE_POWER_RANK -> nativePowerRank(pm);' in source
-assert 'new long[NATIVE_POWER_RANK + 1]' in source
+assert 'new long[NATIVE_SETTINGS_ENTRIES + 1]' in source
 
 
 def method(signature):
@@ -19,17 +20,17 @@ def method(signature):
 
 methods = '\n'.join(method(signature) for signature in (
     'public synchronized boolean test(', 'private static boolean nativePowerRank(',
-    'private static boolean active(', 'private static boolean availableBase('))
+    'private static boolean nativeSettingsEntries(', 'private static boolean active(', 'private static boolean availableBase('))
 
 # 只模拟包管理器和文件长度，不创建安装包，也不启动手机管家。
 test = '''import java.util.function.Consumer;
 class Check {
-    static final int GALLERY_NATIVE=6, NATIVE_POWER_RANK=20;
+    static final int GALLERY_NATIVE=6, NATIVE_POWER_RANK=20, NATIVE_SETTINGS_ENTRIES=21;
     static class SystemClock {
         static long now=1;
         static long elapsedRealtime() { return now; }
     }
-    static class Build { static class VERSION { static int SDK_INT=37; } }
+    static class Build { static class VERSION { static int SDK_INT=37; static String INCREMENTAL="OS4.0.2.0.XNBCNXM"; } }
     static class ApplicationInfo {
         static final int FLAG_SYSTEM=1, FLAG_UPDATED_SYSTEM_APP=2, FLAG_SUSPENDED=4, FLAG_HAS_CODE=8;
         int flags=FLAG_SYSTEM | FLAG_HAS_CODE;
@@ -42,6 +43,7 @@ class Check {
         long length() {
             reads++;
             return switch (path) {
+                case "settings.apk" -> 118_401_818L;
                 case "base.apk" -> 66_791_459L;
                 case "other.apk" -> 66_791_460L;
                 case "denied.apk" -> throw new SecurityException();
@@ -54,14 +56,15 @@ class Check {
     static class PackageManager {
         static class NameNotFoundException extends Exception {}
         ApplicationInfo applicationInfo=new ApplicationInfo();
-        ActivityInfo page=new ActivityInfo();
+        ActivityInfo page=new ActivityInfo(), developer=new ActivityInfo();
+        String packageName="com.miui.securitycenter";
         String versionName="13.8.1-261023.0.1";
         long version=40001381L;
         int packages, pages;
         boolean missing, denied, pageMissing, pageDenied, linkage;
         long getLongVersionCode() { return version; }
         PackageManager getPackageInfo(String pkg, int flags) throws NameNotFoundException {
-            assert pkg.equals("com.miui.securitycenter") && flags==0;
+            assert pkg.equals(packageName) && flags==0;
             packages++;
             if (missing) throw new NameNotFoundException();
             if (denied) throw new SecurityException();
@@ -69,18 +72,22 @@ class Check {
             return this;
         }
         ActivityInfo getActivityInfo(ComponentName target, int flags) throws NameNotFoundException {
-            assert target.pkg().equals("com.miui.securitycenter") && flags==0;
-            assert target.name().equals("com.miui.powercenter.PowerMainActivity");
+            assert target.pkg().equals(packageName) && flags==0;
             pages++;
             if (pageMissing) throw new NameNotFoundException();
             if (pageDenied) throw new SecurityException();
+            if (packageName.equals("com.android.settings")) {
+                if (target.name().equals(packageName+".Settings$DevelopmentSettingsActivity")) return developer;
+                assert target.name().equals(packageName+".SubSettings");
+            } else assert target.name().equals("com.miui.powercenter.PowerMainActivity");
             return page;
         }
     }
     final PackageManager pm=new PackageManager();
-    final long[] expiry=new long[NATIVE_POWER_RANK+1];
+    final long[] expiry=new long[NATIVE_SETTINGS_ENTRIES+1];
     int available;
     boolean query(int state) throws ReflectiveOperationException, PackageManager.NameNotFoundException {
+        if (state==NATIVE_SETTINGS_ENTRIES) return nativeSettingsEntries(pm);
         assert state==NATIVE_POWER_RANK;
         return nativePowerRank(pm);
     }
@@ -97,7 +104,48 @@ class Check {
         assert File.reads<=1 && app.pm.pages<=1 : cases;
         if (expected) assert File.reads==1 && app.pm.pages==1 : cases;
     }
+    static void checkSettings(boolean expected, Consumer<PackageManager> setup) {
+        Check app=new Check();
+        PackageManager pm=app.pm;
+        pm.packageName="com.android.settings";
+        pm.versionName="17";
+        pm.version=37;
+        pm.applicationInfo.sourceDir="settings.apk";
+        Build.VERSION.SDK_INT=37;
+        Build.VERSION.INCREMENTAL="OS4.0.2.0.XNBCNXM";
+        File.reads=0;
+        setup.accept(pm);
+        for (int i=0;i<100;i++) assert app.test(NATIVE_SETTINGS_ENTRIES)==expected;
+        assert pm.packages<=1 && File.reads<=1 && pm.pages<=2;
+        if (expected) {
+            assert pm.pages==2;
+            pm.developer.enabled=false;
+            SystemClock.now+=9999;
+            assert app.test(NATIVE_SETTINGS_ENTRIES) && pm.pages==2;
+            SystemClock.now++;
+            assert !app.test(NATIVE_SETTINGS_ENTRIES) && pm.pages==4;
+        }
+    }
     public static void main(String[] args) {
+        checkSettings(true,p->{});
+        checkSettings(false,p->Build.VERSION.INCREMENTAL="其他版本");
+        checkSettings(false,p->Build.VERSION.SDK_INT=36);
+        checkSettings(false,p->p.version++);
+        checkSettings(false,p->p.versionName=null);
+        checkSettings(false,p->p.applicationInfo=null);
+        checkSettings(false,p->p.applicationInfo.enabled=false);
+        checkSettings(false,p->p.applicationInfo.flags=8);
+        checkSettings(false,p->p.applicationInfo.flags|=4);
+        checkSettings(false,p->p.applicationInfo.splitSourceDirs=new String[]{"分包"});
+        checkSettings(false,p->p.applicationInfo.sourceDir=null);
+        checkSettings(false,p->p.applicationInfo.sourceDir="other.apk");
+        checkSettings(false,p->p.applicationInfo.sourceDir="denied.apk");
+        checkSettings(false,p->p.page.enabled=false);
+        checkSettings(false,p->p.developer.enabled=false);
+        checkSettings(false,p->p.missing=true);
+        checkSettings(false,p->p.pageMissing=true);
+        checkSettings(false,p->p.pageDenied=true);
+        System.out.println("原生设置入口正反例通过。两项共用缓存，百次读取仅查一次安装包，各核对一次页面。");
         run(true,p->{});
         run(true,p->p.applicationInfo.flags=2|8);
         run(true,p->p.applicationInfo.splitSourceDirs=new String[0]);
