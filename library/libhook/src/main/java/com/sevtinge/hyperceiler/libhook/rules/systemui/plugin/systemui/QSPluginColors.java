@@ -2,6 +2,7 @@
 package com.sevtinge.hyperceiler.libhook.rules.systemui.plugin.systemui;
 
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.widget.ImageView;
 import android.widget.TextView;
 
@@ -64,6 +65,22 @@ final class QSPluginColors {
         if (drawable != null) drawable.mutate().setTint(color);
     }
 
+    private static void tileBackground(Drawable drawable, int color) {
+        // An SRC_IN tint inherits the stock fill's alpha. A solid shape can
+        // take the selected ARGB directly without changing corners or animation.
+        if (color != -1 && drawable instanceof GradientDrawable shape && !shape.isStateful()) {
+            var fill = shape.getColor();
+            if (fill != null && !fill.isStateful() && shape.getColors() == null) {
+                if (fill.getDefaultColor() != color) {
+                    shape.mutate();
+                    shape.setColor(color);
+                }
+                return;
+            }
+        }
+        tint(drawable, color);
+    }
+
     // For active tiles use the plugin's drawable branch instead of its material overlay.
     // Leave the off, restricted and unavailable states to the original theme.
     private static void preferDrawable(Method blend, Field state, boolean card, boolean shape) {
@@ -98,13 +115,15 @@ final class QSPluginColors {
                     || !state.isAssignableFrom(current.getType())) return false;
 
             after(bg, p -> {
-                if (ordinary(p.getThisObject(), p.getArgs()[0]) && p.getResult() instanceof Drawable drawable) {
-                    tint(drawable, background);
+                Object tile = p.getArgs()[0];
+                if (p.getResult() instanceof Drawable drawable && ordinary(p.getThisObject(), tile)) {
+                    if (active(tile)) tileBackground(drawable, background);
+                    else tint(drawable, background);
                 }
             });
             after(icon, p -> {
-                if (active(p.getArgs()[0]) && ordinary(p.getThisObject(), p.getArgs()[0])
-                        && p.getArgs()[1] instanceof Drawable drawable) {
+                Object[] args = p.getArgs();
+                if (args[1] instanceof Drawable drawable && active(args[0]) && ordinary(p.getThisObject(), args[0])) {
                     tint(drawable, foreground);
                 }
             });

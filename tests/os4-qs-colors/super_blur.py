@@ -65,6 +65,8 @@ public record HookParam(Object owner,Object[] args,Throwable failure) {
     public Throwable getThrowable(){return failure;}
 }""")
     put(api+".java.IMethodHook", "public interface IMethodHook {void after("+api+".common.HookParam p);}")
+    put(hook+".BuildConfig", "public class BuildConfig {public static final boolean DEBUG=false;}")
+    put(hook+".base.HookDiagnostics", "public class HookDiagnostics {public static void event(String... args){throw new AssertionError();}}")
     put(hook+".base.BaseHook", """
 import java.lang.reflect.Method;
 import java.util.*;

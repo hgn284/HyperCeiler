@@ -28,6 +28,21 @@ public class Drawable {
     public void setTint(int value){ if (!isolated) throw new AssertionError(); color = value; }
 }
 """)
+    source('android.graphics.drawable.GradientDrawable', """
+public class GradientDrawable extends Drawable {
+    public int fill = 0xebffffff;
+    public int count;
+    public boolean gradient, stateful, tintList, noFill;
+    public int[] getColors(){return gradient ? new int[]{4, 9} : null;}
+    public final class Color {
+        public int getDefaultColor(){return fill;}
+        public boolean isStateful(){return tintList;}
+    }
+    public Color getColor(){return noFill ? null : new Color();}
+    public boolean isStateful(){return stateful;}
+    public void setColor(int c){assert isolated; count++; fill=c;}
+}
+""")
     source('android.widget.ImageView', """
 import android.graphics.drawable.Drawable;
 public class ImageView {
@@ -160,6 +175,30 @@ public class ColorTest {
         assert fire(tile,"getActiveBackgroundDrawable",a,s)==a;
         fire(card,"setEnabledBg",null,b);
         assert a.color==11 && b.color==21;
+        s.state=2;
+        var plain=new android.graphics.drawable.GradientDrawable();
+        for(int i=0;i<2000;i++) fire(tile,"getActiveBackgroundDrawable",plain,s);
+        assert plain.isolated && plain.count==1 && plain.fill==11 && plain.color==0;
+        for(int i=0;i<4;i++) {
+            var other=new android.graphics.drawable.GradientDrawable();
+            other.gradient=i==0;
+            other.stateful=i==1;
+            other.tintList=i==2;
+            other.noFill=i==3;
+            fire(tile,"getActiveBackgroundDrawable",other,s);
+            assert other.fill==0xebffffff && other.count==0 && other.color==11;
+        }
+        for(int color:new int[]{0xffcc2266,0x80cc2266,-1}) {
+            hooks.clear();
+            assert QSPluginColors.installSmall(loader,color,12);
+            var drawable=new android.graphics.drawable.GradientDrawable();
+            fire(tile,"getActiveBackgroundDrawable",drawable,s);
+            if(color==-1) assert drawable.color==-1 && drawable.count==0;
+            else assert drawable.fill==color && drawable.count==1 && drawable.color==0;
+        }
+        hooks.clear();
+        assert QSPluginColors.installSmall(loader,11,12);
+        assert QSPluginColors.installCard(loader,21,22);
         var warning = new com.android.systemui.plugins.qs.QSTile.TrafficState();
         warning.state=2;
         warning.warning=true;

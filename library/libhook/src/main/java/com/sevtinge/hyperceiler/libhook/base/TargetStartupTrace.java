@@ -11,10 +11,12 @@ import com.sevtinge.hyperceiler.libhook.BuildConfig;
 final class TargetStartupTrace {
     private static final String RULE = "com.sevtinge.hyperceiler.libhook.rules.";
     private static volatile boolean active;
+    private static volatile boolean systemUi;
 
     private TargetStartupTrace() {}
 
     static void begin(String process) {
+        systemUi = BuildConfig.DEBUG && "com.android.systemui".equals(process);
         active = BuildConfig.DEBUG && ("com.android.camera".equals(process)
             || "com.android.settings".equals(process)
             || "com.android.systemui".equals(process)
@@ -26,6 +28,12 @@ final class TargetStartupTrace {
     static void module(String id, String code) {
         if (!active) return;
         if ("module.preferences".equals(id) && "CONFIG_READY".equals(code)) emit("CONFIG_READY");
+        if (systemUi && "module.tile".equals(id) && code != null) {
+            switch (code) {
+                case "BLEND CLASSIC", "BLEND BIONICS", "BLEND UNKNOWN", "BLEND DRAWABLE",
+                     "BLEND ACCEPT", "BLEND DECLINE", "BLEND NO_PALETTE", "BLEND ERROR" -> emit(code);
+            }
+        }
         if ("module.target".equals(id)) {
             if ("TARGET_READY".equals(code)) emit("TARGET_READY");
             if ("MODULE_DISABLED".equals(code)) emit("MODULE_DISABLED");

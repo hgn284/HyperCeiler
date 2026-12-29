@@ -24,7 +24,9 @@ import android.content.res.Resources;
 import android.graphics.Point;
 import android.view.View;
 
+import com.sevtinge.hyperceiler.libhook.BuildConfig;
 import com.sevtinge.hyperceiler.libhook.base.BaseHook;
+import com.sevtinge.hyperceiler.libhook.base.HookDiagnostics;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
@@ -78,6 +80,32 @@ public final class QsTileSuperBlur {
         return MethodHandles.lookup().unreflect(m);
     }
 
+    /** Only small tile callbacks reach this debug-only trace. No view, state, values or errors are logged. */
+    private static final class Trace {
+        static final int MODE = 1, DRAWABLE = 2, ACCEPT = 4, FAILURE = 8;
+        private static volatile int seen;
+
+        static void once(int bit, String code, Object view) {
+            if ((seen & bit) != 0) return;
+            synchronized (Trace.class) {
+                if ((seen & bit) != 0) return;
+                seen |= bit;
+            }
+            if (bit == MODE) {
+                try {
+                    Class<?> style = view.getClass().getClassLoader().loadClass("miui.systemui.util.MiBackgroundStyle");
+                    code = (boolean) method(style, "isBionicsMode").invoke() ? "BLEND BIONICS"
+                        : (boolean) method(style, "isClassicMode").invoke() ? "BLEND CLASSIC" : "BLEND UNKNOWN";
+                } catch (Throwable error) {
+                    if (error instanceof VirtualMachineError fatal) throw fatal;
+                    if (error instanceof ThreadDeath fatal) throw fatal;
+                    code = "BLEND UNKNOWN";
+                }
+            }
+            HookDiagnostics.event("module.tile", "", "", "", code, "");
+        }
+    }
+
     private static final class Blend implements IMethodHook {
         private final Field state, value, disabled, card, detail, icon, pluginContext, activeColor;
         private final MethodHandle restricted, enabled, material, apply;
@@ -107,6 +135,7 @@ public final class QsTileSuperBlur {
             Object[] args = param.getArgs();
             boolean small = icon != null;
             if (small) {
+                if (BuildConfig.DEBUG) Trace.once(Trace.MODE, null, param.getThisObject());
                 float progress = (float) args[0];
                 if (progress != 0f && progress != 1f || (float) args[1] != 0f) return;
             } else if (args[0] instanceof Float progress && progress != 1f) {
@@ -120,8 +149,12 @@ public final class QsTileSuperBlur {
                 if (level != 1 && level != 2) return;
                 if (small && (card.getBoolean(owner) || detail.getBoolean(owner)
                         || activeColor.getInt(current) == 1 || (float) args[0] != level - 1)) return;
-                if ((boolean) restricted.invoke(owner) || !(boolean) enabled.invoke(owner)
-                        || !(boolean) material.invoke(owner.getContext())) return;
+                if ((boolean) restricted.invoke(owner)) return;
+                if (!(boolean) enabled.invoke(owner)) {
+                    if (BuildConfig.DEBUG && small) Trace.once(Trace.DRAWABLE, "BLEND DRAWABLE", null);
+                    return;
+                }
+                if (!(boolean) material.invoke(owner.getContext())) return;
 
                 View target = small ? (View) icon.get(owner) : owner;
                 // The icon itself uses the SystemUI context, not the plugin's resources.
@@ -130,10 +163,18 @@ public final class QsTileSuperBlur {
                 Resources res = plugin.getResources();
                 if (palette == null || !palette.matches(res)) palette = new Palette(plugin);
                 ArrayList<Point> selected = level == 2 ? palette.active : palette.normal;
-                if (selected != null) apply.invoke(target, selected);
+                if (BuildConfig.DEBUG && small && selected == null) {
+                    Trace.once(Trace.FAILURE, "BLEND NO_PALETTE", null);
+                } else if (BuildConfig.DEBUG && small && apply.type().returnType() == boolean.class) {
+                    if ((boolean) apply.invoke(target, selected)) Trace.once(Trace.ACCEPT, "BLEND ACCEPT", null);
+                    else Trace.once(Trace.FAILURE, "BLEND DECLINE", null);
+                } else if (selected != null) {
+                    apply.invoke(target, selected);
+                }
             } catch (Throwable failure) {
                 if (failure instanceof VirtualMachineError fatal) throw fatal;
                 if (failure instanceof ThreadDeath fatal) throw fatal;
+                if (BuildConfig.DEBUG && small) Trace.once(Trace.FAILURE, "BLEND ERROR", null);
                 // Keep the original frame on unsupported plugin variants.
             }
         }
