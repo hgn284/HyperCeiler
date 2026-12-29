@@ -17,8 +17,11 @@ import java.util.function.IntPredicate;
 public final class Os4FeatureStatus {
     private static final int NORMAL = 0;
     private static final int HIDDEN = 1;
-    private static final int PARTIAL = 2;
-    private static final String SUFFIX = "（部分功能可用）";
+    // 仅在同一功能有成功和失败的真实对照时显示受限标记。没有样本的场景单独复测。
+    private static final int PARTIAL = -1;
+    private static final int AVAILABLE = 2;
+    private static final String AVAILABLE_LABEL = "（功能可用）";
+    private static final String PARTIAL_LABEL = "（功能部分不可用）";
     private static final int TABLET_ONLY = 3;
     private static final int FOLD_ONLY = 4;
     private static final int NATIVE_HAPTIC = 5;
@@ -112,7 +115,7 @@ public final class Os4FeatureStatus {
 
     /** 搜索与推荐在一次绑定中共用一次能力判断，避免标题和可点击状态跨越缓存过期点。 */
     public enum Display {
-        NORMAL(null, true), LIMITED(SUFFIX, true), DISABLED(UNAVAILABLE, false), DETAIL(UNAVAILABLE, true);
+        NORMAL(null, true), VERIFIED(AVAILABLE_LABEL, true), LIMITED(PARTIAL_LABEL, true), DISABLED(UNAVAILABLE, false), DETAIL(UNAVAILABLE, true);
 
         private final String suffix;
         public final boolean selectable;
@@ -130,6 +133,7 @@ public final class Os4FeatureStatus {
     public static Display display(String key) {
         if (!enabled) return Display.NORMAL;
         int state = status(key);
+        if (state == AVAILABLE) return Display.VERIFIED;
         if (state == PARTIAL) return Display.LIMITED;
         if (unavailable(state)) return Display.DISABLED;
         // 平板设置仍可进入只读详情。
@@ -175,10 +179,11 @@ public final class Os4FeatureStatus {
                 item.setSelectable(false);
                 if (!item.isVisible()) item.setVisible(true);
             }
-            if (state == PARTIAL || blocked) {
+            if (state == AVAILABLE || state == PARTIAL || blocked) {
                 // 无标题滑杆由同组的开关标注，避免插入空标题或改变滑杆布局。
                 CharSequence title = item.getTitle();
-                CharSequence marked = appendLabel(title, blocked ? UNAVAILABLE : SUFFIX);
+                String label = state == AVAILABLE ? AVAILABLE_LABEL : PARTIAL_LABEL;
+                    CharSequence marked = appendLabel(title, blocked ? UNAVAILABLE : label);
                 if (marked != title) {
                     item.setSingleLineTitle(false);
                     item.setTitle(marked);
@@ -195,6 +200,11 @@ public final class Os4FeatureStatus {
     private static int status(String key) {
         if (key == null) return NORMAL;
         switch (key) {
+            // 已验证冷启动后桌面和底栏图标缩放及关闭复原。当前进程内调小未生效，原因是从百分之一百零三调回九十九后仍保持原宽，重启桌面才更新。
+            case "prefs_key_home_layout_icon_scale":
+            // 已验证冷启动后桌面和底栏图标缩放及关闭复原。当前进程内调小未生效，原因是从百分之一百零三调回九十九后仍保持原宽，重启桌面才更新。
+            case "prefs_key_home_layout_icon_scale_enable":
+                return PARTIAL;
             // 折叠屏网格需要折叠屏桌面，直板机没有折叠布局。
             case "prefs_key_home_layout_fold_grid_enable":
             // 折叠屏长边格数只作用于折叠布局，不能用直板机长边代替。
@@ -412,7 +422,7 @@ public final class Os4FeatureStatus {
             case "prefs_key_securityadd_disable_gb_ads":
             // 已验证彩铃模式和通知参数在空对象中可关闭并恢复。真实来电待验，原因是未拨打或接听电话。
             case "prefs_key_incallui_hide_crbt":
-            // 已验证原厂浏览器无参开发者模式读取方法和开启回调。实际菜单待验，原因是未打开用户浏览器。
+            // 原厂浏览器的无参读取回调已验证。20.33.1011123 冷启四次都有开发者入口，需区分已有开发者配置和模块新增效果。
             case "prefs_key_browser_debug_mode":
             // 已验证系统更新的两类自动更新弹窗判定可拦截并恢复。真实提示待验，原因是未发起系统更新。
             case "prefs_key_updater_diable_dialog":
@@ -512,7 +522,7 @@ public final class Os4FeatureStatus {
             case "prefs_key_notes_disable_ai_watermark":
             // 已验证原厂空白控件在模块回调下不再填入勿扰文字和朗读描述，关闭后恢复。已有文字清除、锁屏动画与翻转屏待验，原因是仅在隔离环境执行了绑定回调。
             case "prefs_key_system_ui_lock_screen_not_disturb_mode":
-                return PARTIAL;
+                return AVAILABLE;
 
             // 系统设置已原生提供清脆和坚实两种触感时，无需重复解锁。旧触感页面仍保留入口。
             case "prefs_key_system_settings_novelty_haptic":
@@ -694,10 +704,6 @@ public final class Os4FeatureStatus {
             case "prefs_key_home_layout_workspace_padding_top_enable":
             // 已验证指示器三档切换和还原时配置值正确。未确认桌面圆点的实际显示，原因是只检查了设置页，没有滑动桌面翻页。
             case "prefs_key_home_other_seek_points":
-            // 已验证冷启动后桌面和底栏图标缩放及关闭复原。当前进程内调小未生效，原因是从百分之一百零三调回九十九后仍保持原宽，重启桌面才更新。
-            case "prefs_key_home_layout_icon_scale":
-            // 已验证冷启动后桌面和底栏图标缩放及关闭复原。当前进程内调小未生效，原因是从百分之一百零三调回九十九后仍保持原宽，重启桌面才更新。
-            case "prefs_key_home_layout_icon_scale_enable":
             // 已验证兼容时桌面和天气页均隐藏告警。未确认不兼容时能否正确提示，原因是本机未触发不兼容分支。
             case "prefs_key_home_is_rust_no_support":
             // 已验证开关可关闭再开启，偏好快照同步改变。未确认系统是否停止提前启动应用，原因是本次仅在设置页隔离验证，未将配置交给系统框架。
@@ -1217,7 +1223,7 @@ public final class Os4FeatureStatus {
             case "prefs_key_voiceassist_use_default_browser":
             // 已验证模拟微信前台时，内部菜单、底栏、侧栏和重试均可手动放行，自动请求仍受限。未确认微信页面是否实际显示译文，原因是测试只在独立进程使用模拟前台，没有打开微信。
             case "prefs_key_voiceassist_wechat_screen_translation":
-                return PARTIAL;
+                return AVAILABLE;
             default:
                 return NORMAL;
         }

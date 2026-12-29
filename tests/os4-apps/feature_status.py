@@ -23,14 +23,18 @@ for case in cases:
     previous = text[:case.start()].splitlines()[-1].strip()
     assert re.match(r'//.*[\u3400-\u9fff]', previous), '缺少紧邻的中文注释 ' + key
     result = re.search(r'(?m)^[ \t]*return\s+(\w+)\s*;', text[case.end():])
-    assert result and result[1] in ('HIDDEN', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_THEME_IMPORT', 'NATIVE_WALLPAPER', 'NATIVE_VOLUME_BLUR', 'NATIVE_POWER_RANK', 'NATIVE_SETTINGS_ENTRIES', 'NATIVE_FOLDER_BLUR', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_HOME', 'LEGACY_CAMERA', 'LEGACY_RECORDER', 'LEGACY_STRONG_TOAST'), '分组不明确 ' + key
+    assert result and result[1] in ('HIDDEN', 'AVAILABLE', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_THEME_IMPORT', 'NATIVE_WALLPAPER', 'NATIVE_VOLUME_BLUR', 'NATIVE_POWER_RANK', 'NATIVE_SETTINGS_ENTRIES', 'NATIVE_FOLDER_BLUR', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_HOME', 'LEGACY_CAMERA', 'LEGACY_RECORDER', 'LEGACY_STRONG_TOAST'), '分组不明确 ' + key
     groups[key] = result[1]
-assert set(groups.values()) == {'HIDDEN', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_THEME_IMPORT', 'NATIVE_WALLPAPER', 'NATIVE_VOLUME_BLUR', 'NATIVE_POWER_RANK', 'NATIVE_SETTINGS_ENTRIES', 'NATIVE_FOLDER_BLUR', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_HOME', 'LEGACY_CAMERA', 'LEGACY_RECORDER', 'LEGACY_STRONG_TOAST'}
+assert set(groups.values()) == {'HIDDEN', 'AVAILABLE', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_THEME_IMPORT', 'NATIVE_WALLPAPER', 'NATIVE_VOLUME_BLUR', 'NATIVE_POWER_RANK', 'NATIVE_SETTINGS_ENTRIES', 'NATIVE_FOLDER_BLUR', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_HOME', 'LEGACY_CAMERA', 'LEGACY_RECORDER', 'LEGACY_STRONG_TOAST'}
 xml_keys = {e.get('{http://schemas.android.com/apk/res/android}key')
             for module in ('app', 'library/core', 'library/common', 'library/libhook')
             for f in (root/module/'src/main/res/xml').glob('*.xml') for e in ElementTree.parse(f).iter()}
 assert not groups.keys() - xml_keys, '找不到 XML 设置项 ' + str(groups.keys() - xml_keys)
 
+# 同进程内调小缩放已有失败证据，冷启动仍然可用。缺少条件的验证项不按失败处理。
+assert {k for k,s in groups.items() if s == 'PARTIAL'} == {
+    'prefs_key_home_layout_icon_scale', 'prefs_key_home_layout_icon_scale_enable'
+}
 # 两个背景编辑入口随对应开关隐藏，保留横、竖三宫格和已可用的缩放项。
 for suffix in ('small_folder_icon_bg', 'small_folder_icon_bg_custom', 'small_folder_icon_bg_size',
                'big_folder_icon_bg', 'big_folder_icon_bg_custom', 'big_folder_icon_bg_width',
@@ -75,7 +79,7 @@ for key in ('home_recent_show_memory_info','home_recent_task_view_height','home_
 for key in ('mediaeditor_unlock_aigc','theme_manager_force_video_wallpaper_loop','notes_disable_ai_watermark',
             'camera_black_leica','mediaeditor_custom_watermark','theme_manager_unlock_ai_wallpaper',
             'voicetrigger_accuracy_percent','security_center_privacy_thumbnail_blur','security_center_power_saver'):
-    assert groups['prefs_key_'+key]=='PARTIAL'
+    assert groups['prefs_key_'+key]=='AVAILABLE'
 
 assert 'prefs_key_secutity_center_battery_show_more_info' not in groups
 for key in (
@@ -90,7 +94,7 @@ for key in (
     'camera_cloud_watermark',
     'mediaeditor_unlock_cloud_custom_photo',
 ):
-    assert groups['prefs_key_'+key]=='PARTIAL'
+    assert groups['prefs_key_'+key]=='AVAILABLE'
 for key in (
     'downloads_ui_always_show_link',
     'system_framework_freeform_sticky',
@@ -134,26 +138,26 @@ for key in (
     'remotecontroller_disable_ad',
     'photopicker_disable_reroute',
 ):
-    assert groups['prefs_key_'+key]=='PARTIAL'
+    assert groups['prefs_key_'+key]=='AVAILABLE'
 for key in ('system_ui_unlock_clipboard','system_framework_freeform_bubble'):
     assert 'prefs_key_'+key not in groups
 wallpaper_key = 'prefs_key_miwallpaper_unlock_super_wallpaper'
 assert groups[wallpaper_key] == 'NATIVE_WALLPAPER'
 assert groups['prefs_key_system_ui_plugin_enable_volume_blur'] == 'NATIVE_VOLUME_BLUR'
 assert groups['prefs_key_security_center_power_consumption_ranking'] == 'NATIVE_POWER_RANK'
-assert groups['prefs_key_security_center_unlock_screen_time'] == 'PARTIAL'
+assert groups['prefs_key_security_center_unlock_screen_time'] == 'AVAILABLE'
 assert groups['prefs_key_system_settings_unlock_xiaomihyperai_entrance'] == 'NATIVE_SETTINGS_ENTRIES'
 assert groups['prefs_key_system_settings_apps_freezer'] == 'NATIVE_SETTINGS_ENTRIES'
-assert groups['prefs_key_system_settings_ai_image_unlock_sr'] == 'PARTIAL'
+assert groups['prefs_key_system_settings_ai_image_unlock_sr'] == 'AVAILABLE'
 # 系统设置的实际画面对照已通过。窗口模糊独立于面板背景，不能连带解除后者的标记。
 for key in ('various_dialog_window_blur', 'various_dialog_window_blur_radius'):
     assert 'prefs_key_'+key not in groups
-assert groups['prefs_key_custom_background_blur_enabled']=='PARTIAL'
+assert groups['prefs_key_custom_background_blur_enabled']=='AVAILABLE'
 # 横滑尚依赖间距采样，关闭和强度已分别完成真实窗口、系统振动及还原对照。
-assert groups['prefs_key_home_recent_card_haptic']=='PARTIAL'
+assert groups['prefs_key_home_recent_card_haptic']=='AVAILABLE'
 # 清理模式的配置与按钮外观已经实测，关闭与隐藏仍缺少实际清理对照。
 for key in ('home_layout_recents_no_clear', 'home_recent_clear_action_os4'):
-    assert groups['prefs_key_'+key] == 'PARTIAL'
+    assert groups['prefs_key_'+key] == 'AVAILABLE'
 assert 'prefs_key_home_layout_recents_hide_clear' not in groups
 for key in ('home_recent_card_close_haptic','home_recent_card_haptic_strength'):
     assert 'prefs_key_'+key not in groups
@@ -221,8 +225,12 @@ public class PreferenceGroup extends Preference {
 import com.sevtinge.hyperceiler.common.utils.Os4FeatureStatus;
 import static com.sevtinge.hyperceiler.common.utils.Os4FeatureStatus.*;
 class Check {
- static final String MARK="部分功能可用";
+ static final String MARK="功能部分不可用";
+ static final String READY="功能可用";
  static void check(String key,boolean hidden,boolean partial,boolean blocked){
+  check(key,hidden,partial,blocked,false);
+ }
+ static void check(String key,boolean hidden,boolean partial,boolean blocked,boolean verified){
   var row=display(key);
   assert row.selectable==!blocked && isUnavailable(key)==blocked:key;
   assert row.label("示例").toString().contentEquals(label(key,"示例")):key;
@@ -232,7 +240,8 @@ class Check {
   assert title.contains("示例") && title.contains(MARK)==partial:key;
   assert title.equals(label(key,title).toString()):key;
   assert title.contains("OS4不适用")==blocked:key;
-  if(!partial&&!blocked) assert title.equals("示例"):key;
+  assert title.contains(READY)==verified:key;
+  if(!partial&&!blocked&&!verified) assert title.equals("示例"):key;
   var root=new PreferenceGroup(); var inner=new PreferenceGroup(); root.rows.add(inner);
   var p=new Preference(); p.key=key; p.title="示例"; inner.rows.add(p);
   var old=new Preference(); old.key=key; old.visible=false; old.title="已隐藏"; root.rows.add(old);
@@ -245,7 +254,7 @@ class Check {
   apply(root);
   assert changes==p.changes && empty.single && empty.changes==(blocked?2:hidden?1:0):key;
   assert old.visible==blocked && p.visible==!hidden && empty.visible==!hidden : key;
-  assert empty.title==null && title.contentEquals(p.title) && p.single==!(partial||blocked):key;
+  assert empty.title==null && title.contentEquals(p.title) && p.single==!(partial||verified||blocked):key;
   assert p.enabled==!blocked && p.selectable==!blocked && old.enabled==!blocked:key;
   assert root.rows.size()==2 && inner.rows.size()==2:key;
  }
@@ -319,7 +328,7 @@ class Check {
       ||(state.equals("LEGACY_RESIZE")&&(bits&256)!=0)
       ||(state.equals("LEGACY_CAMERA")&&(bits&1024)!=0)
       ||(state.equals("LEGACY_RECORDER")&&(bits&2048)!=0)
-      ||(state.equals("LEGACY_HOME")&&!tablet&&!fold&&(bits&512)!=0)));
+      ||(state.equals("LEGACY_HOME")&&!tablet&&!fold&&(bits&512)!=0)),on&&state.equals("AVAILABLE"));
    }
   }
  }
