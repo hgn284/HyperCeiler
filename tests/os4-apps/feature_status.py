@@ -13,18 +13,30 @@ common = root/'library/common/src/main'/package/'common/utils'
 source = common/'Os4FeatureStatus.java'
 text = source.read_text('utf-8')
 
-# 直接读取分组，不依赖外部台账。每个分支都要有单独的中文说明。
-cases = list(re.finditer(r'(?m)^[ \t]*case\s+"([^"]+)"\s*:', text))
-assert cases and len(cases) == len(re.findall(r'(?m)^[ \t]*case\b', text)), '存在无法识别的设置分支'
+# 可用项共用一条结论。失败、设备限制和系统原生项仍要逐键说明原因。
 groups = {}
-for case in cases:
-    key = case[1]
-    assert key not in groups, '重复的设置键 ' + key
-    previous = text[:case.start()].splitlines()[-1].strip()
-    assert re.match(r'//.*[\u3400-\u9fff]', previous), '缺少紧邻的中文注释 ' + key
-    result = re.search(r'(?m)^[ \t]*return\s+(\w+)\s*;', text[case.end():])
-    assert result and result[1] in ('HIDDEN', 'AVAILABLE', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_THEME_IMPORT', 'NATIVE_WALLPAPER', 'NATIVE_VOLUME_BLUR', 'NATIVE_POWER_RANK', 'NATIVE_SETTINGS_ENTRIES', 'NATIVE_FOLDER_BLUR', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_HOME', 'LEGACY_CAMERA', 'LEGACY_RECORDER', 'LEGACY_STRONG_TOAST'), '分组不明确 ' + key
-    groups[key] = result[1]
+pending = []
+previous = ''
+for line in text.splitlines():
+    current = line.strip()
+    if current.startswith('case '):
+        match = re.fullmatch(r'case\s+"([^"]+)"\s*:', current)
+        assert match, '无法识别的设置分支 ' + current
+        pending.append((match[1], previous))
+    elif pending and current.startswith('return '):
+        result = re.fullmatch(r'return\s+(\w+)\s*;', current)
+        assert result, '分组不明确 ' + current
+        for index, (key, note) in enumerate(pending):
+            assert key not in groups, '重复的设置键 ' + key
+            if result[1] == 'AVAILABLE':
+                expected = '// 测试通过' if index == 0 else 'case "' + pending[index - 1][0] + '":'
+                assert note == expected, '通过项应按组标注 ' + key
+            else:
+                assert re.match(r'//.*[\u3400-\u9fff]', note) and note != '// 测试通过', '缺少中文原因 ' + key
+            groups[key] = result[1]
+        pending.clear()
+    previous = current
+assert not pending and len(groups) == len(re.findall(r'(?m)^[ \t]*case\b', text)), '存在未归类的设置键'
 assert set(groups.values()) == {'HIDDEN', 'AVAILABLE', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_THEME_IMPORT', 'NATIVE_WALLPAPER', 'NATIVE_VOLUME_BLUR', 'NATIVE_POWER_RANK', 'NATIVE_SETTINGS_ENTRIES', 'NATIVE_FOLDER_BLUR', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_HOME', 'LEGACY_CAMERA', 'LEGACY_RECORDER', 'LEGACY_STRONG_TOAST'}
 xml_keys = {e.get('{http://schemas.android.com/apk/res/android}key')
             for module in ('app', 'library/core', 'library/common', 'library/libhook')
