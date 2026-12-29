@@ -20,8 +20,9 @@ package com.sevtinge.hyperceiler.hooker.home;
 
 import static com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.Miui.isPad;
 
-import androidx.preference.SwitchPreference;
+import androidx.preference.Preference;
 
+import com.sevtinge.hyperceiler.common.utils.Os4FeatureStatus;
 import com.sevtinge.hyperceiler.core.R;
 import com.sevtinge.hyperceiler.dashboard.DashboardFragment;
 
@@ -29,14 +30,8 @@ import fan.preference.DropDownPreference;
 import fan.preference.SeekBarPreferenceCompat;
 
 public class HomeFolderSettings extends DashboardFragment {
-
-    DropDownPreference mFolderShade;
-    SeekBarPreferenceCompat mFolderShadeLevel;
-
-    SwitchPreference mUnlockFolderBlurSupport;
-    SwitchPreference mSmallFolderIconBackgroundCustom1;
-    SwitchPreference mSmallFolderIconBackgroundCustom2;
-    SwitchPreference mSmallFolderIconBackgroundCustom3;
+    private static final String SHADE = "prefs_key_home_folder_shade";
+    private static final String BIG_BACKGROUND = "prefs_key_home_big_folder_icon_bg";
 
     @Override
     public int getPreferenceScreenResId() {
@@ -45,30 +40,35 @@ public class HomeFolderSettings extends DashboardFragment {
 
     @Override
     public void initPrefs() {
-        mFolderShade = findPreference("prefs_key_home_folder_shade");
-        mFolderShadeLevel = findPreference("prefs_key_home_folder_shade_level");
-        mUnlockFolderBlurSupport = findPreference("prefs_key_home_folder_unlock_blur_supported");
-
         if (isPad()) {
-            mSmallFolderIconBackgroundCustom1 = findPreference("prefs_key_home_big_folder_icon_bg_2x1");
-            mSmallFolderIconBackgroundCustom2 = findPreference("prefs_key_home_big_folder_icon_bg_1x2");
-            mSmallFolderIconBackgroundCustom3 = findPreference("prefs_key_home_big_folder_icon_bg");
-
-            mSmallFolderIconBackgroundCustom1.setTitle(R.string.home_big_folder_icon_bg_2x1_n);
-            mSmallFolderIconBackgroundCustom2.setTitle(R.string.home_big_folder_icon_bg_1x2_n);
-            mSmallFolderIconBackgroundCustom3.setTitle(R.string.home_big_folder_icon_bg_n);
+            setTabletTitle("prefs_key_home_big_folder_icon_bg_2x1", R.string.home_big_folder_icon_bg_2x1_n);
+            setTabletTitle("prefs_key_home_big_folder_icon_bg_1x2", R.string.home_big_folder_icon_bg_1x2_n);
+            if (!Os4FeatureStatus.isHidden(BIG_BACKGROUND)) {
+                setTabletTitle(BIG_BACKGROUND, R.string.home_big_folder_icon_bg_n);
+            }
         }
-        setFolderShadeLevelEnable(Integer.parseInt(getSharedPreferences().getString("prefs_key_home_folder_shade", "0")));
 
-        mFolderShade.setOnPreferenceChangeListener((preference, o) -> {
-            setFolderShadeLevelEnable(Integer.parseInt((String) o));
+        // 颜色覆盖不可用时不读取旧配置，也不注册联动监听。保留原值供其他版本使用。
+        if (Os4FeatureStatus.isHidden(SHADE)) return;
+        DropDownPreference shade = findPreference(SHADE);
+        SeekBarPreferenceCompat level = findPreference("prefs_key_home_folder_shade_level");
+        if (shade == null || level == null) return;
+        updateShadeLevel(level, getSharedPreferences().getString(SHADE, "0"));
+        shade.setOnPreferenceChangeListener((preference, value) -> {
+            updateShadeLevel(level, value);
             return true;
         });
     }
 
-    private void setFolderShadeLevelEnable(int i) {
-        boolean isEnable = i != 0;
-        mFolderShadeLevel.setVisible(isEnable);
-        mFolderShadeLevel.setEnabled(isEnable);
+    private void setTabletTitle(String key, int title) {
+        Preference item = findPreference(key);
+        if (item != null) item.setTitle(title);
+    }
+
+    private static void updateShadeLevel(SeekBarPreferenceCompat level, Object value) {
+        // 仅纯色与渐变使用强度值，旧备份中的未知选项按默认状态显示。
+        boolean enabled = "1".equals(value) || "2".equals(value);
+        level.setVisible(enabled);
+        level.setEnabled(enabled);
     }
 }

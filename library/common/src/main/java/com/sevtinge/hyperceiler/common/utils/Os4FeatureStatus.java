@@ -506,6 +506,24 @@ public final class Os4FeatureStatus {
                 return NATIVE_HAPTIC;
 
             // 已确认适配失败，隐藏对应入口。
+            // 四代桌面未注册小文件夹旧背景视图。关闭、开启和恢复后，实机图标背景十帧一致。
+            case "prefs_key_home_small_folder_icon_bg":
+            // 这是小文件夹图标背景的编辑入口，随父项隐藏，保留旧版背景参数。
+            case "prefs_key_home_small_folder_icon_bg_custom":
+            // 四代未使用旧视图的尺寸参数。小文件夹背景设为 36、84、56 dp，实机区域均未变化。
+            case "prefs_key_home_small_folder_icon_bg_size":
+            // 四代未注册九宫格旧背景视图。开关和还原后，图标之间四条空隙的八帧像素均相同。
+            case "prefs_key_home_big_folder_icon_bg":
+            // 这是九宫格背景编辑入口，只跟随九宫格父项隐藏，不影响横、竖三宫格。
+            case "prefs_key_home_big_folder_icon_bg_custom":
+            // 九宫格宽度从 94 调到 190 dp，横向背景不变。四代未读取旧视图宽度。
+            case "prefs_key_home_big_folder_icon_bg_width":
+            // 九宫格高度从 190 调到 94 dp，纵向背景不变。四代未读取旧视图高度。
+            case "prefs_key_home_big_folder_icon_bg_height":
+            // 四代没有旧文件夹背景视图。打开同一文件夹，纯色、渐变和冷启动还原后两侧与底部均相同。
+            case "prefs_key_home_folder_shade":
+            // 纯色强度从 15% 切到 90% 后两侧及底部未变化，四代没有应用颜色覆盖的强度参数。
+            case "prefs_key_home_folder_shade_level":
             // 调低返回手势区域后，两侧中上方仍触发返回，触控边界未随高度变化。
             case "prefs_key_home_navigation_back_area_height":
             // 放大返回手势区域后，左右两边的返回触发边界均未随倍率扩大。

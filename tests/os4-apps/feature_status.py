@@ -31,6 +31,21 @@ xml_keys = {e.get('{http://schemas.android.com/apk/res/android}key')
             for f in (root/module/'src/main/res/xml').glob('*.xml') for e in ElementTree.parse(f).iter()}
 assert not groups.keys() - xml_keys, '找不到 XML 设置项 ' + str(groups.keys() - xml_keys)
 
+# 两个背景编辑入口随对应开关隐藏，保留横、竖三宫格和已可用的缩放项。
+for suffix in ('small_folder_icon_bg', 'small_folder_icon_bg_custom', 'small_folder_icon_bg_size',
+               'big_folder_icon_bg', 'big_folder_icon_bg_custom', 'big_folder_icon_bg_width',
+               'big_folder_icon_bg_height', 'folder_shade', 'folder_shade_level'):
+    assert groups['prefs_key_home_'+suffix] == 'HIDDEN'
+for suffix in ('big_folder_icon_bg_1x2', 'big_folder_icon_bg_2x1', 'layout_small_folder_scale',
+               'layout_big_folder_scale', 'folder_columns'):
+    assert groups.get('prefs_key_home_'+suffix) != 'HIDDEN'
+folder = ElementTree.parse(root/'library/core/src/main/res/xml/home_folder.xml')
+android = '{http://schemas.android.com/apk/res/android}'
+for size in ('small', 'big'):
+    parent = 'prefs_key_home_'+size+'_folder_icon_bg'
+    assert any(x.get(android+'key') == parent+'_custom' and x.get(android+'dependency') == parent
+               for x in folder.iter())
+
 # 核对搜索保留原文、过滤旧索引并在显示时标注。重建页面后必须再次应用状态。
 search = root/'app/src/main'/package/'search'
 helper = (search/'SearchHelper.java').read_text('utf-8')
