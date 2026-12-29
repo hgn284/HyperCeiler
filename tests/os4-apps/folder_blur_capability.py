@@ -6,7 +6,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 source = (root / 'app/src/main/java/com/sevtinge/hyperceiler/Os4AppCapabilities.java').read_text('utf8')
-assert 'case LEGACY_HOME, NATIVE_FOLDER_BLUR, NATIVE_HOME_NO_WORD -> homeCapability(pm, state);' in source
+assert 'case LEGACY_HOME, NATIVE_HOME_BLUR, NATIVE_HOME_NO_WORD, HIDDEN_NATIVE_HOME -> homeCapability(pm, state);' in source
 
 
 def method(signature):
@@ -24,8 +24,8 @@ expiry = next(line for line in source.splitlines() if 'private final long[] expi
 # 仅读取生产方法。替身记录每个查询次数，避免把系统属性或设置读取失败当作开启。
 test = '''import java.util.function.Consumer;
 class Check {
-    static final int GALLERY_NATIVE=6, LEGACY_HOME=15, NATIVE_FOLDER_BLUR=22,
-        NATIVE_HOME_NO_WORD=23, CAPABILITY_LIMIT=NATIVE_HOME_NO_WORD+1;
+    static final int GALLERY_NATIVE=6, LEGACY_HOME=15, NATIVE_HOME_BLUR=22,
+        NATIVE_HOME_NO_WORD=23, HIDDEN_NATIVE_HOME=24, CAPABILITY_LIMIT=HIDDEN_NATIVE_HOME+1;
     static class SystemClock {
         static long now=1;
         static long elapsedRealtime() { return now; }
@@ -122,7 +122,7 @@ class Check {
     Check getContentResolver() { return this; }
     int available;
     boolean query(int state) throws ReflectiveOperationException, PackageManager.NameNotFoundException {
-        assert state==NATIVE_FOLDER_BLUR || state==LEGACY_HOME || state==NATIVE_HOME_NO_WORD;
+        assert state==NATIVE_HOME_BLUR || state==LEGACY_HOME || state==NATIVE_HOME_NO_WORD || state==HIDDEN_NATIVE_HOME;
         return homeCapability(pm,state);
     }
 ''' + expiry + '\n' + methods + '''
@@ -136,7 +136,7 @@ class Check {
         setup.accept(instance.pm);
         cases++;
         assert !instance.test(CAPABILITY_LIMIT) && instance.pm.queries==0;
-        for (int i=0;i<100;i++) assert instance.test(NATIVE_FOLDER_BLUR)==blur : cases;
+        for (int i=0;i<100;i++) assert instance.test(NATIVE_HOME_BLUR)==blur : cases;
         assert instance.pm.queries==1 && File.reads<=1 && PropUtils.reads<=1 && Settings.Secure.reads<=1;
         if (blur) assert File.reads==1 && PropUtils.reads==1 && Settings.Secure.reads==1;
         if (instance.pm.version!=801030343L || !legacy) assert File.reads==0;
@@ -144,7 +144,7 @@ class Check {
         int reads=File.reads+PropUtils.reads+Settings.Secure.reads;
         for (int i=0;i<100;i++) assert instance.test(LEGACY_HOME)==legacy : cases;
         assert instance.pm.queries==2 && reads==File.reads+PropUtils.reads+Settings.Secure.reads;
-        assert instance.test(NATIVE_FOLDER_BLUR)==blur;
+        assert instance.test(NATIVE_HOME_BLUR)==blur;
         return instance;
     }
     static Check verifyNoWord(boolean expected, int pages, Consumer<PackageManager> setup) {
@@ -185,8 +185,38 @@ class Check {
         assert PropUtils.reads==0 && Settings.Secure.reads==0;
         System.out.println("原厂无字模式能力与十秒缓存测试通过，百次查询仅读一次设置页，不读取开关。");
     }
+    static void homeFailureCases() {
+        Check instance=new Check();
+        instance.pm.pageDenied=true;
+        PropUtils.denied=Settings.Secure.denied=true;
+        File.reads=PropUtils.reads=Settings.Secure.reads=0;
+        for (int i=0;i<100;i++) assert instance.test(HIDDEN_NATIVE_HOME);
+        assert instance.pm.queries==1 && File.reads==1 && instance.pm.pages==0;
+        assert PropUtils.reads==0 && Settings.Secure.reads==0;
+        assert !instance.test(NATIVE_HOME_NO_WORD) && !instance.test(NATIVE_HOME_BLUR);
+        assert instance.test(LEGACY_HOME);
+        instance.pm.versionName="其他渠道";
+        SystemClock.now+=9999;
+        assert instance.test(HIDDEN_NATIVE_HOME) && instance.pm.queries==4;
+        SystemClock.now++;
+        assert !instance.test(HIDDEN_NATIVE_HOME) && instance.pm.queries==5;
+        instance.pm.versionName="RELEASE-8.01.03.343-261102-12071722-R";
+        SystemClock.now+=10000;
+        assert instance.test(HIDDEN_NATIVE_HOME) && instance.pm.queries==6;
+        for (Consumer<PackageManager> setup:java.util.List.<Consumer<PackageManager>>of(
+                p->p.version=801027719L, p->p.version++, p->p.versionName=null, p->p.denied=true,
+                p->p.applicationInfo.sourceDir="other.apk", p->p.applicationInfo.sourceDir="denied.apk",
+                p->p.applicationInfo.flags|=ApplicationInfo.FLAG_HAS_CODE, p->p.applicationInfo.metaData=null,
+                p->p.applicationInfo.splitSourceDirs=new String[]{"分包"}, p->p.applicationInfo.enabled=false)) {
+            Check other=new Check();
+            setup.accept(other.pm);
+            assert !other.test(HIDDEN_NATIVE_HOME);
+        }
+        System.out.println("桌面失败项的版本限定、十秒缓存与异常回退测试通过。");
+    }
     public static void main(String[] args) {
         noWordCases();
+        homeFailureCases();
         verify(true,true,p->p.applicationInfo.flags=ApplicationInfo.FLAG_UPDATED_SYSTEM_APP);
         verify(true,true,p->p.applicationInfo.splitSourceDirs=new String[0]);
         verify(false,true,p->p.version=801027719L);
@@ -218,14 +248,14 @@ class Check {
         Check instance=verify(true,true,p->{});
         Settings.Secure.enabled=0;
         SystemClock.now+=9999;
-        assert instance.test(NATIVE_FOLDER_BLUR) && Settings.Secure.reads==1;
+        assert instance.test(NATIVE_HOME_BLUR) && Settings.Secure.reads==1;
         SystemClock.now++;
-        assert !instance.test(NATIVE_FOLDER_BLUR) && Settings.Secure.reads==2;
+        assert !instance.test(NATIVE_HOME_BLUR) && Settings.Secure.reads==2;
         Settings.Secure.enabled=1;
         SystemClock.now+=9999;
-        assert !instance.test(NATIVE_FOLDER_BLUR) && Settings.Secure.reads==2;
+        assert !instance.test(NATIVE_HOME_BLUR) && Settings.Secure.reads==2;
         SystemClock.now++;
-        assert instance.test(NATIVE_FOLDER_BLUR) && Settings.Secure.reads==3;
+        assert instance.test(NATIVE_HOME_BLUR) && Settings.Secure.reads==3;
         assert instance.pm.queries==4 && File.reads==3 && PropUtils.reads==3;
         System.out.println("文件夹模糊与旧桌面判断 " + cases + " 组通过。每项百次调用至多查包一次，十秒后重新核对开关。");
     }

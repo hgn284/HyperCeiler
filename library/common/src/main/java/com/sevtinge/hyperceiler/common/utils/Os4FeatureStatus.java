@@ -41,9 +41,10 @@ public final class Os4FeatureStatus {
     public static final int NATIVE_VOLUME_BLUR = 19;
     public static final int NATIVE_POWER_RANK = 20;
     public static final int NATIVE_SETTINGS_ENTRIES = 21;
-    public static final int NATIVE_FOLDER_BLUR = 22;
+    public static final int NATIVE_HOME_BLUR = 22;
     public static final int NATIVE_HOME_NO_WORD = 23;
-    public static final int CAPABILITY_LIMIT = NATIVE_HOME_NO_WORD + 1;
+    public static final int HIDDEN_NATIVE_HOME = 24;
+    public static final int CAPABILITY_LIMIT = HIDDEN_NATIVE_HOME + 1;
     private static final int LEGACY_STRONG_TOAST = CAPABILITY_LIMIT;
     private static final int HIDDEN_PHONE = LEGACY_STRONG_TOAST + 1;
     private static final String UNAVAILABLE = "（OS4不适用）";
@@ -79,7 +80,7 @@ public final class Os4FeatureStatus {
         if (state == NATIVE_HAPTIC) return nativeHaptic.getAsBoolean();
         if (state == NATIVE_WALLPAPER || state == NATIVE_VOLUME_BLUR) return capabilities.test(state);
         if (state == NATIVE_POWER_RANK || state == NATIVE_SETTINGS_ENTRIES
-            || state == NATIVE_FOLDER_BLUR || state == NATIVE_HOME_NO_WORD) {
+            || state == NATIVE_HOME_BLUR || state == NATIVE_HOME_NO_WORD || state == HIDDEN_NATIVE_HOME) {
             return !tablet.getAsBoolean() && !foldable.getAsBoolean() && capabilities.test(state);
         }
         if (state < NATIVE_DOUBLE_PRESS || state > NATIVE_THEME_IMPORT) return false;
@@ -212,6 +213,8 @@ public final class Os4FeatureStatus {
             case "prefs_key_home_layout_icon_scale_enable":
             // 仅滑动模式初始隐藏，滑动时能显示，但翻页结束后未恢复隐藏，静置十六秒仍有圆点。
             case "prefs_key_home_other_seek_points":
+            // 重载桌面后四项和六项切换正常。同进程收到新值后，首次开启仍显示四项，随后关闭并两次长按仍显示六项，菜单数量未及时刷新。
+            case "prefs_key_home_other_shortcut_remove_restrictions":
                 return PARTIAL;
             // 折叠屏网格需要折叠屏桌面，直板机没有折叠布局。
             case "prefs_key_home_layout_fold_grid_enable":
@@ -312,7 +315,9 @@ public final class Os4FeatureStatus {
                 return NATIVE_WALLPAPER;
             // 原厂桌面关闭模块后仍在打开文件夹时模糊背景、关闭后还原。仅在对应桌面和系统模糊均可用时隐藏。
             case "prefs_key_home_folder_blur":
-                return NATIVE_FOLDER_BLUR;
+            // 关闭本项时原厂长按菜单已模糊周围的图标，收起后恢复。与文件夹共用同一套桌面和系统模糊判断。
+            case "prefs_key_home_other_shortcut_background_blur":
+                return NATIVE_HOME_BLUR;
 
             // 原厂桌面设置的“无字模式”可选“全部无字”，保留旧配置供其他桌面使用。
             case "prefs_key_home_drawer_font_hidden":
@@ -503,6 +508,20 @@ public final class Os4FeatureStatus {
             case "prefs_key_home_title_title_marquee":
                 return HIDDEN_PHONE;
 
+            // 桌面启动动画的两层遮罩参数固定为非零后，总开关未改变原厂模糊和暗度。
+            case "prefs_key_home_title_app_blur_enable":
+            // 首层半径在 0 和 30 之间切换后，原厂模糊仍达到 120，图标清晰度未随设置变化。
+            case "prefs_key_home_title_app_blur_radius":
+            // 首层暗度由 0 改为 100 后，原厂暗度仍达到 1.0，同一进度的图标没有按设置变暗。
+            case "prefs_key_home_title_app_dim_alpha":
+            // 智能助理滑入后，将负一屏模糊半径从 0 调到 150 再归零，两侧背景的清晰度没有相应变化。
+            case "prefs_key_home_title_minus_blur_radius":
+            // 智能助理滑入后，将负一屏暗度从 0 调到 220 再归零，两侧背景没有按设置变暗。
+            case "prefs_key_home_title_minus_dim_alpha":
+            // 原厂长按菜单已模糊背景，但底板不透明度在 255、80、255 间切换时，四个快捷项左右内缘的颜色均未变化。
+            case "prefs_key_home_other_shortcut_background_blur_custom":
+                return HIDDEN_NATIVE_HOME;
+
             // 已确认适配失败，隐藏对应入口。
             // 已用翻页和隐藏模式定位真实指示器，开启底部边距后，圆点位置仍未变化。
             case "prefs_key_home_layout_indicator_margin_bottom_enable":
@@ -636,7 +655,6 @@ public final class Os4FeatureStatus {
             case "prefs_key_home_is_rust_no_support":
             case "prefs_key_home_other_disable_prestart":
             case "prefs_key_home_other_home_mode":
-            case "prefs_key_home_other_shortcut_remove_restrictions":
             case "prefs_key_home_title_hide_report_text":
             case "prefs_key_home_widget_allow_moved_to_minus_one_screen":
             case "home_recent_haptic_effects":

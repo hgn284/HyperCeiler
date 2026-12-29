@@ -89,7 +89,7 @@ public final class Os4AppCapabilities implements IntPredicate {
             case NATIVE_SETTINGS_ENTRIES -> nativeSettingsEntries(pm);
             case LEGACY_USB -> missingUsbChooser(pm);
             case LEGACY_RESIZE -> missingResizeClasses(pm);
-            case LEGACY_HOME, NATIVE_FOLDER_BLUR, NATIVE_HOME_NO_WORD -> homeCapability(pm, state);
+            case LEGACY_HOME, NATIVE_HOME_BLUR, NATIVE_HOME_NO_WORD, HIDDEN_NATIVE_HOME -> homeCapability(pm, state);
             case LEGACY_CAMERA, LEGACY_RECORDER -> missingMediaTarget(pm, state == LEGACY_CAMERA);
             default -> false;
         };
@@ -131,20 +131,21 @@ public final class Os4AppCapabilities implements IntPredicate {
         var home = pm.getPackageInfo("com.miui.home", PackageManager.GET_META_DATA);
         long version = home.getLongVersionCode();
         var info = home.applicationInfo;
-        // 旧类缺失和原厂功能是独立判断。仅新版单包核实过无字模式和文件夹背景模糊。
+        // 旧类缺失和原厂功能是独立判断。仅新版单包核实过无字模式、文件夹和长按菜单的背景模糊。
         if (!pureNativeHome(info)) return false;
         if (state == LEGACY_HOME) return version == 801030343L || version == 801027719L;
         if (version != 801030343L || info.sourceDir == null
             || new File(info.sourceDir).length() != 61_506_900L) return false;
 
-        if (state == NATIVE_HOME_NO_WORD) {
-            // 只核对已验证的版本和原厂设置入口，不读取用户是否开启无字模式。
+        // 仅对实测的原厂单包隐藏失败项，不依赖当前模糊、无字开关或设置页状态。
+        if (state == HIDDEN_NATIVE_HOME || state == NATIVE_HOME_NO_WORD) {
             if (!"RELEASE-8.01.03.343-261102-12071722-R".equals(home.versionName)) return false;
+            if (state == HIDDEN_NATIVE_HOME) return true;
             var page = pm.getActivityInfo(new ComponentName("com.miui.home",
                 "com.miui.home.settings.MiuiHomeSettingActivity"), 0);
             return page != null && page.enabled && page.exported;
         }
-        // 关闭模块后原厂仍会在打开文件夹时模糊背景。系统不支持、用户关闭或查询失败时保留入口。
+        // 原厂打开文件夹或长按菜单时均会模糊背景。系统不支持、用户关闭或查询失败时保留入口。
         return PropUtils.getProp("persist.sys.background_blur_supported", false)
             && Settings.Secure.getInt(app.getContentResolver(), "background_blur_enable", 0) == 1;
     }
