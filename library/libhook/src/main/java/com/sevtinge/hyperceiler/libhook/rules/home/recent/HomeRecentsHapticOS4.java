@@ -84,12 +84,36 @@ public final class HomeRecentsHapticOS4 {
             if(ids instanceof android.util.SparseBooleanArray values)for(int i=0;i<values.size();++i)
                 if(values.keyAt(i)>=0)result.put(values.keyAt(i),values.valueAt(i)?Vibrator.VIBRATION_EFFECT_SUPPORT_YES:Vibrator.VIBRATION_EFFECT_SUPPORT_NO);
         } catch(ReflectiveOperationException|RuntimeException unavailable) { }
+        // 系统常量中可能有同一效果的多个别名。一次收集、去重后查询，保留厂商专有条目。
+        var publicIds=new java.util.LinkedHashSet<Integer>();
         for(var field:VibrationEffect.class.getFields())try {
             if(field.getName().startsWith("EFFECT_")&&field.getType()==int.class) {
                 int id=field.getInt(null);
-                if(id>=0)result.put(id,device.areEffectsSupported(id)[0]);
+                if(id>=0)publicIds.add(id);
             }
         } catch(ReflectiveOperationException|RuntimeException ignored) { }
+        if(!publicIds.isEmpty())mergePublicEffects(device,publicIds,result);
         return new EffectInventory(result,complete);
+    }
+
+    private static void mergePublicEffects(Vibrator device,java.util.Set<Integer> publicIds,
+                                           java.util.Map<Integer,Integer> result) {
+        int[] ids=new int[publicIds.size()];
+        int index=0;
+        for(int id:publicIds)ids[index++]=id;
+        try {
+            int[] support=device.areEffectsSupported(ids);
+            if(support!=null&&support.length==ids.length) {
+                for(int i=0;i<ids.length;i++)result.put(ids[i],support[i]);
+                return;
+            }
+        } catch(RuntimeException ignored) {
+            // 某些设备只接受单个效果编号，继续逐项核对。
+        }
+        for(int id:ids)try {
+            result.put(id,device.areEffectsSupported(id)[0]);
+        } catch(RuntimeException ignored) {
+            // 单项查询失败时保留系统已提供的状态，不影响其他效果。
+        }
     }
 }

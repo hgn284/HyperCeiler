@@ -126,6 +126,14 @@ assert groups['prefs_key_security_center_unlock_screen_time'] == 'PARTIAL'
 assert groups['prefs_key_system_settings_unlock_xiaomihyperai_entrance'] == 'NATIVE_SETTINGS_ENTRIES'
 assert groups['prefs_key_system_settings_apps_freezer'] == 'NATIVE_SETTINGS_ENTRIES'
 assert groups['prefs_key_system_settings_ai_image_unlock_sr'] == 'PARTIAL'
+# 系统设置的实际画面对照已通过。窗口模糊独立于面板背景，不能连带解除后者的标记。
+for key in ('various_dialog_window_blur', 'various_dialog_window_blur_radius'):
+    assert 'prefs_key_'+key not in groups
+assert groups['prefs_key_custom_background_blur_enabled']=='PARTIAL'
+# 横滑尚依赖间距采样，关闭和强度已分别完成真实窗口、系统振动及还原对照。
+assert groups['prefs_key_home_recent_card_haptic']=='PARTIAL'
+for key in ('home_recent_card_close_haptic','home_recent_card_haptic_strength'):
+    assert 'prefs_key_'+key not in groups
 assert groups.get('prefs_key_system_settings_ai_image_unlock_memc') != 'NATIVE_SETTINGS_ENTRIES'
 # 首页仅在整页只含这一项时才能一并隐藏。未来增加其他功能时，必须先重新判断入口。
 wallpaper = ElementTree.parse(root/'library/core/src/main/res/xml/miwallpaper.xml')

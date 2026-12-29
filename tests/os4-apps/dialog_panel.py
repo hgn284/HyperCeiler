@@ -53,7 +53,15 @@ public class View {
     private boolean attached;
     public android.content.Context getContext(){return new android.content.Context();}
     public Object getLayoutParams(){return params;}
-    public void setLayoutParams(Object p){assert p==params;layouts++;}
+    public int direction;
+    public int getLayoutDirection(){return direction;}
+    public void setLayoutParams(Object p){
+        assert p==params;layouts++;params.direction=direction;
+        if(params.isMarginRelative()){
+            params.leftMargin=direction==0?params.getMarginStart():params.getMarginEnd();
+            params.rightMargin=direction==0?params.getMarginEnd():params.getMarginStart();
+        }
+    }
     public Drawable getBackground(){return background;}
     public void setBackground(Drawable d){background=d;updates++;}
     public boolean isAttachedToWindow(){return attached;}
@@ -65,13 +73,14 @@ public class View {
     'com.sevtinge.hyperceiler.common.log.AndroidLog': 'public class AndroidLog {public static void e(Object... args){}}',
     BASE+'utils.api.DisplayUtils': """
 public class DisplayUtils {
-    public static int dp2px(int x){return x*3;}
+    public static int calls,scale=3;
+    public static int dp2px(int x){calls++;return x*scale;}
     public static int dp2px(android.content.Context c,int x){return x*3;}
 }""",
     'com.sevtinge.hyperceiler.common.utils.PrefsBridge': """
 public class PrefsBridge {
     public static boolean blur,custom,frost;
-    public static int gravity,radius,tint,corner,amount;
+    public static int gravity,radius,tint,corner,amount,x,y;
     public static int getStringAsInt(String k,int d){return k.equals("various_dialog_gravity")?gravity:d;}
     public static boolean getBoolean(String k){return switch(k){
         case "various_dialog_window_blur" -> blur;
@@ -81,6 +90,8 @@ public class PrefsBridge {
     };}
     public static int getInt(String k,int d){return switch(k){
         case "various_dialog_window_blur_radius" -> radius;
+        case "various_dialog_margin_horizontal" -> x;
+        case "various_dialog_margin_bottom" -> y;
         case "various_dialog_bg_blur_color" -> tint;
         case "various_dialog_bg_blur_corner_radius" -> corner;
         case "various_dialog_bg_blur_blur_radius" -> amount;
@@ -128,19 +139,21 @@ STUBS[base]=STUBS[base].replace('Controller {public', 'Controller {public Object
     public static boolean missing,legacy;
     public static class Old extends Controller {public void setupDialogPanel(android.content.res.Configuration c){}}
     public static class Current extends Controller {public void setupDialogPanel(int other){} public void updateDialogPanel(){}}
-    public static IMethodHook panel;
+    public static IMethodHook panel,insets;
     public static boolean setup;
     public static java.util.List<Runnable> cleanups=new java.util.ArrayList<>();
     public static void registerHotReloadCleanup(Runnable r){cleanups.add(r);}
     public static void unload(){cleanups.forEach(Runnable::run);cleanups.clear();}
     """).replace('null : Controller.class','null : (legacy ? Old.class : Current.class)').replace(
-    'findAndHookMethod(Object... args){panels++;}',"""findAndHookMethod(Object... args){
-        panels++;assert legacy&&args[1].equals("setupDialogPanel")&&args[2]==android.content.res.Configuration.class;
-        setup=true;panel=(IMethodHook)args[3];
+    'hookMethod(java.lang.reflect.Method m,IMethodHook h){panels++;}',"""hookMethod(java.lang.reflect.Method m,IMethodHook h){
+        panels++;assert legacy&&m.getName().equals("setupDialogPanel");
+        assert m.getDeclaringClass()==Old.class&&m.getParameterCount()==1;
+        assert m.getParameterTypes()[0]==android.content.res.Configuration.class;
+        setup=true;panel=h;
     }""").replace('hookAllMethods(Object... args){panels++;}',"""hookAllMethods(Object... args){
         panels++;
         if(args[1].equals("updateDialogPanel")){setup=false;panel=(IMethodHook)args[2];}
-        else assert args[1].equals("updateParentPanelMarginByWindowInsets");
+        else {assert args[1].equals("updateParentPanelMarginByWindowInsets");insets=(IMethodHook)args[2];}
     }""")
 STUBS[BASE+'base.PanelTest']="""
 import android.graphics.drawable.Drawable;
@@ -150,13 +163,54 @@ import android.os.Handler;
 import android.view.View;
 import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
 import com.sevtinge.hyperceiler.libhook.app.Others.VariousSystemApps;
+import com.sevtinge.hyperceiler.libhook.utils.api.DisplayUtils;
 import io.github.lingqiqi5211.ezhooktool.core.java.Methods;
 import io.github.lingqiqi5211.ezhooktool.xposed.common.HookParam;
 public class PanelTest {
     static void hook(int gravity,boolean custom,boolean window){
-        BaseHook.panel=null;BaseHook.panels=0;BaseHook.constructor=null;
+        BaseHook.panel=BaseHook.insets=null;BaseHook.panels=0;BaseHook.constructor=null;
         PrefsBridge.gravity=gravity;PrefsBridge.custom=custom;PrefsBridge.blur=window;
         new VariousSystemApps().onPackageLoaded();
+    }
+    // 同一实例交替触发布局和系统边距回调。像素相同只写一次，系统重置时必须恢复。
+    static void checkLayout(){
+        for(boolean legacy:new boolean[]{false,true})
+        for(int gravity:new int[]{1,2})
+        for(int direction:new int[]{0,1}){
+            BaseHook.legacy=legacy; PrefsBridge.x=24; PrefsBridge.y=32;
+            DisplayUtils.scale=3;DisplayUtils.calls=0;
+            hook(gravity,false,false);
+            assert BaseHook.setup==legacy && BaseHook.panel!=null && BaseHook.insets!=null;
+            var controller=legacy?new BaseHook.Old():new BaseHook.Current();
+            var event=new HookParam(controller);
+            var v=new View();v.direction=direction;controller.mParentPanel=v;
+            var p=v.params;p.topMargin=37;
+            for(int i=0;i<100;i++) (i%2==0?BaseHook.panel:BaseHook.insets).after(event);
+            assert v.layouts==1 && DisplayUtils.calls==(gravity==1?100:200);
+            assert p.width==-1 && p.gravity==(gravity==1?17:81);
+            assert p.leftMargin==72 && p.rightMargin==72 && p.topMargin==37;
+            assert p.start==72 && p.end==72 && p.bottomMargin==(gravity==1?0:96);
+            // 起止边距未变时，仍要识别系统改写的绝对边距。
+            p.leftMargin=7;BaseHook.insets.after(event);
+            assert v.layouts==2 && p.leftMargin==72;
+            p.rightMargin=8;BaseHook.insets.after(event);
+            assert v.layouts==3 && p.rightMargin==72;
+            p.start=p.end=-1;BaseHook.panel.after(event);
+            assert v.layouts==4 && p.start==72 && p.end==72;
+            p.start=0;BaseHook.panel.after(event);p.end=0;BaseHook.panel.after(event);
+            assert v.layouts==6 && p.start==72 && p.end==72;
+            v.direction=1-direction;BaseHook.panel.after(event);BaseHook.insets.after(event);
+            assert v.layouts==7 && p.direction==v.direction;
+            // 横竖屏切换可能重写宽度或锚点，密度变化后不得使用旧像素。
+            p.width=99;BaseHook.panel.after(event);p.gravity=0;BaseHook.insets.after(event);
+            p.bottomMargin=99;BaseHook.insets.after(event);
+            assert v.layouts==10 && p.width==-1 && p.gravity==(gravity==1?17:81);
+            DisplayUtils.scale=4;BaseHook.panel.after(event);BaseHook.insets.after(event);
+            assert v.layouts==11 && p.start==96 && p.end==96 && p.topMargin==37;
+            assert p.bottomMargin==(gravity==1?0:128);
+            var other=new View();controller.mParentPanel=other;BaseHook.panel.after(event);
+            assert other.layouts==1 && other.params.leftMargin==96 && v.layouts==11;
+        }
     }
     public static void main(String[] argv){
         BaseLoad.pkg="third.party";
@@ -186,7 +240,7 @@ public class PanelTest {
             View v=new View();Drawable initial=v.background;controller.mParentPanel=v;
             if(attached)v.attach();
             BaseHook.panel.after(event);BaseHook.panel.after(event);
-            assert v.layouts==(gravity==0?0:2);
+            assert v.layouts==(gravity==0?0:1);
             assert v.observers.size()==(custom?1:0);
             assert v.updates==(attached&&custom?1:0);
             if(!custom){assert v.background==initial;continue;}
@@ -220,7 +274,8 @@ public class PanelTest {
             assert v.background==foreign&&v.observers.isEmpty();
             controller.mParentPanel=v;BaseHook.panel.after(event);assert v.background==foreign&&v.observers.isEmpty();
         }
-        System.out.println("PASS 192 production panel cases: float and int corner setters, both controller signatures, gravity, backdrop, tint, blur, attachment, ownership and reload");
+        checkLayout();
+        System.out.println("通过 192 组弹窗场景及位置、边距、方向和配置切换回归。");
     }
 }
 """

@@ -32,6 +32,7 @@ public class Window {
 """,
     'android.view.View': """
 public class View {
+    public int getLayoutDirection(){return 0;}
     public Object getLayoutParams(){return null;}
     public void setLayoutParams(Object p){throw new AssertionError();}
 }
@@ -40,9 +41,14 @@ public class View {
 public class FrameLayout {
     public static class LayoutParams {
         public static final int MATCH_PARENT=-1;
-        public int gravity, width, bottomMargin;
-        public void setMarginStart(int m){}
-        public void setMarginEnd(int m){}
+        public int gravity, width, bottomMargin, leftMargin, rightMargin, topMargin;
+        public int direction, start=-1, end=-1;
+        public void setMarginStart(int m){start=m;}
+        public void setMarginEnd(int m){end=m;}
+        public int getLayoutDirection(){return direction;}
+        public boolean isMarginRelative(){return start>=0 || end>=0;}
+        public int getMarginStart(){return start>=0?start:(direction==1?rightMargin:leftMargin);}
+        public int getMarginEnd(){return end>=0?end:(direction==1?leftMargin:rightMargin);}
     }
 }
 """,
@@ -103,6 +109,7 @@ public abstract class BaseHook {
     protected Object getObjectField(Object obj,String name){throw new IllegalArgumentException();}
     protected void hookAllConstructors(Class<?> c, IMethodHook hook){constructor=hook;}
     protected void findAndHookMethod(Object... args){panels++;}
+    protected void hookMethod(java.lang.reflect.Method m,IMethodHook h){panels++;}
     protected void hookAllMethods(Object... args){panels++;}
 }
 """,
@@ -139,7 +146,7 @@ public class DialogTest {
                 BaseHook.constructor.after(new HookParam(host));
             }
         }
-        System.out.println("PASS 216 dialog combinations, default gravity, pixel radius, module scope and fallback");
+        System.out.println("通过 216 组弹窗默认位置、像素半径、作用范围和回退检查。");
     }
 }
 """,

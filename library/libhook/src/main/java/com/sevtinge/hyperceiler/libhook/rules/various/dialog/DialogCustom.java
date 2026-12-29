@@ -82,23 +82,13 @@ public class DialogCustom extends BaseHook {
             });
         }
 
-        // Backdrop blur is a window property, independent of custom panel placement.
+        // 后景模糊属于窗口，默认位置也可以单独启用。
         mDialogGravity = PrefsBridge.getStringAsInt("various_dialog_gravity", 0);
         boolean customBackground = hasCustomBackground();
         if (mDialogGravity == 0 && !customBackground) return;
 
         mParentPanelField = findFieldIfExists(alertControllerCls, "mParentPanel");
         if (mParentPanelField != null) mParentPanelField.setAccessible(true);
-
-        boolean oldMethodFound = false;
-        for (Method method : alertControllerCls.getDeclaredMethods()) {
-            if ("setupDialogPanel".equals(method.getName())
-                && method.getParameterCount() == 1 && method.getParameterTypes()[0] == Configuration.class) {
-                oldMethodFound = true;
-                XposedLog.i(TAG, getPackageName(), method.getName());
-                break;
-            }
-        }
 
         if (mDialogGravity != 0) {
             mDialogHorizontalMargin = PrefsBridge.getInt("various_dialog_margin_horizontal", 0);
@@ -116,11 +106,10 @@ public class DialogCustom extends BaseHook {
             }
         };
 
-        if (oldMethodFound) {
-            XposedLog.i(TAG, getPackageName(), "oldMethod found.");
-            findAndHookMethod(alertControllerCls, "setupDialogPanel", Configuration.class, panelHook);
+        Method setup = findPanelSetup(alertControllerCls);
+        if (setup != null) {
+            hookMethod(setup, panelHook);
         } else {
-            XposedLog.i(TAG, getPackageName(), "oldMethod not found.");
             hookAllMethods(alertControllerCls, "updateDialogPanel", panelHook);
         }
 
@@ -139,13 +128,22 @@ public class DialogCustom extends BaseHook {
         }
     }
 
+    private static Method findPanelSetup(Class<?> controller) {
+        try {
+            // 只接收旧版的配置参数重载，复用查到的方法，避免枚举控制器全部成员。
+            return controller.getDeclaredMethod("setupDialogPanel", Configuration.class);
+        } catch (NoSuchMethodException | SecurityException | LinkageError ignored) {
+            return null;
+        }
+    }
+
     private Window getWindow(Object controller) {
         try {
             Object value = mWindowField != null ? mWindowField.get(controller)
                 : getObjectField(controller, "mWindow");
             return value instanceof Window window ? window : null;
         } catch (IllegalAccessException | RuntimeException ignored) {
-            // A different controller implementation must keep its original window.
+            // 窗口字段不可用或类型变化时保留原厂行为。
             return null;
         }
     }
@@ -164,13 +162,30 @@ public class DialogCustom extends BaseHook {
         if (!(parentPanel.getLayoutParams() instanceof FrameLayout.LayoutParams layoutParams)) {
             return;
         }
-        if (mDialogGravity != 0) {
-            layoutParams.width = FrameLayout.LayoutParams.MATCH_PARENT;
-            layoutParams.gravity = mDialogGravity == 1 ? Gravity.CENTER : Gravity.BOTTOM | Gravity.CENTER;
-            layoutParams.setMarginStart(mDialogHorizontalMargin == 0 ? 0 : DisplayUtils.dp2px(mDialogHorizontalMargin));
-            layoutParams.setMarginEnd(mDialogHorizontalMargin == 0 ? 0 : DisplayUtils.dp2px(mDialogHorizontalMargin));
-            layoutParams.bottomMargin = mDialogGravity == 1 ? 0 : DisplayUtils.dp2px(mDialogBottomMargin);
+        boolean center = mDialogGravity == 1;
+        int gravity = center ? Gravity.CENTER : Gravity.BOTTOM | Gravity.CENTER;
+        // 横向两边共享一次换算。每次回调按当前密度计算，不跨配置缓存像素。
+        int horizontal = mDialogHorizontalMargin == 0 ? 0 : DisplayUtils.dp2px(mDialogHorizontalMargin);
+        int bottom = center || mDialogBottomMargin == 0 ? 0 : DisplayUtils.dp2px(mDialogBottomMargin);
+        if (layoutParams.width == FrameLayout.LayoutParams.MATCH_PARENT && layoutParams.gravity == gravity
+            && layoutParams.bottomMargin == bottom && marginsMatch(layoutParams, parentPanel, horizontal)) {
+            return;
         }
+
+        layoutParams.width = FrameLayout.LayoutParams.MATCH_PARENT;
+        layoutParams.gravity = gravity;
+        layoutParams.leftMargin = horizontal;
+        layoutParams.rightMargin = horizontal;
+        layoutParams.setMarginStart(horizontal);
+        layoutParams.setMarginEnd(horizontal);
+        layoutParams.bottomMargin = bottom;
         parentPanel.setLayoutParams(layoutParams);
+    }
+
+    private static boolean marginsMatch(FrameLayout.LayoutParams params, View panel, int horizontal) {
+        // 系统可能只改写左右绝对边距，起止边距仍保留原值。布局方向改变时也要重新应用。
+        return params.isMarginRelative() && params.getLayoutDirection() == panel.getLayoutDirection()
+            && params.leftMargin == horizontal && params.rightMargin == horizontal
+            && params.getMarginStart() == horizontal && params.getMarginEnd() == horizontal;
     }
 }

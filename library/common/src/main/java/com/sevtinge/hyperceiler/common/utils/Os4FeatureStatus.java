@@ -665,8 +665,8 @@ public final class Os4FeatureStatus {
             case "prefs_key_home_widget_allow_moved_to_minus_one_screen":
             // 已验证预设切换和时长变化，短预览只提交一次。未确认实际振感和厂商自定义振动，原因是系统计数不能区分单次预览。
             case "home_recent_haptic_effects":
-            // 已验证开关联动振动强度控件，关闭卡片的振动配置独立变化，并可生成标准短振动波形。未确认划掉卡片时能否实际振动，原因是本次未关闭真实任务，也未向振动器发送播放请求。
-            case "prefs_key_home_recent_card_close_haptic":
+            // 取得当前卡片间距后，横向滑过一张卡片会振动一次。首次布局还未提供间距时无法判断跨卡，重启桌面后也可能暂时没有反馈。
+            case "prefs_key_home_recent_card_haptic":
             // 已验证默认显示及隐藏清理按钮。未确认禁用与隐藏行为能否区分，原因是禁用时也看不到按钮，且未执行实际清理。
             case "prefs_key_home_recent_clear_action_os4":
             // 已验证小圆角档四角同步变小。未确认大圆角档全部生效，原因是该档有一角变化明显偏小，检测框高度也发生变化。
@@ -1152,10 +1152,6 @@ public final class Os4FeatureStatus {
             case "prefs_key_various_unlock_ime_style":
             // 已验证列表数量选项可单独切换，也可与完整列表开关同时开启并恢复。未确认实际显示条数，原因是只测了模块设置，未打开输入法列表。
             case "prefs_key_various_unlock_ime_ui_count":
-            // 已验证系统设置的分辨率弹窗在默认和底部位置均启用后景模糊，位置与大小不变。未确认肉眼可见的模糊效果，原因是对比图案测试在桌面检查时中止。
-            case "prefs_key_various_dialog_window_blur":
-            // 已验证系统设置的弹窗模糊半径从 30 像素变为 120 像素，关闭后归零。未确认画面模糊程度，原因是对比图案未通过桌面预检。
-            case "prefs_key_various_dialog_window_blur_radius":
             // 已验证开启背景模糊后可调节半径，重新进入页面仍保留设置。未确认弹窗背景是否变模糊，原因是本次只核对了模块配置，未测外部弹窗画面。
             case "prefs_key_custom_background_blur_enabled":
             // 已验证模糊半径调至 79 后，滑块与两端配置一致，重开页面仍保留。未确认弹窗模糊范围，原因是没有测量外部应用实际画面。
