@@ -150,6 +150,9 @@ public class SystemUIB extends BaseLoad {
         initHook(new com.sevtinge.hyperceiler.libhook.rules.systemui.navigation.BackGestureWidthOS4(),
             isHyperOSVersion(4f));
         final boolean os4 = isHyperOSVersion(4f);
+        if (os4 && android.os.Build.VERSION.SDK_INT == 37 && PrefsBridge.getBoolean("system_ui_disable_volume")) {
+            initHook(new com.sevtinge.hyperceiler.libhook.rules.systemui.NativeVolumeDialogOS4());
+        }
         final boolean hideLine = PrefsBridge.getBoolean("system_ui_hide_navigation_bar");
         final boolean customLine = PrefsBridge.getBoolean("system_ui_navigation_handle_custom");
         if (os4) {

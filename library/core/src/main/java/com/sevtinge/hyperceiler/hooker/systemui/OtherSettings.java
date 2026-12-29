@@ -91,12 +91,14 @@ public class OtherSettings extends DashboardFragment
         setStyleMode(mPct);
         mPctStyle.setOnPreferenceChangeListener(this);
 
-        mVolume.setOnPreferenceChangeListener(generateListener(
-            new ComponentName(
-                "miui.systemui.plugin",
-                "miui.systemui.volume.VolumeDialogPlugin"
-            )
-        ));
+        if (!isHyperOSVersion(4f) || android.os.Build.VERSION.SDK_INT != 37) {
+            mVolume.setOnPreferenceChangeListener(generateListener(volumePlugin()));
+        } else if (mVolume.isChecked()) {
+            // Only older installs may need to undo an explicit disable. Defer the
+            // package query until opt-out and leave the default state untouched.
+            mVolume.setOnPreferenceChangeListener((preference, value) ->
+                Boolean.TRUE.equals(value) || restoreLegacyVolumePlugin(preference));
+        }
 
         mPower.setOnPreferenceChangeListener(generateListener(
             new ComponentName(
@@ -121,6 +123,24 @@ public class OtherSettings extends DashboardFragment
         mVolume2.setVisible(mode == 2);
         mShowPctTop.setVisible(mode == 2);
         mShowPctBlur.setVisible(mode == 2);
+    }
+
+    private static ComponentName volumePlugin() {
+        return new ComponentName("miui.systemui.plugin", "miui.systemui.volume.VolumeDialogPlugin");
+    }
+
+    private boolean restoreLegacyVolumePlugin(Preference preference) {
+        ComponentName plugin = volumePlugin();
+        try {
+            if (requireContext().getPackageManager().getComponentEnabledSetting(plugin)
+                != PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
+                return true;
+            }
+        } catch (IllegalArgumentException | SecurityException ignored) {
+            // Unknown or inaccessible component. Keep the ROM's package state.
+            return true;
+        }
+        return generateListener(plugin).onPreferenceChange(preference, false);
     }
 
     private Preference.OnPreferenceChangeListener generateListener(ComponentName componentName) {

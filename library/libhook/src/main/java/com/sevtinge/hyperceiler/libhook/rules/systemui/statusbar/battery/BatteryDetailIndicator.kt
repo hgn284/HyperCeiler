@@ -1610,17 +1610,16 @@ object BatteryDetailIndicator : BaseHook() {
             return formatTemperature(tempC, format.tempDecimal)
         }
 
-        private fun computeCurrent(props: Properties, format: BatteryDetailStyle): Pair<String, Int> {
-            val curProp = props.getProperty(PROP_POWER_SUPPLY_CURRENT_NOW)
-            val curReadVal = if (!TextUtils.isEmpty(curProp)) curProp.toIntOrNull() ?: 0 else 0
-            val signedRawCurr = format.currentMilliAmps(curReadVal)
-            val displayCurr = if (format.positive) Math.abs(signedRawCurr) else signedRawCurr
-            val currVal = if (Math.abs(displayCurr) > 999) {
-                String.format(Locale.getDefault(), "%.2f", displayCurr / 1000f)
+        private fun formatCurrent(raw: Int, positive: Boolean, hideUnit: Boolean): String {
+            val current = if (positive) Math.abs(raw) else raw
+            val amps = Math.abs(raw) > 999
+            val value = if (amps) {
+                String.format(Locale.getDefault(), "%.2f", current / 1000f)
             } else {
-                displayCurr.toString()
+                current.toString()
             }
-            return Pair(currVal, signedRawCurr)
+            if (hideUnit) return value
+            return value + if (amps) UNIT_A else UNIT_MA
         }
 
         private fun computeWattage(props: Properties, signedRawCurr: Int, wattPositive: Boolean): String {
@@ -1639,22 +1638,24 @@ object BatteryDetailIndicator : BaseHook() {
         fun buildBatteryInfoText(props: Properties, format: BatteryDetailStyle): String {
             // A current-only or power-only label must not poll thermal zones
             // or an unused custom file. Both electrical values use one sample.
-            val (currValue, rawCurr) = computeCurrent(props, format)
+            val rawCurr = format.currentMilliAmps(props.getProperty(PROP_POWER_SUPPLY_CURRENT_NOW)?.toIntOrNull() ?: 0)
             val hideElectrical = format.hideUnit == 1 || format.hideUnit == 3
-            val preferred = if (Math.abs(rawCurr) > 999) UNIT_A else UNIT_MA
-            val current = currValue + if (hideElectrical) "" else preferred
-            if (format.content == 3) return current
-
+            // The positive-current switch only affects the current label. Power always uses the signed sample.
+            fun current() = formatCurrent(rawCurr, format.positive, hideElectrical)
             fun power() = computeWattage(props, rawCurr, format.wattPositive) + if (hideElectrical) "" else UNIT_WATT
-            if (format.content == 2) return power()
-
-            val separator = if (format.singleRow) " " else "\n"
-            fun pair(a: String, b: String) = if (format.reverseOrder) b + separator + a else a + separator + b
-            if (format.content == 5) return pair(current, power())
-            if (format.content != 1 && format.content != 4) return current
-
-            val temp = computeTemperature(props, format) + if (format.hideUnit == 1 || format.hideUnit == 2) "" else UNIT_CELSIUS
-            return pair(temp, if (format.content == 4) power() else current)
+            fun temperature() = computeTemperature(props, format) +
+                if (format.hideUnit == 1 || format.hideUnit == 2) "" else UNIT_CELSIUS
+            fun pair(a: String, b: String): String {
+                val separator = if (format.singleRow) " " else "\n"
+                return if (format.reverseOrder) b + separator + a else a + separator + b
+            }
+            return when (format.content) {
+                1 -> pair(temperature(), current())
+                2 -> power()
+                4 -> pair(temperature(), power())
+                5 -> pair(current(), power())
+                else -> current()
+            }
         }
     }
 
