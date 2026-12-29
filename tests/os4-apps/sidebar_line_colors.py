@@ -1,10 +1,46 @@
-"""Run the actual SidebarSettings and SidebarLineCustom against isolated Android test doubles.
-Requires JDK 17+ and kotlinc or --kotlin-lib GRADLE_HOME/lib. No SDK, device or network.
-"""
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""使用 JDK 17 以上及 Kotlin 编译实际页面和提示线代码，验证颜色映射及回退。"""
 from pathlib import Path
 import argparse, tempfile, os, subprocess
 FQ = 'com.sevtinge.hyperceiler.'
+EZ = 'io.github.lingqiqi5211.ezhooktool.xposed.'
+SIDE = 'com.miui.dock.sidebar.'
 STUBS = {
+'android.app.Application': '''
+ public static String process="com.miui.securitycenter:ui";
+ public static String getProcessName(){return process;}
+''',
+'android.graphics.Paint': '''
+ private int color;
+ public void setColor(int value){color=value;}
+ public int getColor(){return color;}
+''',
+'android.graphics.drawable.Drawable': 'public void setAlpha(int alpha){}',
+EZ+'common.HookParam': '''
+ public Object thisObject;
+ public Object[] args;
+ public HookParam(Object owner,Object... args){thisObject=owner;this.args=args;}
+ public Object[] getArgs(){return args;}
+ public Object getThisObject(){return thisObject;}
+''',
+EZ+'java.IMethodHook': '''
+ default void before(io.github.lingqiqi5211.ezhooktool.xposed.common.HookParam param){}
+ default void after(io.github.lingqiqi5211.ezhooktool.xposed.common.HookParam param){}
+''',
+SIDE+'SidebarColorParams': '',
+SIDE+'p': '',
+SIDE+'f': '''
+ public SidebarColorParams model=new SidebarColorParams();
+ public android.graphics.Paint line=new android.graphics.Paint();
+ public android.graphics.Paint outline=new android.graphics.Paint();
+ public int color;
+ public f(android.content.Context context,int orientation,p controller){}
+ static int a(f owner){return owner.color;}
+ static android.graphics.Paint b(f owner){return owner.line;}
+ static void d(f owner,int color){owner.color=color;}
+ public void s(int color){}
+ public void setAlpha(int alpha){}
+''',
 FQ+'utils.ThreadUtils': '''
  public static boolean worker, hold;
  public static Runnable deferred;
@@ -21,27 +57,28 @@ FQ+'utils.ThreadUtils': '''
 'android.content.Context': '''
  public android.content.pm.PackageManager getPackageManager(){return new android.content.pm.PackageManager();}
  public String getPackageName(){return pkg;}
+ public ClassLoader getClassLoader(){return getClass().getClassLoader();}
  public static String pkg="com.miui.securitycenter";
  public android.content.res.Resources getResources(){return new android.content.res.Resources();}
 ''',
 'android.content.pm.PackageManager': '''
  public static class NameNotFoundException extends Exception {}
  public android.content.res.Resources getResourcesForApplication(String pkg) throws NameNotFoundException{
-   if(!com.sevtinge.hyperceiler.utils.ThreadUtils.worker) throw new AssertionError("resource query on UI thread");
+   if(!com.sevtinge.hyperceiler.utils.ThreadUtils.worker) throw new AssertionError("外部资源查询占用界面线程");
    com.sevtinge.hyperceiler.utils.ThreadUtils.lookups++;
    if(!pkg.equals("com.miui.securitycenter")||android.content.res.Resources.missing==9) throw new NameNotFoundException();
    return new android.content.res.Resources();
  }
 ''',
 'android.content.res.Resources': '''
- public static int missing;
+ public static int missing;public static int[] raw={0,11,22,33};
  public int getIdentifier(String name,String type,String pkg) {
    if(!pkg.equals("com.miui.securitycenter")||!type.equals("color")) return 0;
    int id=switch(name){case "sidebar_line_color"->1;case "sidebar_line_color_dark"->2;case "sidebar_line_color_light"->3;default->0;};
    return id==missing?0:id;
  }
  public String getResourcePackageName(int id){return missing==4?"android":"com.miui.securitycenter";}
- public int getColor(int id,Object theme){if(missing==5)throw new IllegalArgumentException(); return 0;}
+ public int getColor(int id,Object theme){if(missing==5)throw new IllegalArgumentException(); return raw[id];}
 ''',
 'androidx.preference.Preference': '''
  public boolean visible=true,enabled=true;
@@ -87,11 +124,32 @@ FQ+'libhook.base.BaseHook': '''
  }
  public static void setResReplacement(String pkg,String type,String name,int id){ids.put(name,id);}
  public interface ContextConsumer{void accept(android.content.Context context);}
- public static void runOnApplicationAttach(ContextConsumer c){c.accept(new android.content.Context());}
+ public static ContextConsumer pending;
+ public static boolean defer, classes, fail;
+ public static io.github.lingqiqi5211.ezhooktool.xposed.java.IMethodHook init,update;
+ public static void runOnApplicationAttach(ContextConsumer c){if(defer)pending=c;else c.accept(new android.content.Context());}
+ public static Class<?> findClassIfExists(String name,ClassLoader loader){
+   if(!classes)return null;
+   try{return loader.loadClass(name);}catch(ClassNotFoundException e){return null;}
+ }
+ public static class Handle {public void unhook(){init=null;}}
+ public static Handle findAndHookConstructor(Class<?> type,Object... args){
+   if(type!=com.miui.dock.sidebar.f.class ||args.length!=4||args[1]!=int.class)throw new AssertionError();
+   init=(io.github.lingqiqi5211.ezhooktool.xposed.java.IMethodHook)args[3];
+   return new Handle();
+ }
+ public static Handle hookMethod(java.lang.reflect.Method method,io.github.lingqiqi5211.ezhooktool.xposed.java.IMethodHook hook){
+   if(!method.getName().equals("s"))throw new AssertionError();
+   if(fail)return null;
+   update=hook;
+   return new Handle();
+ }
 '''
 }
 TEST = '''
 import java.util.Map;
+import com.miui.dock.sidebar.f;
+import io.github.lingqiqi5211.ezhooktool.xposed.common.HookParam;
 import com.sevtinge.hyperceiler.utils.ThreadUtils;
 import android.content.res.Resources;
 import android.content.Context;
@@ -128,6 +186,43 @@ class Verify {
     }
     check(!page.found.get("prefs_key_security_center_unlock_pad_sidebar").visible);
  }
+ static void verifyDrawing(){
+   BaseHook.classes=true;
+   BaseHook.defer=true;
+   BaseHook.values.clear();
+   BaseHook.ids.clear();
+   PrefsBridge.selected=Map.of(P+"_default",0,P+"_dark",33,P+"_light",22);
+   SidebarLineCustom.INSTANCE.init();
+   check(BaseHook.update==null&&BaseHook.init==null&&BaseHook.values.isEmpty());
+   BaseHook.pending.accept(new Context());
+   var once=BaseHook.init;
+   BaseHook.pending.accept(new Context());
+   check(once!=null&&once==BaseHook.init&&BaseHook.values.isEmpty()&&BaseHook.ids.isEmpty());
+   for(int[] pair:new int[][]{{11,0},{22,33},{33,22},{888,888}}){
+     f line=new f(new Context(),0,null);
+     line.color=pair[0];line.line.setColor(pair[0]);line.outline.setColor(pair[0]);
+     BaseHook.init.after(new HookParam(line));
+     check(line.line.getColor()==pair[1]&&line.color==pair[1]&&line.outline.getColor()==pair[0]);
+     HookParam update=new HookParam(line,pair[0]);
+     BaseHook.update.before(update);
+     check(update.args[0].equals(pair[1]));
+   }
+   f hidden=new f(new Context(),0,null);
+   hidden.color=33;
+   BaseHook.init.after(new HookParam(hidden));
+   check(hidden.line.getColor()==0&&hidden.color==22);
+   BaseHook.init=null;BaseHook.update=null;BaseHook.defer=false;
+   Resources.raw[3]=22;
+   sample(0,true,false);
+   check(BaseHook.init==null&&BaseHook.update==null);
+   Resources.raw[3]=33;BaseHook.fail=true;
+   sample(0,true,false);
+   check(BaseHook.init==null&&BaseHook.update==null);
+   BaseHook.fail=false;
+   android.app.Application.process="com.miui.securitycenter";
+   sample(0,true,false);
+   check(BaseHook.init==null&&BaseHook.update==null);
+ }
  public static void main(String[] args){
    sample(0,false,false);
    sample(0,true,false);
@@ -147,12 +242,13 @@ class Verify {
        ThreadUtils.deferred.run();
        check(!stale.found.containsKey("prefs_key_"+P));
    }
-   System.out.println("PASS sidebar resources, compatibility, dark/light ARGB, missing package, single background lookup, detached and replaced screens");
-   System.out.println("PASS legacy and OS4 UI, 3 missing colors, foreign resources, bad values, wrong host, missing package, defaults, custom ARGB");
+   ThreadUtils.hold=false;verifyDrawing();
+   System.out.println("旧系统、缺少资源、异步重建、构造时初始化、换色、透明态及失败回退测试通过");
  }
 }
 '''
 def main():
+    """在临时目录编译页面和绘制回调并执行对照。"""
     parser=argparse.ArgumentParser()
     parser.add_argument('--root',type=Path,default=Path(__file__).resolve().parents[2])
     parser.add_argument('--kotlin-lib',type=Path)
@@ -163,8 +259,9 @@ def main():
         d=Path(tmp);out=d/'classes';out.mkdir()
         for name,body in STUBS.items():
             pkg,cls=name.rsplit('.',1)
-            parent=' extends Preference' if cls=='SwitchPreference' else ''
-            (d/(cls+'.java')).write_text(f'package {pkg};public class {cls}{parent}'+'{'+body+'}',encoding='utf8')
+            parent={'SwitchPreference':' extends Preference','f':' extends android.graphics.drawable.Drawable'}.get(cls,'')
+            kind='interface' if cls=='IMethodHook' else 'class'
+            (d/(cls+'.java')).write_text(f'package {pkg};public {kind} {cls}{parent}'+'{'+body+'}',encoding='utf8')
         def run(*args):subprocess.run(args,check=True)
         run('javac','-encoding','UTF-8','-d',out,*d.glob('*.java'))
         jar=d/'app.jar'

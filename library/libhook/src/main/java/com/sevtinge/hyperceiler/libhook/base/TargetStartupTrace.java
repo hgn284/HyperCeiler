@@ -20,6 +20,7 @@ final class TargetStartupTrace {
         active = BuildConfig.DEBUG && ("com.android.camera".equals(process)
             || "com.android.settings".equals(process)
             || "com.android.systemui".equals(process)
+            || "com.miui.securitycenter:ui".equals(process)
             || "com.miui.mediaeditor".equals(process)
             || "com.miui.mediaeditor:photo_editor".equals(process));
         if (active) emit("ENTRY");
@@ -44,6 +45,12 @@ final class TargetStartupTrace {
     static void rule(String id, String code) {
         if (!active || id == null || code == null) return;
         String name = switch (id) {
+            // 侧边工具箱只记录规则阶段，保留颜色、推荐列表和应用名称的隐私。
+            case RULE + "securitycenter.SidebarLineCustom" -> "LINE";
+            case RULE + "securitycenter.sidebar.AddSideBarExpandReceiver" -> "EDGE";
+            case RULE + "securitycenter.sidebar.HideSidebarSuggestions" -> "SUGGEST";
+            case RULE + "securitycenter.sidebar.BlurSecurity" -> "PANEL";
+            case RULE + "securitycenter.sidebar.video.DisableRemoveScreenHoldOn" -> "SCREEN";
             case RULE + "camera.EnableLabOptions" -> "LAB";
             case RULE + "camera.UnlockSuperHighQuality" -> "QUALITY";
             case RULE + "camera.UnlockTrackEyes" -> "EYES";

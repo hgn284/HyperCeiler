@@ -52,13 +52,26 @@ class Test {
         rule(editor + "UnlockAigc", "DEXKIT_DECLINED");
         rule(editor + "UnlockLeicaFilter", "INIT_COMPLETE");
         rule(editor + "UnlockAigc", "private");
+        // 仅工具箱所在进程输出固定阶段，其他进程、非白名单内容和正式版不输出。
+        String side = "com.sevtinge.hyperceiler.libhook.rules.securitycenter.";
+        begin("com.miui.securitycenter:remote");
+        rule(side + "SidebarLineCustom", "INIT_COMPLETE");
+        begin("com.miui.securitycenter:ui");
+        rule(side + "SidebarLineCustom", "INIT_COMPLETE");
+        rule(side + "sidebar.AddSideBarExpandReceiver", "INIT_BEGIN");
+        rule(side + "sidebar.HideSidebarSuggestions", "DEXKIT_DECLINED");
+        rule(side + "sidebar.BlurSecurity", "CONDITION_NOT_MET");
+        rule(side + "sidebar.video.DisableRemoveScreenHoldOn", "FAILURE");
+        rule(side + "SidebarLineCustom", "private");
         begin("other");
         rule(id, "INIT_COMPLETE");
         module("module.target", "MODULE_DISABLED");
         List<String> expected = BuildConfig.DEBUG
             ? List.of("ENTRY", "CONFIG_READY", "TARGET_READY", "TINT INIT_COMPLETE", "TINT FAILURE",
                 "LAB INIT_BEGIN", "QUALITY INIT_COMPLETE", "EYES CONDITION_NOT_MET",
-                "ENTRY", "FRAME INIT_BEGIN", "AIGC DEXKIT_DECLINED", "FILTER INIT_COMPLETE")
+                "ENTRY", "FRAME INIT_BEGIN", "AIGC DEXKIT_DECLINED", "FILTER INIT_COMPLETE",
+                "ENTRY", "LINE INIT_COMPLETE", "EDGE INIT_BEGIN", "SUGGEST DEXKIT_DECLINED",
+                "PANEL CONDITION_NOT_MET", "SCREEN FAILURE")
             : List.of();
         if (!expected.equals(Log.seen)) throw new AssertionError(Log.seen);
     }
