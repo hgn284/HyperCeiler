@@ -11,6 +11,15 @@ python3 tests/os4-home-shennong/check_launcher.py /path/to/com.miui.home.apk /pa
 python3 tests/os4-home-shennong/check_gestures.py /path/to/com.miui.home.apk /path/to/old/MiuiHome.apk
 ```
 
+最近任务主入口匹配时，还会分别输出划卡动画的 `recents_group.dismiss` 和关闭振动的 `recents_group.close-haptic`。默认允许可选分组缺失。每组只接受完全缺失或完整匹配，重复角色和设置错位会触发失败。`32/32` 仅统计原有入口。
+
+验收单项修复时可显式要求相应分组，每份传入的 APK 都必须具备所列分组。此检查只确认固件结构，划卡动画仍需在手机上比较开启前后卡片的大小和不透明度，关闭振动需单独实测。
+
+```sh
+python3 tests/os4-home-shennong/check_launcher.py --require-recent dismiss /path/to/com.miui.home.apk
+python3 tests/os4-home-shennong/check_launcher.py --require-recent close-haptic /path/to/com.miui.home.apk
+```
+
 Java 测试需要 JDK 21 或以上及 Git。测试从提交 `56ab745524d596f6d2221d071a15c34ed806f31e` 读取 Android 测试桩。浅克隆必须在本地保留这一提交。测试直接编译工作区的 Provider 和原生端点。
 
 ```sh

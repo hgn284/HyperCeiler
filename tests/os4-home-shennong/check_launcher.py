@@ -1,4 +1,5 @@
 """Run from the source checkout with python3 tests/os4-home-shennong/check_launcher.py <com.miui.home.apk>."""
+import argparse
 from bisect import bisect_right
 import hashlib
 import lzma
@@ -107,7 +108,23 @@ def symbol_input(image, scratch, runtime):
     return "\n".join(rows) + "\n"
 
 
-def main(apks):
+RECENT_GROUPS = ("dismiss", "close-haptic")
+
+
+def missing_recent_groups(output, required):
+    lines = output.splitlines()
+    absent = set()
+    for group in RECENT_GROUPS:
+        prefix = "recents_group." + group + "="
+        values = [line[len(prefix):] for line in lines if line.startswith(prefix)]
+        if values == ["present"]:
+            continue
+        if values != ["absent"] or group in required:
+            absent.add(group)
+    return absent
+
+
+def main(apks, required=()):
     if not apks:
         raise SystemExit(__doc__)
     with tempfile.TemporaryDirectory() as tmp:
@@ -143,9 +160,17 @@ def main(apks):
             matches = {k: v for row in result.stdout.splitlines() if "=" in row
                        for k, v in [row.split("=", 1)] if v in {"matched", "unresolved"}}
             gaps = {k for k, v in matches.items() if v == "unresolved"}
-            failed |= result.returncode != 0 or len(matches) != 32 or bool(gaps)
+            missing = missing_recent_groups(result.stdout, required)
+            if missing:
+                print("Recent groups missing or inconsistent: " + ", ".join(sorted(missing)), flush=True)
+            failed |= result.returncode != 0 or len(matches) != 32 or bool(gaps) or bool(missing)
         return int(failed)
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--require-recent", action="append", choices=RECENT_GROUPS, default=[],
+                        help="Require this optional recents group in every supplied APK (repeatable).")
+    parser.add_argument("apk", nargs="+")
+    args = parser.parse_args()
+    sys.exit(main(args.apk, args.require_recent))

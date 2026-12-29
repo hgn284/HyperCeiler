@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 // Read-only host test. The ARM64 code is data only. No launcher code is executed.
+#include <algorithm>
 #include <fstream>
 #include <iostream>
+#include <initializer_list>
 #include <cassert>
 #include <map>
 #include <string>
@@ -407,6 +409,33 @@ static void check_desktop_title(const Code& code) {
     std::cout<<"desktop_title_path=returned-height negative_controls=11\n";
 }
 
+// The base recents graph can be present when optional animation or haptic
+// groups are absent. Only report complete groups with one site per role.
+static void check_recent_groups(const recent::Plan& plan) {
+    using Action = recent::Action;
+    using Config = home_layout::RecentConfig;
+    auto check_group = [&](const char* name, bool resolved, int setting,
+                           std::initializer_list<Action> actions) {
+        for (const auto action : actions) {
+            const auto count = std::count_if(plan.sites.begin(), plan.sites.end(),
+                [&](const auto& site) {
+                    if (site.action != action) return false;
+                    assert(site.setting == setting);
+                    return true;
+                });
+            assert(count == (resolved ? 1 : 0));
+        }
+        const auto count = std::count_if(plan.sites.begin(), plan.sites.end(),
+            [&](const auto& site) { return site.setting == setting; });
+        assert(size_t(count) == (resolved ? actions.size() : 0));
+        std::cout << "recents_group." << name << '=' << (resolved ? "present" : "absent") << '\n';
+    };
+    check_group("dismiss", plan.dismiss.has_value(), Config::DismissAnimation,
+                {Action::DismissPlain, Action::DismissStack, Action::DismissScale, Action::DismissOpacity});
+    check_group("close-haptic", plan.close_haptic.has_value(), Config::CloseHaptic,
+                {Action::CloseHaptic, Action::CloseStockHaptic});
+}
+
 int main(int argc, char** argv) {
     check_center_guards();
     check_workspace_reflow();
@@ -449,7 +478,8 @@ int main(int argc, char** argv) {
     check("custom_title",bool(custom));
     if(custom)check_label_replay(code,*custom);
     const char* failure = nullptr;
-    check("recents", bool(recent::resolve(code, &failure)));
+    const auto recent_plan = recent::resolve(code, &failure);
+    if (check("recents", bool(recent_plan))) check_recent_groups(*recent_plan);
     if (failure) std::cout << "recents_reason=" << failure << '\n';
     check("recents_haptic", bool(home_layout::haptic::resolve(code)));
     if (icon) {
