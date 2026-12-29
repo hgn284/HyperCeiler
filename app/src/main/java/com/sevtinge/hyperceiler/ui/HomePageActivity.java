@@ -79,6 +79,7 @@ public class HomePageActivity extends AppCompatActivity
     private Runnable mPostFirstFrameFallback;
     private Runnable mPostFirstFrameDecorTask;
     private MessageQueue.IdleHandler mStartupIdleHandler;
+    private boolean mScrolling;
 
     @Override
     protected void attachBaseContext(Context newBase) {
@@ -153,16 +154,17 @@ public class HomePageActivity extends AppCompatActivity
         mViewPager = findViewById(R.id.vp_fragments);
         rebuildContentPages();
         mViewPager.addOnPageChangeListener(new ViewPagerCompat.OnPageChangeListener() {
+            private int prepared = -1;
+
             @Override
             public void onPageScrolled(int position, float positionOffset, int positionOffsetPixels) {
                 if (positionOffset > 0.02f && positionOffset < 0.98f) {
                     int target = position + 1;
-                    if (target < mContentAdapter.getItemCount()) {
-                        ensurePageContentLoaded(target);
-                    }
-                    if (position == 1) {
-                        updateAboutTabVisibility(true);
-                    }
+                    // 一次滑动中，同一目标只需准备一次，避免每帧查找子页面。
+                    if (target == prepared || target >= mContentAdapter.getItemCount()) return;
+                    prepared = target;
+                    ensurePageContentLoaded(target);
+                    if (position == 1) updateAboutTabVisibility(true);
                 }
             }
 
@@ -174,7 +176,9 @@ public class HomePageActivity extends AppCompatActivity
 
             @Override
             public void onPageScrollStateChanged(int state) {
-                if (state == ViewPagerCompat.SCROLL_STATE_IDLE && mViewPager != null) {
+                mScrolling = state != ViewPagerCompat.SCROLL_STATE_IDLE;
+                if (!mScrolling && mViewPager != null) {
+                    prepared = -1;
                     updateAboutTabVisibility(mViewPager.getCurrentItem() == 2);
                 }
             }
@@ -189,7 +193,7 @@ public class HomePageActivity extends AppCompatActivity
         mContentAdapter.addFragment(new AboutPageFragment());
 
         mViewPager.setAdapter(mContentAdapter);
-        // 首次滑动、选页或恢复页面时再加载对应内容，停留首页时不提前构建设置和关于。
+        // 首帧仅保留相邻页外壳，滑动、选页及状态恢复仍可以立即请求内容。
         mViewPager.setOffscreenPageLimit(1);
     }
 
@@ -258,6 +262,28 @@ public class HomePageActivity extends AppCompatActivity
         // 仅用户打开首页后导入日志，后台读取配置时不执行。
         LogManager.init(this, null, () -> XposedLogLoader.syncLogsToDatabaseSync(this));
         AppInitializer.initOnActivityPostFirstFrame(this);
+        schedulePageWarmup(1);
+    }
+
+    // 完全推迟到首次切页会阻塞动画。空闲时一次只准备一页，滑动、离开或后台不抢占主线程。
+    private void schedulePageWarmup(int page) {
+        mStartupHandler.postDelayed(() -> {
+            if (!canWarmUp()) return;
+            mStartupIdleHandler = () -> {
+                mStartupIdleHandler = null;
+                if (canWarmUp()) {
+                    ensurePageContentLoaded(page);
+                    if (page == 1) schedulePageWarmup(2);
+                }
+                return false;
+            };
+            Looper.getMainLooper().getQueue().addIdleHandler(mStartupIdleHandler);
+        }, 250L);
+    }
+
+    private boolean canWarmUp() {
+        return !isFinishing() && !isDestroyed() && hasWindowFocus() && !mScrolling
+            && mViewPager != null && mViewPager.getCurrentItem() == 0;
     }
 
     public void reloadPagesForLanguageChange() {

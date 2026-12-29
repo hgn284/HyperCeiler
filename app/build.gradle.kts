@@ -221,7 +221,7 @@ kotlin.jvmToolchain(25)
 dependencies {
     implementation(libs.libsu.service)
     implementation(libs.viewpager2)
-    implementation(libs.expansion)
+    // 扩展库已由基础模块公开提供，重复引入会重新打包其未使用的归档库。
     implementation(projects.library.core)
     implementation(projects.library.common)
 
