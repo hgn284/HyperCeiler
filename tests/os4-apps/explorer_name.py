@@ -45,12 +45,13 @@ abstract class BaseHook {
     abstract fun init()
     val TAG = "测试"
     fun findClassIfExists(name: String): Class<*>? {
-        if (name == broken) throw NoClassDefFoundError(name)
+        if (name == broken) throw failure
         return owners[name]
     }
     companion object {
         val owners = mutableMapOf<String, Class<*>>()
         var broken: String? = null
+        var failure: Throwable = NoClassDefFoundError()
     }
 }
 """,
@@ -143,7 +144,14 @@ fun main() {
         SelectName.init()
         check(hooks.keys == intact) { "不兼容布局未隔离 $layout" }
     }
-    println("通过：5 种布局共 40 组开关与初始状态，空标题、异常回调、图标和说明文字保护，8 种布局异常隔离")
+    // 读取字段或注册回调出错时，只跳过当前布局，后面的布局仍可正常安装。
+    for (failure in listOf(SecurityException(), IllegalArgumentException(), IllegalStateException())) {
+        hooks.clear()
+        BaseHook.failure = failure
+        SelectName.init()
+        check(hooks.keys == intact) { "未能隔离布局注册错误 $failure" }
+    }
+    println("通过：5 种布局共 40 组开关与初始状态，空标题、异常回调、图标和说明文字保护，11 种布局异常隔离")
 }
 """,
 }
