@@ -28,8 +28,7 @@ object WeChatScreenTranslation : BaseHook() {
         val policy = WeChatTranslationPolicy()
         registerHotReloadCleanup { policy.retire() }
 
-        // Only synchronous, explicit requests. Do not change q0 (app changes),
-        // accessibility checks, scroll events, or automatic service restarts.
+        // 只处理明确的手动请求，保留切换应用、滚动、自动重启和无障碍检查的原有行为。
         service.interceptHookMethod("onStartCommand", Intent::class.java,
             Int::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!) { chain ->
             val intent = chain.getArg(0) as? Intent
@@ -38,7 +37,7 @@ object WeChatScreenTranslation : BaseHook() {
             }.getOrDefault(false)
             policy.duringAction(menu) { chain.proceed() }
         }
-        // An already-running service posts the menu request to this UI callback.
+        // 服务已运行时，菜单请求会投递到这个界面回调。
         service.interceptHookMethod("n0", service, language) { chain ->
             policy.duringAction(true) { chain.proceed() }
         }
@@ -56,8 +55,11 @@ object WeChatScreenTranslation : BaseHook() {
             val target = chain.thisObject as? Service
             val packages = runCatching {
                 if (target == null || target.packageName != "com.miui.voiceassist") return@runCatching null
-                val info = target.packageManager.getPackageInfo(target.packageName, 0)
-                if (info.longVersionCode != 508002100L || info.versionName != "8.2.100.12415") return@runCatching null
+                val supported = policy.verifiedFor(target) {
+                    val info = target.packageManager.getPackageInfo(target.packageName, 0)
+                    info.longVersionCode == 508002100L && info.versionName == "8.2.100.12415"
+                }
+                if (!supported) return@runCatching null
                 field.get(null) as? Set<*>
             }.getOrNull()
             policy.check(packages) { chain.proceed() as Boolean }

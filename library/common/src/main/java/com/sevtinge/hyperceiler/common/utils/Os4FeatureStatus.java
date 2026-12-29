@@ -255,6 +255,12 @@ public final class Os4FeatureStatus {
             case "prefs_key_mi_settings_show_fps":
             // 已验证独立样本中互传网页可交给默认浏览器。未确认真实接收效果，原因是未进行设备互传。
             case "prefs_key_mishare_use_default_browser":
+            // 已验证初始化和启动回调能关闭模拟的精简模式标记。未确认负一屏实际布局，原因是未启动负一屏。
+            case "prefs_key_personal_assistant_disable_lite_version":
+            // 已验证负一屏六个合成样本中两次超限判断均被取消。未确认能否实际添加，原因是未改动小部件列表。
+            case "prefs_key_personal_assistant_unlock_widget_count_limit":
+            // 已验证独立控件可以按昼夜切换三组混色参数。未确认实际模糊效果，原因是未在负一屏绘制小部件。
+            case "prefs_key_personal_assistant_widget_widget_blur_opt":
             // 已验证点击作者入口会生成一次指向正确作者主页的请求。未确认网页能否正常打开，原因是测试在请求交给浏览器前停止。
             case "prefs_key_about_author":
             // 已验证点击贡献者入口能启动模块内的子页面。未确认名单与个人链接能否显示，原因是测试在列表加载阶段未取得完成结果。
@@ -435,6 +441,8 @@ public final class Os4FeatureStatus {
             case "prefs_key_system_ui_shade_header_gradient_blur":
             // 已验证自建卡片能响应动作，主包规则能让模拟受限来源的图标和动作在独立窗口恢复。未确认真实受限播放器的变化，原因是系统原本就允许自建来源。
             case "prefs_key_system_ui_control_center_media_control_unlock_custom_actions":
+            // 已验证模块在独立窗口同步两条滑杆，并在拖动中或初始化后保留位置。未确认手电筒真实亮度变化和磁贴联动，原因是测试只使用模拟控制器，未开灯或写入系统亮度。
+            case "prefs_key_security_flash_light_switch":
             // 已验证开启后亮度条左侧图标变得可点击，关闭后恢复，右侧始终不可点击。未确认点击后自动亮度和角标的变化，原因是只检查了点击状态，未触发亮度切换。
             case "prefs_key_system_ui_control_center_brightness_icon_toggle_auto":
             // 已验证三个蓝白磁贴均变为目标色，九个暗底磁贴保持原色。未确认整页着色一致，原因是其余四格中有一格混色，另一格外环匹配率为72%，低于75%的要求。
@@ -711,8 +719,12 @@ public final class Os4FeatureStatus {
             case "prefs_key_custom_background_corner_radius":
             // 已验证主开关能控制背景颜色、圆角及模糊相关选项，重开页面状态保持。未确认外部应用是否采用自定义背景，原因是只验证了设置联动和保存。
             case "prefs_key_custom_background_enabled":
+            // 已验证用小爱原绘制方法在自建图片上隐藏翻译水印，关闭后恢复。未确认真实翻译浮层和保存图片的最终样式，原因是没有采集或翻译实际屏幕。
+            case "prefs_key_voiceassist_remove_screen_trans_watermark":
             // 已验证小爱在独立测试中可解析五个改写后的网页请求。未确认从识屏打开网页的效果，原因是测试未启动识屏或浏览器。
             case "prefs_key_voiceassist_use_default_browser":
+            // 已验证模拟微信前台时，内部菜单、底栏、侧栏和重试均可手动放行，自动请求仍受限。未确认微信页面是否实际显示译文，原因是测试只在独立进程使用模拟前台，没有打开微信。
+            case "prefs_key_voiceassist_wechat_screen_translation":
                 return PARTIAL;
             default:
                 return NORMAL;

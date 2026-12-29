@@ -42,7 +42,23 @@ fun main() {
     check(blocked(stock))
     val mutable = hashSetOf(wx)
     policy.duringAction(true) { check(blocked(mutable)) }
-    val failure = RuntimeException("simulated callback error")
+    // 同一服务只查一次，失败后重试，不能跨服务复用或扩展到非手动路径。
+    val service = Any()
+    var queries = 0
+    check(!policy.verifiedFor(service) { error("非手动请求不应查询版本") })
+    repeat(1000) {
+        policy.duringAction(true) { check(policy.verifiedFor(service) { queries++; true }) }
+    }
+    check(queries == 1)
+    policy.duringAction(true) {
+        val next = Any()
+        check(!policy.verifiedFor(next) { false })
+        check(policy.verifiedFor(next) { queries++; true })
+        check(policy.verifiedFor(service) { queries++; true })
+        check(queries == 3)
+        check(blocked(setOf(wx, other)))
+    }
+    val failure = RuntimeException("模拟回调异常")
     check(runCatching {
         policy.duringAction(true) {
             policy.check(stock) { throw failure }
@@ -51,7 +67,8 @@ fun main() {
     check(mutable == stock && blocked(stock))
     policy.duringAction(true) {
         policy.retire()
+        check(!policy.verifiedFor(service) { error("停用后不能复用服务") })
         check(blocked(stock) && blocked(mutable))
     }
-    println("PASS: WeChat manual translation, app isolation, action scope, cleanup, resources")
+    println("通过。微信手动翻译、服务版本缓存、应用隔离、作用域、清理和资源均已核对")
 }
