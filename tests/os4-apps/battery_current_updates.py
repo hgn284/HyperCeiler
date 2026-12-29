@@ -1,11 +1,12 @@
 """模拟窗口附着、失焦和销毁。实际电流刷新类运行在独立虚拟机上，不访问设备。"""
 from pathlib import Path
-import tempfile,subprocess,os,sys,shutil
+import tempfile,subprocess,os,sys
 src=Path(sys.argv[1]) if len(sys.argv)>1 else Path(__file__).resolve().parents[2]/'library/libhook/src/main/java/com/sevtinge/hyperceiler/libhook/rules/securitycenter/battery/ChargeCurrentUpdates.kt'
 stubs={
 'Loop.kt':r'''package android.os
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+object BatteryManager { const val EXTRA_VOLTAGE="voltage" }
 object Looper {
     private val main=Thread.currentThread()
     fun getMainLooper()=this
@@ -20,6 +21,33 @@ class Handler(val owner:Looper) {
     fun postDelayed(fn:Runnable,t:Long):Boolean {check(t==1000L);return post(fn)}
     fun removeCallbacks(fn:Runnable){while(q.remove(fn)){}}
 }''',
+'Voltage.kt':r'''package android.content
+abstract class BroadcastReceiver { abstract fun onReceive(context:Context,intent:Intent) }
+class Intent(val action:String, private val mv:Int?=null) {
+    companion object { const val ACTION_BATTERY_CHANGED="battery" }
+    fun getIntExtra(key:String,default:Int):Int {check(key=="voltage");return mv?:default}
+}
+class IntentFilter(val action:String)
+class Context {
+    companion object { const val RECEIVER_NOT_EXPORTED=4 }
+    var listener:BroadcastReceiver?=null
+    var reject=false
+    var binds=0
+    var unbinds=0
+    fun registerReceiver(receiver:BroadcastReceiver,filter:IntentFilter,flags:Int):Intent? {
+        require(filter.action=="battery" && flags==4 && listener==null)
+        ++binds
+        if(reject) throw IllegalArgumentException()
+        listener=receiver
+        return null
+    }
+    fun unregisterReceiver(receiver:BroadcastReceiver) {
+        check(listener===receiver)
+        ++unbinds
+        listener=null
+    }
+    fun voltage(mv:Int?,action:String="battery") { listener!!.onReceive(this,Intent(action,mv)) }
+}''',
 'View.kt':r'''package android.view
 class ViewTreeObserver {
     interface OnWindowFocusChangeListener {fun onWindowFocusChanged(hasFocus:Boolean)}
@@ -31,6 +59,7 @@ class ViewTreeObserver {
 class View {
     interface OnAttachStateChangeListener {fun onViewAttachedToWindow(view:View);fun onViewDetachedFromWindow(view:View)}
     val listeners=mutableSetOf<OnAttachStateChangeListener>()
+    val context=android.content.Context()
     var isAttachedToWindow=false
     var isShown=true
     var focus=false
@@ -50,6 +79,8 @@ import java.util.concurrent.TimeUnit
 fun main(){
  val main=Thread.currentThread()
  val v=View()
+ val ctx=v.context
+ val voltages=mutableListOf<Int>()
  var visible=true
  var display=""
  var count=0
@@ -65,18 +96,27 @@ fun main(){
       4->error("本次读取失败")
       else->"401"
     }
- },{check(Thread.currentThread()===main);display=it;count++})
+ },{check(Thread.currentThread()===main);display=it;count++},
+ {check(Thread.currentThread()===main);voltages.add(it)})
  runner.start()
  check(q.isEmpty())
  v.attached(true)
  check(q.isEmpty())
  v.focused(true);v.focused(true)
  check(q.size==1)
+ check(ctx.binds==0)
  runNext();runNext();check(display=="276")
- runNext();runNext();check(display=="196")
- visible=false;runNext();check(reads==2)
+ val stale=ctx.listener!!
+ ctx.voltage(4120);ctx.voltage(4200,"unrelated");ctx.voltage(-1);ctx.voltage(0);ctx.voltage(null)
+ runNext();runNext();check(display=="196" && ctx.binds==1)
+ ctx.voltage(4110)
+ visible=false;ctx.voltage(4105);runNext()
+ check(reads==2 && ctx.unbinds==1 && ctx.listener==null && voltages==listOf(4120,4110))
  visible=true;runNext();check(entered.await(3,TimeUnit.SECONDS))
- v.focused(false);v.focused(true);check(q.isEmpty())
+ stale.onReceive(ctx,android.content.Intent("battery",1))
+ ctx.voltage(4100)
+ check(voltages==listOf(4120,4110,4100))
+ v.focused(false);check(ctx.listener==null);v.focused(true);check(q.isEmpty())
  resume.countDown();runNext();check(display=="196")
  runNext();runNext();check(display=="196")
  runNext();runNext();check(display=="401"&&count==3)
@@ -86,11 +126,23 @@ fun main(){
  val end=System.nanoTime()+3_000_000_000L
  while(q.isEmpty()&&System.nanoTime()<end)Thread.sleep(1)
  check(!q.isEmpty())
+ val late=ctx.listener!!
  Thread{runner.close()}.apply{start();join()}
+ late.onReceive(ctx,android.content.Intent("battery",2))
+ check(voltages==listOf(4120,4110,4100))
  while(!q.isEmpty())runNext()
  runner.close()
  check(count==3&&v.listeners.isEmpty()&&v.viewTreeObserver.listeners.isEmpty()&&q.isEmpty())
- println("通过，连续刷新、前后台切换、慢读、读取异常、旧结果失效、重载清理。")
+ check(ctx.binds==ctx.unbinds && ctx.listener==null)
+ val old=ctx.binds
+ ctx.reject=true
+ var success=0
+ val refused=ChargeCurrentUpdates(v,{true},{"1"},{success++},{error("注册失败时不得投递")})
+ refused.start()
+ repeat(3){runNext();runNext()}
+ refused.close()
+ check(ctx.binds==old+1 && ctx.listener==null && q.isEmpty() && success==3)
+ println("通过，连续刷新、前后台切换、慢读、读取异常、旧结果失效、重载清理、电压绑定释放、拒绝注册、过期广播及缺失电压。")
 }'''
 }
 with tempfile.TemporaryDirectory() as t:

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package com.sevtinge.hyperceiler.libhook.rules.securitycenter.battery
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -12,7 +17,8 @@ internal class ChargeCurrentUpdates(
     private val window: View,
     private val visible: () -> Boolean,
     private val read: () -> String,
-    private val display: (String) -> Unit
+    private val display: (String) -> Unit,
+    private val displayVoltage: (Int) -> Unit
 ) : View.OnAttachStateChangeListener, ViewTreeObserver.OnWindowFocusChangeListener {
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var closed = false
@@ -20,6 +26,8 @@ internal class ChargeCurrentUpdates(
     private var pending = false
     private var watching: ViewTreeObserver? = null
     private val tick = Runnable { poll() }
+    private var voltageReceiver: BroadcastReceiver? = null
+    private var voltageUnavailable = false
 
     fun start() {
         check(Looper.myLooper() == Looper.getMainLooper())
@@ -43,11 +51,42 @@ internal class ChargeCurrentUpdates(
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         generation++
         main.removeCallbacks(tick)
+        if (!hasFocus) stopVoltage()
         if (!closed && hasFocus && !pending) main.post(tick)
     }
 
     private fun active() = !closed && watching != null && window.isAttachedToWindow &&
         window.hasWindowFocus() && window.isShown && runCatching(visible).getOrDefault(false)
+
+    // 电压使用系统粘性广播，不随电流计时器反复查询电池状态。
+    private fun startVoltage() {
+        if (voltageReceiver != null || voltageUnavailable) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action != Intent.ACTION_BATTERY_CHANGED) return
+                synchronized(this@ChargeCurrentUpdates) {
+                    if (voltageReceiver !== this || !active()) return
+                    val mv = intent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1)
+                    if (mv > 0) runCatching { displayVoltage(mv) }
+                }
+            }
+        }
+        voltageReceiver = receiver
+        try {
+            window.context.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+                Context.RECEIVER_NOT_EXPORTED)
+        } catch (_: RuntimeException) {
+            // 注册失败沿用原页面快照，不按秒重试。
+            voltageReceiver = null
+            voltageUnavailable = true
+        }
+    }
+
+    private fun stopVoltage() {
+        val receiver = voltageReceiver ?: return
+        voltageReceiver = null
+        runCatching { window.context.unregisterReceiver(receiver) }
+    }
 
     private fun later() {
         if (!closed && watching != null && window.hasWindowFocus()) {
@@ -59,9 +98,11 @@ internal class ChargeCurrentUpdates(
     private fun poll() {
         if (pending) return
         if (!active()) {
+            stopVoltage()
             later()
             return
         }
+        startVoltage()
         pending = true
         val token = generation
         try {

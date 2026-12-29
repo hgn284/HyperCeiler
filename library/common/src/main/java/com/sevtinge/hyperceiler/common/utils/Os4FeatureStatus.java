@@ -211,6 +211,8 @@ public final class Os4FeatureStatus {
             case "prefs_key_home_widget_allow_moved_to_minus_one_screen":
             // 已验证预设切换和时长变化，短预览只提交一次。未确认实际振感和厂商自定义振动，原因是系统计数不能区分单次预览。
             case "home_recent_haptic_effects":
+            // 已验证开关联动振动强度控件，关闭卡片的振动配置独立变化，并可生成标准短振动波形。未确认划掉卡片时能否实际振动，原因是本次未关闭真实任务，也未向振动器发送播放请求。
+            case "prefs_key_home_recent_card_close_haptic":
             // 已验证默认显示及隐藏清理按钮。未确认禁用与隐藏行为能否区分，原因是禁用时也看不到按钮，且未执行实际清理。
             case "prefs_key_home_recent_clear_action_os4":
             // 已验证小圆角档四角同步变小。未确认大圆角档全部生效，原因是该档有一角变化明显偏小，检测框高度也发生变化。
@@ -281,11 +283,11 @@ public final class Os4FeatureStatus {
             case "prefs_key_reset":
             // 已验证恢复入口只发出一次打开配置文档的请求，取消后返回原页面。未确认配置能否成功导入，原因是测试未选择文件或执行恢复。
             case "prefs_key_rest":
-            // 已验证语言列表显示英文和简体中文，关闭后保留原选项。未确认切换后整个应用的语言变化，原因是只查看选项，没有修改当前语言。
+            // 已验证语言列表显示英文和简体中文，关闭后保留原选项。未确认整个应用切换后的实际语言，原因是应用跟随系统，且未能核对独立语言配置的原值，未执行切换。
             case "prefs_key_settings_app_language":
             // 已验证切换开关后导航栏样式随配置变化，恢复后贴边显示三个标签。未确认主页实际底栏效果，原因是测试在独立页面中加载了导航组件。
             case "prefs_key_settings_float_nav":
-            // 已验证选择框标题和说明分行显示且不重叠，列表与按钮均可见。未确认所选进程实际重载，原因是批量处理仅在隔离环境中模拟。
+            // 已验证进程选择框标题、说明、列表与按钮均可见。框架报告手机管家重载失败，未提供具体错误。未确认手动批量重载效果，原因是当前系统会阻止直接替换进程中的模块资源，需重新启动目标进程。
             case "prefs_key_settings_hot_reload":
             // 已验证点击后仅发出一次打开作用域选择页的请求。未确认选项显示和保存结果，原因是请求在启动选择页前取消，未改动作用域。
             case "prefs_key_settings_scope":
@@ -325,7 +327,7 @@ public final class Os4FeatureStatus {
             case "prefs_key_screenshot_unlock_privacy_marking":
             // 已验证自然放电时排行五行都有毫安时和百分比，屏幕行保留三段信息。未确认处理器用时，原因是三帧均未检出该字段，无法确认原始用时是否可用。
             case "prefs_key_security_center_unlock_screen_time":
-            // 已验证放电时温度、电压、电池技术、状态和循环次数。旧版实时电流停在打开页面时的读数，原因是只在页面或系统事件触发时更新。新增定时刷新及低电流显示仍需真机复核。
+            // 已验证放电时温度、电池技术、状态和循环次数。电压首次吻合，随后与系统值不符，实时电流停在初值。未确认新版刷新效果，原因是手机管家重载失败，框架仍报告加载第5032版。
             case "prefs_key_secutity_center_battery_show_more_info":
             // 已验证手机管家旧管理页由八行增至十二行，新增应用可选且默认未勾选。未确认系统实际显示气泡，原因是新版系统入口不同，未触发气泡通知。
             case "prefs_key_security_center_remove_conversation_bubble_settings_restriction":
@@ -419,8 +421,26 @@ public final class Os4FeatureStatus {
             case "prefs_key_system_ui_control_center_brightness_icon_toggle_auto":
             // 已验证三个蓝白磁贴均变为目标色，九个暗底磁贴保持原色。未确认整页着色一致，原因是其余四格中有一格混色，另一格外环匹配率为72%，低于75%的要求。
             case "prefs_key_system_ui_control_center_qs_open_color":
+            // 已验证开关与材质、半径子项能一起启停，重建后选择保留。未确认锁屏按钮背景能否变模糊，原因是只改变了设置页里的临时副本。
+            case "prefs_key_system_ui_lock_screen_blur_button":
+            // 已验证两个上级开关均开启后，正式颜色控件能保存红色、重建后读回并还原白色。未确认真实按钮颜色和选色弹窗，原因是仅调用了隔离控件的设色方法。
+            case "prefs_key_system_ui_lock_screen_blur_button_bg_color":
+            // 已验证按钮模糊开启后，半径滑块可由40改为56，重建后保留并还原。未确认锁屏半径的视觉变化，原因是只用内存配置验证了滑块。
+            case "prefs_key_system_ui_lock_screen_blur_button_radius":
+            // 已验证打开按钮模糊后能切换高级材质，并控制背景颜色项。未确认锁屏按钮能否绘制高级材质，原因是没有修改真实配置和锁屏界面。
+            case "prefs_key_system_ui_lock_screen_hyper_blur_button":
+            // 已验证动画开关能同时控制亮屏、息屏两个滑块，并在重建后保留设置。未确认实际壁纸联动动画，原因是只测试设置页，没有触发亮灭屏。
+            case "prefs_key_system_ui_lock_screen_linkage_anim":
+            // 已验证动画开关开启后，息屏滑块从200改至264毫秒，重建后独立保留并还原。未确认实际息屏速度，原因是没有切换屏幕状态。
+            case "prefs_key_system_ui_lock_screen_linkage_anim_off":
+            // 已验证动画开关开启后，亮屏滑块从300改至414毫秒，重建后独立保留并还原。未确认实际亮屏速度，原因是没有切换屏幕状态。
+            case "prefs_key_system_ui_lock_screen_linkage_anim_on":
             // 已验证旧版在接电并模拟97%电量时能显示充电详情，满电时保留系统提示。未确认真实充放电过程中的显示，原因是未实际放电到相同电量再充电。
             case "prefs_key_system_ui_lock_screen_show_charging_cv":
+            // 已验证启用两个上级开关后，无标题滑块的存储值可从6调到9，重建后保留并还原。未确认实际刷新间隔，原因是未改动真实充电显示配置。
+            case "prefs_key_system_ui_lock_screen_show_spacing":
+            // 已验证启用显示充电信息后可以开关刷新间隔，并控制下方滑块。未确认实机充电信息的刷新频率，原因是测试仅使用隔离设置页。
+            case "prefs_key_system_ui_lock_screen_show_spacing_value":
             // 已验证旧版模拟97%电量时，锁屏两次显示38.6摄氏度，均与同期系统温度一致。未确认关闭后温度是否消失，原因是未单独测试关闭选项。
             case "prefs_key_system_ui_show_battery_temperature":
             // 已验证旧版锁屏显示的166毫安与同步采样相符，并显示4.4伏和0.73瓦。未确认切换到安培后的显示与换算，原因是只实测了毫安模式。
@@ -433,6 +453,8 @@ public final class Os4FeatureStatus {
             case "prefs_key_system_ui_status_bar_boot_fuse_reset_request":
             // 已验证默认版禁用状态栏跟随并保留原选择，配套版本可操作，换回后再次禁用。未确认跟随动画，原因是默认版缺少系统端支持，配套版本只检查了控件。
             case "prefs_key_system_ui_status_bar_follow_enable":
+            // 已验证正式设置开关与离屏状态栏的隐藏和恢复逻辑，重复收到开始和结束事件后能恢复原状。未确认系统截屏能否隐藏真实状态栏，原因是只用自建视图调用模块接收器，未执行系统截屏。
+            case "prefs_key_system_ui_status_bar_hide_icon":
             // 已验证电流与功率两行能从右侧移到左侧，关闭后没有残留。未确认再次切回右侧能否显示，原因是刷新请求发出后连接异常，没能取得该阶段画面。
             case "prefs_key_system_ui_statusbar_battery_detail_at_right":
             // 已验证相同内容下，电流和功率文字加粗后字符框由170增至179像素，关闭后回到170像素。未确认笔画实际变粗，原因是只量了字符框宽度。

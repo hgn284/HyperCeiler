@@ -254,7 +254,6 @@ object MoreBatteryInfoNew : BaseHook() {
         DAYS_TO_FULL_CHARGE_KEY
     )
 
-    private var currentTraceSent = false
     private var rowConfiguration: Configuration? = null
     private var batteryInfoCategory: Any? = null
     private var batteryHealthPreference: Any? = null
@@ -316,7 +315,7 @@ object MoreBatteryInfoNew : BaseHook() {
 
         // 页面销毁时只释放本页的观察器，热重载时使全部旧回调失效。
         registerHotReloadCleanup {
-            currentUpdatesAllowed = false
+            pageAccess = null
             clearCapturedPreferences()
         }
         if (fragmentClass.declaredMethods.any { it.name == "onDestroy" && it.parameterCount == 0 }) {
@@ -326,9 +325,7 @@ object MoreBatteryInfoNew : BaseHook() {
                     chain.proceed()
                 }
                 // 只在能拦截销毁且具备完整可见性接口时使用定时更新。
-                currentUpdatesAllowed = android.os.Build.VERSION.SDK_INT >= 37 &&
-                    fragmentClass.getMethod("isResumed").returnType == Boolean::class.javaPrimitiveType &&
-                    fragmentClass.getMethod("getView").returnType == android.view.View::class.java
+                if (android.os.Build.VERSION.SDK_INT >= 37) pageAccess = PageAccess(fragmentClass)
             }.onFailure { debugCallbackError("Release battery preferences", it) }
         }
 
@@ -336,6 +333,7 @@ object MoreBatteryInfoNew : BaseHook() {
             fragmentClass.interceptHookMethod("onCreatePreferences", Bundle::class.java, String::class.java) { chain ->
                 clearCapturedPreferences()
                 val result = chain.proceed()
+                if (BuildConfig.DEBUG) android.util.Log.i("HCTargetPath", "BATTERY_PAGE_V4")
                 captureBatteryPreferences(chain.thisObject)
                 refreshDynamicBatteryRows()
                 result
@@ -667,10 +665,7 @@ object MoreBatteryInfoNew : BaseHook() {
 
         updateBatteryHealthText(ratio, fallbackSoh)
 
-        setPreferenceText(
-            voltagePreference,
-            resolveVoltageText(batteryIntent)
-        )
+        showReading(voltagePreference, resolveVoltageText(batteryIntent))
 
         setPreferenceText(
             technologyPreference,
@@ -684,7 +679,7 @@ object MoreBatteryInfoNew : BaseHook() {
 
         // 旧版没有可用窗口时仍使用原来的单次刷新。
         if (currentNowPreference != null && !ensureCurrentUpdates(batteryManager)) {
-            showCurrentNow(resolveCurrentNowText(batteryManager))
+            showReading(currentNowPreference, resolveCurrentNowText(batteryManager))
         }
 
         setPreferenceText(
@@ -970,41 +965,71 @@ object MoreBatteryInfoNew : BaseHook() {
         }
     }
 
-    @Volatile private var currentUpdatesAllowed = false
+    // 一代挂钩只校验一次公开签名，采样期间不重复按名字查找方法。
+    private class PageAccess(type: Class<*>) {
+        val activity = type.getMethod("getActivity")
+        val view = type.getMethod("getView")
+        val resumed = type.getMethod("isResumed")
+
+        init {
+            check(Activity::class.java.isAssignableFrom(activity.returnType))
+            check(android.view.View::class.java.isAssignableFrom(view.returnType))
+            check(resumed.returnType == Boolean::class.javaPrimitiveType)
+        }
+    }
+
+    @Volatile private var pageAccess: PageAccess? = null
     private var currentUpdates: ChargeCurrentUpdates? = null
 
-    private fun showCurrentNow(value: String) {
-        val row = currentNowPreference ?: return
-        if (runCatching { row.callMethod(METHOD_GET_TEXT)?.toString() }.getOrNull() == value) return
-        setPreferenceText(row, value)
-        if (BuildConfig.DEBUG && !currentTraceSent) {
-            currentTraceSent = true
-            android.util.Log.i("HCTargetPath", if (currentUpdates != null) "BATTERY_CURRENT_VISIBLE_V3" else "BATTERY_CURRENT_V2")
+    private fun showReading(row: Any?, value: String) {
+        if (row == null) return
+        if (runCatching { row.callMethod(METHOD_GET_TEXT)?.toString() }.getOrNull() != value) {
+            setPreferenceText(row, value)
         }
     }
 
     @Synchronized
     private fun ensureCurrentUpdates(manager: BatteryManager?): Boolean {
-        if (!currentUpdatesAllowed) return false
+        val access = pageAccess ?: return false
         if (currentUpdates != null) return true
         val fragment = batteryFragment ?: return false
-        val activity = runCatching { fragment.callMethod("getActivity") as? Activity }.getOrNull() ?: return false
+        val activity = runCatching { access.activity.invoke(fragment) as? Activity }.getOrNull() ?: return false
         if (activity.isFinishing || activity.isDestroyed) return false
+        var firstSample = true
+        var firstVoltage = true
         val updates = ChargeCurrentUpdates(
             window = activity.window?.decorView ?: return false,
             visible = {
-                val view = fragment.callMethod("getView") as? android.view.View
+                val view = access.view.invoke(fragment) as? android.view.View
                 batteryFragment === fragment && currentNowPreference != null &&
                     !activity.isFinishing && !activity.isDestroyed &&
                     view != null && view.isAttachedToWindow && view.isShown &&
-                    fragment.callMethod("isResumed") == true
+                    access.resumed.invoke(fragment) == true
             },
             read = { resolveCurrentNowText(manager) },
-            display = { if (batteryFragment === fragment) showCurrentNow(it) }
+            display = {
+                if (batteryFragment === fragment) {
+                    showReading(currentNowPreference, it)
+                    if (BuildConfig.DEBUG && firstSample) {
+                        firstSample = false
+                        android.util.Log.i("HCTargetPath", "BATTERY_SAMPLE_V4")
+                    }
+                }
+            },
+            displayVoltage = {
+                if (batteryFragment === fragment) {
+                    showReading(voltagePreference, "$it mV")
+                    if (BuildConfig.DEBUG && firstVoltage) {
+                        firstVoltage = false
+                        android.util.Log.i("HCTargetPath", "BATTERY_VOLTAGE_V4")
+                    }
+                }
+            }
         )
         return runCatching {
             updates.start()
             currentUpdates = updates
+            if (BuildConfig.DEBUG) android.util.Log.i("HCTargetPath", "BATTERY_BOUND_V4")
             true
         }.getOrElse {
             updates.close()
