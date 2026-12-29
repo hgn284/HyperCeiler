@@ -31,7 +31,9 @@ public final class Os4FeatureStatus {
     public static final int NATIVE_THEME_IMPORT = 12;
     public static final int LEGACY_USB = 13;
     public static final int LEGACY_RESIZE = 14;
-    public static final int LEGACY_TASK_MENU = 15;
+    public static final int LEGACY_HOME = 15;
+    public static final int LEGACY_CAMERA = 16;
+    public static final int LEGACY_RECORDER = 17;
     private static final String UNAVAILABLE = "（OS4不适用）";
     private static volatile boolean enabled;
     private static BooleanSupplier tablet;
@@ -70,8 +72,9 @@ public final class Os4FeatureStatus {
     private static boolean unavailable(int state) {
         return (state == TABLET_ONLY && !tablet.getAsBoolean())
             || (state == FOLD_ONLY && !foldable.getAsBoolean())
-            || (state == LEGACY_TASK_MENU && !tablet.getAsBoolean() && !foldable.getAsBoolean() && capabilities.test(state))
-            || ((state == GALLERY_NATIVE || state == LEGACY_USB || state == LEGACY_RESIZE) && capabilities.test(state));
+            || (state == LEGACY_HOME && !tablet.getAsBoolean() && !foldable.getAsBoolean() && capabilities.test(state))
+            || ((state == GALLERY_NATIVE || state == LEGACY_USB || state == LEGACY_RESIZE
+                || state == LEGACY_CAMERA || state == LEGACY_RECORDER) && capabilities.test(state));
     }
 
     public static boolean isUnavailable(String key) {
@@ -91,15 +94,35 @@ public final class Os4FeatureStatus {
         return enabled && status(key) == PARTIAL;
     }
 
-    /** 保留原有标题样式以及系统框架标记，重复绑定时只显示一次。 */
-    public static CharSequence label(String key, CharSequence title) {
-        if (!enabled) return title;
-        int state = status(key);
-        // 平板设置是查看只读详情的导航入口。搜索和推荐也标明适用范围，仍允许进入。
-        if (unavailable(state) || ("prefs_key_system_framework_mipad".equals(key) && !tablet.getAsBoolean())) {
-            return appendLabel(title, UNAVAILABLE);
+    /** 搜索与推荐在一次绑定中共用一次能力判断，避免标题和可点击状态跨越缓存过期点。 */
+    public enum Display {
+        NORMAL(null, true), LIMITED(SUFFIX, true), DISABLED(UNAVAILABLE, false), DETAIL(UNAVAILABLE, true);
+
+        private final String suffix;
+        public final boolean selectable;
+
+        Display(String suffix, boolean selectable) {
+            this.suffix = suffix;
+            this.selectable = selectable;
         }
-        return state == PARTIAL ? appendLabel(title, SUFFIX) : title;
+
+        public CharSequence label(CharSequence title) {
+            return suffix == null ? title : appendLabel(title, suffix);
+        }
+    }
+
+    public static Display display(String key) {
+        if (!enabled) return Display.NORMAL;
+        int state = status(key);
+        if (state == PARTIAL) return Display.LIMITED;
+        if (unavailable(state)) return Display.DISABLED;
+        // 平板设置仍可进入只读详情。
+        if ("prefs_key_system_framework_mipad".equals(key) && !tablet.getAsBoolean()) return Display.DETAIL;
+        return Display.NORMAL;
+    }
+
+    public static CharSequence label(String key, CharSequence title) {
+        return display(key).label(title);
     }
 
     private static CharSequence appendLabel(CharSequence title, String suffix) {
@@ -239,10 +262,92 @@ public final class Os4FeatureStatus {
             case "prefs_key_system_ui_force_freeform_resize":
                 return LEGACY_RESIZE;
 
+            // 两版原生桌面没有旧大文件夹预览容器，四代列数和缩放无法调整可点击的预览数量。
+            case "prefs_key_home_big_folder_item_max_count":
+            // 两版原生桌面缺少旧抽屉分类列表，隐藏搜索栏无法移除全部分页。
+            case "prefs_key_home_drawer_all":
+            // 两版原生桌面缺少旧抽屉网格条目，无法按条目类型移除编辑行。
+            case "prefs_key_home_drawer_editor":
+            // 两版原生桌面缺少旧抽屉字母索引，四代标题与搜索设置不处理拼音分组。
+            case "prefs_key_home_drawer_pinyin":
+            // 两版原生桌面不存在旧抽屉分类容器，底栏材质只作用于底栏。
+            case "prefs_key_home_drawer_blur":
+            // 旧抽屉父容器负责添加高级材质层，两版原生桌面均缺少该容器。
+            case "prefs_key_home_drawer_blur_super":
+            // 旧抽屉高级材质层不存在，圆角没有可绘制的目标。
+            case "prefs_key_home_drawer_blur_super_radius":
+            // 旧抽屉高级材质层不存在，背景颜色没有可填充的目标。
+            case "prefs_key_home_drawer_blur_super_bg_color":
+            // 模糊程度只在旧抽屉高级材质层读取，两版原生桌面均缺少此层。
+            case "prefs_key_drawer_background_blur_degree":
+            // 抽屉兼容依赖旧底栏背景的显示回调，原生底栏窗口不读取此项。
+            case "prefs_key_home_dock_bg_all_app":
+            // 旧底栏最近应用列表已不存在，四代底栏数量设置不控制最近应用图标。
+            case "prefs_key_home_dock_disable_recents_icon":
+            // 旧底栏隐藏回调已不存在，四代底栏布局和材质设置不会隐藏整栏。
+            case "prefs_key_home_dock_hide_dock":
+            // 旧上滑手势依赖原底栏控制器，四代手势没有只展示底栏的动作。
+            case "prefs_key_home_dock_slide_up_only_show_dock":
+            // 旧中等图标圆角计算入口已不存在，四代缩放参数不控制圆角。
+            case "prefs_key_home_title_big_icon_corner":
+            // 旧文件图标隐藏判断已不存在，四代隐藏应用页不控制该判断。
+            case "prefs_key_home_title_disable_hide_file":
+            // 旧主题图标隐藏判断仅在二、三代平板加载，已核实的四代直板原生桌面不加载此项。
+            case "prefs_key_home_title_disable_hide_theme":
+            // 旧默认主题图标判断已不存在，四代标题自定义不改变图标类型。
+            case "prefs_key_home_title_fake_non_default_icon":
+            // 旧下载动画的设备能力判断已不存在，四代新装标记不控制进度动画。
+            case "prefs_key_home_title_download_animation":
+            // 旧最近任务背景模糊实现已不存在，四代任务卡片颜色不控制背景模糊。
+            case "prefs_key_home_recent_blur":
+            // 旧卡片标题底部间距回调已不存在，四代标题横向偏移不改变底部间距。
+            case "prefs_key_home_recent_fix_card_title_padding":
+            // 旧小窗按钮文字控件已不存在，四代任务标题与小窗背景设置均不控制此按钮。
+            case "prefs_key_home_recent_hide_freeform":
+            // 旧拖动投送目标已不存在，四代底栏与分享菜单不处理该浮窗。
+            case "prefs_key_home_recent_hide_world_circulate":
+            // 旧手势切换时控制桌面图层的回调已不存在，四代退出动画只改变任务卡片。
+            case "prefs_key_home_recent_show_launch":
+            // 旧手势切换时的桌面图层回调已不存在，任务卡片透明度不改变桌面透明度。
+            case "prefs_key_home_recent_show_launch_alpha":
+            // 旧手势切换时的桌面图层回调已不存在，任务卡片尺寸不改变桌面缩放。
+            case "prefs_key_home_recent_show_launch_size":
+            // 旧内存计算与重绘入口已不存在，四代内存开关只控制原厂提示的显示。
+            case "prefs_key_home_recent_show_real_memory":
+            // 旧空列表文字控件已不存在，四代任务标题设置不处理空列表。
+            case "prefs_key_home_recent_text":
+            // 旧任务固定能力查询已不存在，四代任务卡片策略不控制应用固定。
+            case "prefs_key_home_recent_unlock_pin":
             // 直板机的这两版纯原生桌面没有旧多开菜单类。系统能创建第二个任务，当前桌面却未接入独立的多开动作。
             case "prefs_key_home_other_tasks_shortcut_menu":
-                return LEGACY_TASK_MENU;
+                return LEGACY_HOME;
 
+            // 两版相机与配套的相机扩展库均缺少旧追焦能力类及工具类，保留其他版本的原有实现。
+            case "prefs_key_camera_settings_track_eyes":
+                return LEGACY_CAMERA;
+
+            // 已核对的录音机没有旧水印绘制控件，笔记中的同名控件属于另一应用，不能代替录音机。
+            case "prefs_key_sound_recorder_disable_ai_watermark":
+                return LEGACY_RECORDER;
+
+            // 固定投屏事件在原厂空白接收器中可被阻止并还原。未连接投屏设备，挂机后的真实省电状态待验。
+            case "prefs_key_security_center_power_saver":
+            // 独立回调可区分手动页和无关调用。真实应用预览含私人内容，未切换原厂隐私设置，自动开启与实际缩略图待验。
+            case "prefs_key_security_center_privacy_thumbnail_blur":
+            // 原厂空素材可按内存设置替换机型文字并还原，未读取用户照片，实际保存与分享待验。
+            case "prefs_key_mediaeditor_custom_watermark":
+            // 一个原厂机型判断可由关闭切换至开启，另一判断原本允许。未访问在线服务或更换壁纸，实际生成与应用待验。
+            case "prefs_key_theme_manager_unlock_ai_wallpaper":
+            // 原厂文字画笔在空白画布上的黑字可切换为白字并恢复，白色和红色不变。未启用相机，成片水印待验。
+            case "prefs_key_camera_black_leica":
+            // 原厂数值对象支持逐百分比精度，旧格式会合并相邻档位。未录入语音，实际唤醒效果待验。
+            case "prefs_key_voicetrigger_accuracy_percent":
+            // 原厂四参数构造中普通白名单可增加本机，排除项与已有条目不变。未使用照片或联网，生成服务和旧构造待验。
+            case "prefs_key_mediaeditor_unlock_aigc":
+            // 原厂缩略图任务的循环标志可切换并还原。未替换当前壁纸，播放控制器及实际循环待验。
+            case "prefs_key_theme_manager_force_video_wallpaper_loop":
+            // 普通水印视图在空白画布上可隐藏并恢复。另一视图会读取账号标识，未验证其绘制及实际导出效果。
+            case "prefs_key_notes_disable_ai_watermark":
             // 已验证原厂空白控件在模块回调下不再填入勿扰文字和朗读描述，关闭后恢复。已有文字清除、锁屏动画与翻转屏待验，原因是仅在隔离环境执行了绑定回调。
             case "prefs_key_system_ui_lock_screen_not_disturb_mode":
                 return PARTIAL;

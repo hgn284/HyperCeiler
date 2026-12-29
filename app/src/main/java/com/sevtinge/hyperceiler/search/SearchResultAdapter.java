@@ -140,7 +140,8 @@ public class SearchResultAdapter extends CardGroupAdapter<SearchResultAdapter.Mo
         public void bind(ModEntity ad, boolean isChina, String query,
                          Map<String, Drawable> iconCache, boolean isFirstInGroup,
                          View.OnClickListener listener) {
-            CharSequence title = Os4FeatureStatus.label(ad.key, ad.title);
+            var display = Os4FeatureStatus.display(ad.key);
+            CharSequence title = display.label(ad.title);
             mName.setText(getHighlightedText(title, query, isChina));
 
             String bc = ad.breadcrumbs;
@@ -213,7 +214,7 @@ public class SearchResultAdapter extends CardGroupAdapter<SearchResultAdapter.Mo
             }
 
             // 复用列表行时同步恢复正常项的颜色、点击和焦点状态。
-            boolean available = !Os4FeatureStatus.isUnavailable(ad.key);
+            boolean available = display.selectable;
             itemView.setEnabled(available);
             mName.setEnabled(available);
             itemView.setAlpha(available ? 1f : 0.5f);

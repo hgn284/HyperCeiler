@@ -23,9 +23,9 @@ for case in cases:
     previous = text[:case.start()].splitlines()[-1].strip()
     assert re.match(r'//.*[\u3400-\u9fff]', previous), '缺少紧邻的中文注释 ' + key
     result = re.search(r'(?m)^[ \t]*return\s+(\w+)\s*;', text[case.end():])
-    assert result and result[1] in ('HIDDEN', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_THEME_IMPORT', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_TASK_MENU'), '分组不明确 ' + key
+    assert result and result[1] in ('HIDDEN', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_THEME_IMPORT', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_HOME', 'LEGACY_CAMERA', 'LEGACY_RECORDER'), '分组不明确 ' + key
     groups[key] = result[1]
-assert set(groups.values()) == {'HIDDEN', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_THEME_IMPORT', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_TASK_MENU'}
+assert set(groups.values()) == {'HIDDEN', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_THEME_IMPORT', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_HOME', 'LEGACY_CAMERA', 'LEGACY_RECORDER'}
 xml_keys = {e.get('{http://schemas.android.com/apk/res/android}key')
             for module in ('app', 'library/core', 'library/common', 'library/libhook')
             for f in (root/module/'src/main/res/xml').glob('*.xml') for e in ElementTree.parse(f).iter()}
@@ -36,14 +36,28 @@ search = root/'app/src/main'/package/'search'
 helper = (search/'SearchHelper.java').read_text('utf-8')
 adapter = (search/'SearchResultAdapter.java').read_text('utf-8')
 assert 'Os4FeatureStatus.isExcludedFromIndex(keyAttr)' in helper and 'Os4FeatureStatus.isHidden(item.key)' in helper and 'mod.title = modTitle;' in helper
-assert 'Os4FeatureStatus.isHidden(' in adapter and 'Os4FeatureStatus.label(ad.key, ad.title)' in adapter
+assert 'Os4FeatureStatus.isHidden(' in adapter and 'Os4FeatureStatus.display(ad.key)' in adapter
 recommend = (root/'library/core/src/main'/package/'prefs/RecommendPreference.java').read_text('utf-8')
-assert 'Os4FeatureStatus.isHidden(' in recommend and 'Os4FeatureStatus.label(' in recommend
+assert 'Os4FeatureStatus.isHidden(' in recommend and 'Os4FeatureStatus.display(' in recommend
 app = (search.parent/'Application.java').read_text('utf-8')
 assert 'Os4FeatureStatus.initialize((int) getHyperOSVersion() == 4,' in app
 assert 'DeviceTypeUtils::isFoldable' in app and 'DeviceHelper.Miui.isPad()' in app
 assert 'settings_is_support_haptic_new_feature' in app and 'sys.haptic.slide_version' in app
-assert 'isUnavailable(ad.key)' in adapter and 'isUnavailable(key)' in recommend
+for binding in (adapter, recommend):
+    assert binding.count('Os4FeatureStatus.display(')==1 and 'display.selectable' in binding
+    assert 'display.label(' in binding and 'Os4FeatureStatus.isUnavailable(' not in binding
+assert groups['prefs_key_camera_settings_track_eyes']=='LEGACY_CAMERA'
+assert groups['prefs_key_sound_recorder_disable_ai_watermark']=='LEGACY_RECORDER'
+for key in ('home_recent_show_launch_alpha','home_drawer_blur_super_radius','drawer_background_blur_degree',
+            'home_dock_bg_all_app','home_title_download_animation','home_big_folder_item_max_count'):
+    assert groups['prefs_key_'+key]=='LEGACY_HOME'
+for key in ('home_recent_show_memory_info','home_recent_task_view_height','home_drawer_hide_search'):
+    assert groups.get('prefs_key_'+key)!='LEGACY_HOME'
+for key in ('mediaeditor_unlock_aigc','theme_manager_force_video_wallpaper_loop','notes_disable_ai_watermark',
+            'camera_black_leica','mediaeditor_custom_watermark','theme_manager_unlock_ai_wallpaper',
+            'voicetrigger_accuracy_percent','security_center_privacy_thumbnail_blur','security_center_power_saver'):
+    assert groups['prefs_key_'+key]=='PARTIAL'
+
 assert 'prefs_key_secutity_center_battery_show_more_info' not in groups
 assert 'NATIVE_HAPTIC' == groups['prefs_key_system_settings_novelty_haptic']
 assert sum(v=='TABLET_ONLY' for v in groups.values())==17
@@ -102,7 +116,9 @@ import static com.sevtinge.hyperceiler.common.utils.Os4FeatureStatus.*;
 class Check {
  static final String MARK="部分功能可用";
  static void check(String key,boolean hidden,boolean partial,boolean blocked){
-  assert isUnavailable(key)==blocked:key;
+  var row=display(key);
+  assert row.selectable==!blocked && isUnavailable(key)==blocked:key;
+  assert row.label("示例").toString().contentEquals(label(key,"示例")):key;
   assert isHidden(key)==hidden && isPartial(key)==partial:key;
   assert label(key,null)==null && label(key,"").length()==0:key;
   var title=label(key,"示例").toString();
@@ -127,8 +143,14 @@ class Check {
   assert root.rows.size()==2 && inner.rows.size()==2:key;
  }
  public static void main(String[] args){
+  // 首次查询通过后立即改变能力，验证同一行的标题与点击状态不会取到两次不同的结果。
+  int[] calls={0};
+  Os4FeatureStatus.initialize(true,()->false,()->false,()->false,state->++calls[0]==1);
+  var row=display("prefs_key_home_drawer_blur");
+  assert !row.selectable && row.label("抽屉").toString().equals("抽屉（OS4不适用）") && calls[0]==1;
+  assert display("prefs_key_home_drawer_blur").selectable && calls[0]==2;
   // 同一键覆盖旧系统、直板机、平板、折叠屏，以及原生触感可用与不可用的组合。
-  for(int flags=0;flags<16384;flags++){
+  for(int flags=0;flags<65536;flags++){
    boolean on=(flags&1)!=0, tablet=(flags&2)!=0, fold=(flags&4)!=0, haptic=(flags&8)!=0;
    final int bits=flags>>4;
    Os4FeatureStatus.initialize(on,()->tablet,()->fold,()->haptic,state->(bits&(1<<(state-6)))!=0);
@@ -151,7 +173,9 @@ class Check {
       ||(state.equals("GALLERY_NATIVE")&&(bits&1)!=0)
       ||(state.equals("LEGACY_USB")&&(bits&128)!=0)
       ||(state.equals("LEGACY_RESIZE")&&(bits&256)!=0)
-      ||(state.equals("LEGACY_TASK_MENU")&&!tablet&&!fold&&(bits&512)!=0)));
+      ||(state.equals("LEGACY_CAMERA")&&(bits&1024)!=0)
+      ||(state.equals("LEGACY_RECORDER")&&(bits&2048)!=0)
+      ||(state.equals("LEGACY_HOME")&&!tablet&&!fold&&(bits&512)!=0)));
    }
   }
  }
@@ -163,4 +187,4 @@ with tempfile.TemporaryDirectory() as tmp:
         path.write_text(body, encoding='utf-8')
     subprocess.run(['javac','--release','17','-encoding','UTF-8','-d',tmp,source.resolve(),*files],cwd=tmp,check=True)
     subprocess.run(['java','-ea','-cp',tmp,'Check',*(k+'='+v for k,v in groups.items())],cwd=tmp,check=True)
-print('通过一万六千三百八十四组系统及硬件条件，核对设置、搜索、推荐和重建。规则数',len(groups))
+print('通过六万五千五百三十六组系统及硬件条件，核对设置、搜索、推荐和重建。规则数',len(groups))

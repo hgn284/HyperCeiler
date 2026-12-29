@@ -20,7 +20,7 @@ import java.util.function.IntPredicate;
 /** 只读当前用户能访问的原厂能力。仅在对应入口需要时查询，查询失败时保留旧入口。 */
 public final class Os4AppCapabilities implements IntPredicate {
     private final Context app;
-    private final long[] expiry = new long[LEGACY_TASK_MENU + 1];
+    private final long[] expiry = new long[LEGACY_RECORDER + 1];
     private int available;
 
     public Os4AppCapabilities(Context context) {
@@ -84,7 +84,8 @@ public final class Os4AppCapabilities implements IntPredicate {
             case NATIVE_THEME_IMPORT -> nativeThemeImport(pm);
             case LEGACY_USB -> missingUsbChooser(pm);
             case LEGACY_RESIZE -> missingResizeClasses(pm);
-            case LEGACY_TASK_MENU -> missingTaskMenu(pm);
+            case LEGACY_HOME -> missingLegacyHome(pm);
+            case LEGACY_CAMERA, LEGACY_RECORDER -> missingMediaTarget(pm, state == LEGACY_CAMERA);
             default -> false;
         };
     }
@@ -94,15 +95,35 @@ public final class Os4AppCapabilities implements IntPredicate {
             && (info.splitSourceDirs == null || info.splitSourceDirs.length == 0);
     }
 
-    private static boolean missingTaskMenu(PackageManager pm) throws PackageManager.NameNotFoundException {
+    private static boolean missingLegacyHome(PackageManager pm) throws PackageManager.NameNotFoundException {
         var home = pm.getPackageInfo("com.miui.home", PackageManager.GET_META_DATA);
         var info = home.applicationInfo;
         long version = home.getLongVersionCode();
-        // 只匹配两版已核实没有旧菜单类的纯原生桌面，带分包或字节码的桌面保留原入口。
+        // 只匹配两版已核实没有旧桌面类的纯原生桌面，带分包或字节码的桌面保留原入口。
         return (version == 801030343L || version == 801027719L) && active(info) && availableBase(info)
             && (info.flags & ApplicationInfo.FLAG_HAS_CODE) == 0 && info.metaData != null
             && info.metaData.getBoolean("hyperos_package")
             && "libapp_launcher.so".equals(info.metaData.getString("hyperos_app_lib_name"));
+    }
+
+    private static boolean missingMediaTarget(PackageManager pm, boolean camera)
+            throws PackageManager.NameNotFoundException {
+        var pkg = pm.getPackageInfo(camera ? "com.android.camera" : "com.android.soundrecorder", 0);
+        var info = pkg.applicationInfo;
+        // 录音机可独立更新。仅匹配已核对的单包，不在列表绑定时扫描字节码或加载厂商类。
+        if (!availableBase(info) || info.sourceDir == null || (camera && !active(info))) return false;
+        long code = pkg.getLongVersionCode();
+        long expected;
+        if (!camera && code == 802000L && "8.2.0-99d630057".equals(pkg.versionName)) {
+            expected = 23_799_502L;
+        } else if (camera && code == 670006204L && "6.7.000620.4".equals(pkg.versionName)) {
+            expected = 202_256_832L;
+        } else if (camera && code == 660005705L && "6.6.000570.5".equals(pkg.versionName)) {
+            expected = 194_104_651L;
+        } else {
+            return false;
+        }
+        return new File(info.sourceDir).length() == expected;
     }
 
     private static boolean missingResizeClasses(PackageManager pm) throws PackageManager.NameNotFoundException {
