@@ -468,6 +468,14 @@ public final class Os4FeatureStatus {
                 return NATIVE_HAPTIC;
 
             // 已确认适配失败，隐藏对应入口。
+            // 四代桌面把原搜索栏的两个参数位改给页面指示器，开启旧宽度开关不会改变搜索栏。
+            case "prefs_key_home_layout_searchbar_width_enable":
+            // 宽度设为 8 和 44 dp 后重启桌面，搜索栏宽度均为 1322 像素。
+            case "prefs_key_home_layout_searchbar_width":
+            // 四代桌面已跳过旧边距配置，开启底部边距开关后搜索栏仍在原位。
+            case "prefs_key_home_layout_searchbar_margin_bottom_enable":
+            // 底部边距设为 22 和 53 dp 后重启桌面，搜索栏下边缘均在第 3053 像素处。
+            case "prefs_key_home_layout_searchbar_margin_bottom":
             // 四代桌面未注册小文件夹旧背景视图。关闭、开启和恢复后，实机图标背景十帧一致。
             case "prefs_key_home_small_folder_icon_bg":
             // 这是小文件夹图标背景的编辑入口，随父项隐藏，保留旧版背景参数。

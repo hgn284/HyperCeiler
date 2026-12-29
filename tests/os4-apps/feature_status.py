@@ -57,6 +57,11 @@ for suffix in ('small_folder_icon_bg', 'small_folder_icon_bg_custom', 'small_fol
 for suffix in ('big_folder_icon_bg_1x2', 'big_folder_icon_bg_2x1', 'layout_small_folder_scale',
                'layout_big_folder_scale', 'folder_columns'):
     assert groups.get('prefs_key_home_'+suffix) != 'HIDDEN'
+# 旧搜索栏的开关和数值同时隐藏，独立的页面指示器仍按自己的规则显示。
+for name in ('width', 'margin_bottom'):
+    for suffix in ('', '_enable'):
+        assert groups['prefs_key_home_layout_searchbar_' + name + suffix] == 'HIDDEN'
+assert groups.get('prefs_key_home_other_seek_points') != 'HIDDEN'
 assert groups['prefs_key_home_folder_blur'] == 'NATIVE_FOLDER_BLUR'
 assert groups.get('prefs_key_home_folder_unlock_blur_supported') != 'NATIVE_FOLDER_BLUR'
 folder = ElementTree.parse(root/'library/core/src/main/res/xml/home_folder.xml')
