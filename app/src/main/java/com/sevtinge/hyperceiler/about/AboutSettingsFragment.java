@@ -42,6 +42,7 @@ import com.sevtinge.hyperceiler.about.widget.VersionCard;
 import com.sevtinge.hyperceiler.about.widget.VersionNameCard;
 import com.sevtinge.hyperceiler.common.base.BasePreferenceFragment;
 import com.sevtinge.hyperceiler.common.log.AndroidLog;
+import com.sevtinge.hyperceiler.common.utils.Os4FeatureStatus;
 import com.sevtinge.hyperceiler.home.widget.SwitchManager;
 import com.sevtinge.hyperceiler.home.widget.SwitchView;
 import com.sevtinge.hyperceiler.ui.HomePageActivity;
@@ -204,7 +205,7 @@ public class AboutSettingsFragment extends BasePreferenceFragment
                 runOnUiThreadIfAlive(() -> {
                     if (mAuthor != null) {
                         mAuthor.setIcon(new BitmapDrawable(getResources(), bitmap));
-                        mAuthor.setTitle(name != null ? name : "Sevtinge");
+                        mAuthor.setTitle(Os4FeatureStatus.label(mAuthor.getKey(), name != null ? name : "Sevtinge"));
                     }
                 });
             } catch (Exception e) {

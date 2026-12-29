@@ -40,6 +40,7 @@ import com.sevtinge.hyperceiler.R;
 import com.sevtinge.hyperceiler.common.base.BasePreferenceFragment;
 import com.sevtinge.hyperceiler.common.log.LogLevelManager;
 import com.sevtinge.hyperceiler.common.utils.AppSettingsStore;
+import com.sevtinge.hyperceiler.common.utils.Os4FeatureStatus;
 import com.sevtinge.hyperceiler.common.utils.PermissionUtils;
 import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
 import com.sevtinge.hyperceiler.common.utils.api.ProjectApi;
@@ -525,9 +526,10 @@ public class SettingsFragment extends BasePreferenceFragment
         if (mScopePreference == null) {
             return;
         }
-        mScopePreference.setTitle(scopeSyncEnabled
+        int titleResId = scopeSyncEnabled
             ? com.sevtinge.hyperceiler.core.R.string.settings_scope_extra
-            : com.sevtinge.hyperceiler.core.R.string.settings_scope);
+            : com.sevtinge.hyperceiler.core.R.string.settings_scope;
+        mScopePreference.setTitle(Os4FeatureStatus.label(mScopePreference.getKey(), getText(titleResId)));
     }
 
     private void restartApp() {

@@ -17,6 +17,7 @@ import androidx.preference.PreferenceScreen;
 
 import com.sevtinge.hyperceiler.BuildConfig;
 import com.sevtinge.hyperceiler.common.log.AndroidLog;
+import com.sevtinge.hyperceiler.common.utils.Os4FeatureStatus;
 import com.sevtinge.hyperceiler.dashboard.DashboardFragment;
 import com.sevtinge.hyperceiler.home.HomePageFragment;
 import com.sevtinge.hyperceiler.hooker.home.HomeOS4EntryVisibility;
@@ -201,6 +202,7 @@ public class SearchHelper {
                                      String topLevelGroup, String parentBreadcrumb,
                                      List<ModEntity> entities) {
         if (!REGISTERED.add(xmlResId)) return;
+        boolean os4 = isHyperOSVersion(4f);
 
         try (XmlResourceParser xml = res.getXml(xmlResId)) {
             int eventType = xml.getEventType();
@@ -225,11 +227,13 @@ public class SearchHelper {
                         String isVisibleAttr = xml.getAttributeValue(APP_NS, "isPreferenceVisible");
                         String childFragment = xml.getAttributeValue(ANDROID_NS, "fragment");
 
-                        String modTitle = resolveStringRef(res, titleAttr);
-                        boolean isHidden = HomeOS4EntryVisibility.isHidden(
-                            xmlResId, keyAttr, "false".equals(isVisibleAttr), isHyperOSVersion(4f));
+                        boolean blocked = Os4FeatureStatus.isHidden(keyAttr);
+                        boolean isHidden = blocked || HomeOS4EntryVisibility.isHidden(
+                            xmlResId, keyAttr, "false".equals(isVisibleAttr), os4);
+                        String modTitle = isHidden || TextUtils.isEmpty(keyAttr) ? null : resolveStringRef(res, titleAttr);
 
-                        if (childFragment != null) {
+                        // 只跳过明确停用的父入口，保留其他子页面原有的索引规则。
+                        if (childFragment != null && !blocked) {
                             int childXml = getXmlResIdFromFragment(childFragment);
                             if (childXml > 0) {
                                 String breadcrumb = buildBreadcrumb(parentBreadcrumb, location);
@@ -237,7 +241,7 @@ public class SearchHelper {
                             }
                         }
 
-                        if (!TextUtils.isEmpty(modTitle) && !TextUtils.isEmpty(keyAttr) && !isHidden) {
+                        if (!TextUtils.isEmpty(modTitle)) {
                             ModEntity mod = new ModEntity();
                             mod.title = modTitle;
                             mod.key = keyAttr;

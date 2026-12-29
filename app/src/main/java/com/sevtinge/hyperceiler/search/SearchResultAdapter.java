@@ -20,6 +20,7 @@ import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.sevtinge.hyperceiler.R;
+import com.sevtinge.hyperceiler.common.utils.Os4FeatureStatus;
 import com.sevtinge.hyperceiler.dashboard.SubSettings;
 import com.sevtinge.hyperceiler.search.data.ModEntity;
 import com.sevtinge.hyperceiler.utils.AppIconCache;
@@ -53,7 +54,12 @@ public class SearchResultAdapter extends CardGroupAdapter<SearchResultAdapter.Mo
     public void refresh(List<ModEntity> newData, String query, boolean isChina) {
         this.modsList.clear();
         if (newData != null) {
-            this.modsList.addAll(newData);
+            // 索引异步重建，首次查询可能仍返回升级前的条目。
+            for (ModEntity item : newData) {
+                if (item != null && !Os4FeatureStatus.isHidden(item.key)) {
+                    this.modsList.add(item);
+                }
+            }
         }
         this.filterString = query;
         this.isChina = isChina;
@@ -134,7 +140,8 @@ public class SearchResultAdapter extends CardGroupAdapter<SearchResultAdapter.Mo
         public void bind(ModEntity ad, boolean isChina, String query,
                          Map<String, Drawable> iconCache, boolean isFirstInGroup,
                          View.OnClickListener listener) {
-            mName.setText(getHighlightedText(ad.title, query, isChina));
+            CharSequence title = Os4FeatureStatus.label(ad.key, ad.title);
+            mName.setText(getHighlightedText(title, query, isChina));
 
             String bc = ad.breadcrumbs;
             if (bc != null && bc.contains("/")) {
@@ -237,14 +244,14 @@ public class SearchResultAdapter extends CardGroupAdapter<SearchResultAdapter.Mo
             return Math.round(itemView.getResources().getDisplayMetrics().density * 36);
         }
 
-        private Spannable getHighlightedText(String text, String query, boolean isChina) {
+        private Spannable getHighlightedText(CharSequence text, String query, boolean isChina) {
             if (TextUtils.isEmpty(text)) {
                 return new SpannableString("");
             }
             Spannable spannable = new SpannableString(text);
             if (TextUtils.isEmpty(query)) return spannable;
 
-            String lText = text.toLowerCase(Locale.ROOT);
+            String lText = text.toString().toLowerCase(Locale.ROOT);
             String lQuery = query.toLowerCase(Locale.ROOT);
 
             if (isChina) {

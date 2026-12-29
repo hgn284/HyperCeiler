@@ -20,6 +20,8 @@ package com.sevtinge.hyperceiler;
 
 import static android.os.Process.killProcess;
 
+import static com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.getHyperOSVersion;
+
 import android.content.Context;
 import android.os.Process;
 import android.os.UserManager;
@@ -27,6 +29,7 @@ import android.os.UserManager;
 import androidx.annotation.NonNull;
 
 import com.sevtinge.hyperceiler.common.log.AndroidLog;
+import com.sevtinge.hyperceiler.common.utils.Os4FeatureStatus;
 import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
 import com.sevtinge.hyperceiler.home.banner.HomePageBannerManager;
 import com.sevtinge.hyperceiler.home.safemode.AppCrashStore;
@@ -65,6 +68,7 @@ public class Application extends fan.app.Application
     public void onCreate() {
         super.onCreate();
         if (com.sevtinge.hyperceiler.libhook.provider.HomeDockGlassProvider.isProcess(this)) return;
+        Os4FeatureStatus.initialize((int) getHyperOSVersion() == 4);
         // 应用启动阶段，预热非 UI 任务（如 Shell、语言包、权限检查）
         AppInitializer.initOnAppCreate(this);
         syncHookAvailabilityIfUnlocked();

@@ -35,6 +35,7 @@ import androidx.annotation.Nullable;
 import androidx.preference.Preference;
 import androidx.preference.PreferenceViewHolder;
 
+import com.sevtinge.hyperceiler.common.utils.Os4FeatureStatus;
 import com.sevtinge.hyperceiler.utils.SettingLauncherHelper;
 import com.sevtinge.hyperceiler.core.R;
 import com.sevtinge.hyperceiler.dashboard.SubSettings;
@@ -53,6 +54,7 @@ public class RecommendPreference extends Preference
     private Context mContext;
     private int mTopMargin;
     private boolean mNeedClear;
+    private boolean mHiddenForEmptyRecommendations;
     private String mRecommendTips;
     private TextView mRecommendTipsTv;
     private final List<RelativeLayout> mItemList = new ArrayList<>();
@@ -103,9 +105,23 @@ public class RecommendPreference extends Preference
     }
 
     public void addRecommendView(String title, Intent intent, Class<?> fclazz, Bundle args, int titleResId) {
+        String key = args == null ? null : args.getString(":settings:fragment_args_key");
+        if (key == null && args != null) key = args.getString("key");
+        if (Os4FeatureStatus.isHidden(key)) {
+            // 先加入的推荐可能全部不可用，后续仍可能有可用项。
+            if (mItemList.isEmpty() && isVisible()) {
+                mHiddenForEmptyRecommendations = true;
+                setVisible(false);
+            }
+            return;
+        }
+        if (mHiddenForEmptyRecommendations) {
+            mHiddenForEmptyRecommendations = false;
+            setVisible(true);
+        }
         RelativeLayout parent = (RelativeLayout) LayoutInflater.from(mContext).inflate(R.layout.preference_recommend_item, null);
         TextView textView = parent.findViewById(R.id.recommend_item);
-        textView.setText(title);
+        textView.setText(Os4FeatureStatus.label(key, title));
         textView.setOnClickListener(view -> {
             String fname = fclazz.getName();
             if (intent == null) {
