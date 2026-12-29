@@ -6,6 +6,7 @@ import android.content.Context;
 
 import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
 import com.sevtinge.hyperceiler.common.utils.shell.ShellInit;
+import com.sevtinge.hyperceiler.home.banner.HomePageBannerManager;
 import com.sevtinge.hyperceiler.home.manager.PageDecorator;
 import com.sevtinge.hyperceiler.libhook.utils.api.ThreadPoolManager;
 import com.sevtinge.hyperceiler.libhook.utils.pkg.CheckModifyUtils;
@@ -22,7 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import io.github.libxposed.service.XposedServiceHelper;
 
-/** 按应用和首页的生命周期执行初始化。首帧之前的步骤均在主线程依次完成。 */
+/** 按应用和首页的生命周期执行初始化。首页预取仅使用应用上下文，界面操作仍在主线程完成。 */
 public final class AppInitializer {
     private AppInitializer() {}
 
@@ -39,6 +40,7 @@ public final class AppInitializer {
     }
 
     public static void initOnActivityCreate(HomePageActivity activity) {
+        HomePageBannerManager.prepareSignature(activity);
         PageDecorator.decorate(activity);
         LogServiceUtils.init(activity);
     }

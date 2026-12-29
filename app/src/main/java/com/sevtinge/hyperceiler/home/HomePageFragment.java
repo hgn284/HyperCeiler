@@ -99,7 +99,6 @@ public class HomePageFragment extends BasePreferenceFragment implements OnComple
 
     private LinearLayout mSearchResultLinearLayout;
 
-    private HeaderAdapter mHeaderAdapter;
     private ProxyHeaderViewAdapter mProxyAdapter;
     private String mLastHomeStateSignature;
     private boolean mSkipNextResumeStateCheck;
@@ -433,10 +432,7 @@ public class HomePageFragment extends BasePreferenceFragment implements OnComple
 
     private void scheduleHeaderRefresh() {
         mMainHandler.removeCallbacks(mRefreshHeaderTask);
-        if (mDeferredPreloadTask != null) {
-            mMainHandler.removeCallbacks(mDeferredPreloadTask);
-            mDeferredPreloadTask = null;
-        }
+        // 提示栏刷新与图标预加载互不依赖。仅列表重建或视图销毁时撤回预加载。
         if (mListView != null) {
             mListView.removeCallbacks(mRefreshHeaderTask);
             mListView.post(mRefreshHeaderTask);
@@ -474,9 +470,7 @@ public class HomePageFragment extends BasePreferenceFragment implements OnComple
         mLastHomeStateSignature = HeaderManager.computeHomeStateSignature(context, displayHeaders);
         mSkipNextResumeStateCheck = true;
 
-        mHeaderAdapter = new HeaderAdapter(this, displayHeaders);
-        mHeaderAdapter.setHasStableIds(true);
-        mProxyAdapter = new ProxyHeaderViewAdapter(mHeaderAdapter);
+        mProxyAdapter = new ProxyHeaderViewAdapter(new HeaderAdapter(this, displayHeaders));
 
         LinearLayoutManager manager = new LinearLayoutManager(context) {
             @Override
@@ -495,7 +489,7 @@ public class HomePageFragment extends BasePreferenceFragment implements OnComple
         }
         mProxyAdapter.updateGroupInfo();
 
-        // 预加载所有需要图标的 header，全部完成后再刷新列表
+        // 首屏之后按需预加载图标，避免阻塞首次绘制。
         List<String> packageNames = new ArrayList<>();
         for (Header h : displayHeaders) {
             if (h.fragment != null && !TextUtils.isEmpty(h.summary) && h.id != R.id.various) {
@@ -677,6 +671,12 @@ public class HomePageFragment extends BasePreferenceFragment implements OnComple
     public void onDestroyView() {
         mSearchGeneration++;
         mIsInActionMode = false;
+        if (mDeferredPreloadTask != null) {
+            mMainHandler.removeCallbacks(mDeferredPreloadTask);
+            mDeferredPreloadTask = null;
+        }
+        if (mListView != null) mListView.setAdapter(null);
+        mProxyAdapter = null;
         super.onDestroyView();
         HomePageBannerManager.setRefreshCallback(null);
         stopTipAutoRefresh();

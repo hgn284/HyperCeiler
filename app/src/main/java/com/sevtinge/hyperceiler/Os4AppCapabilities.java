@@ -14,12 +14,13 @@ import android.provider.Settings;
 
 import com.sevtinge.hyperceiler.libhook.utils.api.PropUtils;
 
+import java.io.File;
 import java.util.function.IntPredicate;
 
 /** 只读当前用户能访问的原厂能力。仅在对应入口需要时查询，查询失败时保留旧入口。 */
 public final class Os4AppCapabilities implements IntPredicate {
     private final Context app;
-    private final long[] expiry = new long[LEGACY_USB + 1];
+    private final long[] expiry = new long[LEGACY_TASK_MENU + 1];
     private int available;
 
     public Os4AppCapabilities(Context context) {
@@ -82,6 +83,8 @@ public final class Os4AppCapabilities implements IntPredicate {
             }
             case NATIVE_THEME_IMPORT -> nativeThemeImport(pm);
             case LEGACY_USB -> missingUsbChooser(pm);
+            case LEGACY_RESIZE -> missingResizeClasses(pm);
+            case LEGACY_TASK_MENU -> missingTaskMenu(pm);
             default -> false;
         };
     }
@@ -89,6 +92,36 @@ public final class Os4AppCapabilities implements IntPredicate {
     private static boolean availableBase(ApplicationInfo info) {
         return info != null && info.enabled && (info.flags & ApplicationInfo.FLAG_SUSPENDED) == 0
             && (info.splitSourceDirs == null || info.splitSourceDirs.length == 0);
+    }
+
+    private static boolean missingTaskMenu(PackageManager pm) throws PackageManager.NameNotFoundException {
+        var home = pm.getPackageInfo("com.miui.home", PackageManager.GET_META_DATA);
+        var info = home.applicationInfo;
+        long version = home.getLongVersionCode();
+        // 只匹配两版已核实没有旧菜单类的纯原生桌面，带分包或字节码的桌面保留原入口。
+        return (version == 801030343L || version == 801027719L) && active(info) && availableBase(info)
+            && (info.flags & ApplicationInfo.FLAG_HAS_CODE) == 0 && info.metaData != null
+            && info.metaData.getBoolean("hyperos_package")
+            && "libapp_launcher.so".equals(info.metaData.getString("hyperos_app_lib_name"));
+    }
+
+    private static boolean missingResizeClasses(PackageManager pm) throws PackageManager.NameNotFoundException {
+        if (Build.VERSION.SDK_INT != 37) return false;
+        var ui = pm.getPackageInfo("com.android.systemui", PackageManager.GET_SHARED_LIBRARY_FILES);
+        var info = ui.applicationInfo;
+        if (ui.getLongVersionCode() != 202602260L || !active(info) || !availableBase(info)
+            || info.sourceDir == null || info.sharedLibraryFiles == null) return false;
+        for (String library : info.sharedLibraryFiles) {
+            if ("/system_ext/framework/Miui-WindowManager-Shell.jar".equals(library)) {
+                // 同版本系统界面有不同的窗口库。只读两个文件的长度，不扫描内容，也不加载外部代码。
+                return knownResizePair(new File(info.sourceDir).length(), new File(library).length());
+            }
+        }
+        return false;
+    }
+
+    static boolean knownResizePair(long ui, long shell) {
+        return (ui == 52_432_573L && shell == 8_779_959L) || (ui == 52_321_431L && shell == 8_670_751L);
     }
 
     private static boolean nativeThemeImport(PackageManager pm) throws PackageManager.NameNotFoundException {

@@ -30,6 +30,8 @@ public final class Os4FeatureStatus {
     public static final int NATIVE_RECORDER = 11;
     public static final int NATIVE_THEME_IMPORT = 12;
     public static final int LEGACY_USB = 13;
+    public static final int LEGACY_RESIZE = 14;
+    public static final int LEGACY_TASK_MENU = 15;
     private static final String UNAVAILABLE = "（OS4不适用）";
     private static volatile boolean enabled;
     private static BooleanSupplier tablet;
@@ -68,7 +70,8 @@ public final class Os4FeatureStatus {
     private static boolean unavailable(int state) {
         return (state == TABLET_ONLY && !tablet.getAsBoolean())
             || (state == FOLD_ONLY && !foldable.getAsBoolean())
-            || ((state == GALLERY_NATIVE || state == LEGACY_USB) && capabilities.test(state));
+            || (state == LEGACY_TASK_MENU && !tablet.getAsBoolean() && !foldable.getAsBoolean() && capabilities.test(state))
+            || ((state == GALLERY_NATIVE || state == LEGACY_USB || state == LEGACY_RESIZE) && capabilities.test(state));
     }
 
     public static boolean isUnavailable(String key) {
@@ -231,6 +234,18 @@ public final class Os4FeatureStatus {
             // 新页面缺少旧模式映射，原反向充电编号已用于网络摄像头，不能照搬旧选项。
             case "prefs_key_system_settings_usb_mode_choose":
                 return LEGACY_USB;
+
+            // 两套已核实的系统界面与窗口库只有接口存根，缺少无极缩放所需的尺寸、策略及任务实现类。
+            case "prefs_key_system_ui_force_freeform_resize":
+                return LEGACY_RESIZE;
+
+            // 直板机的这两版纯原生桌面没有旧多开菜单类。系统能创建第二个任务，当前桌面却未接入独立的多开动作。
+            case "prefs_key_home_other_tasks_shortcut_menu":
+                return LEGACY_TASK_MENU;
+
+            // 已验证原厂空白控件在模块回调下不再填入勿扰文字和朗读描述，关闭后恢复。已有文字清除、锁屏动画与翻转屏待验，原因是仅在隔离环境执行了绑定回调。
+            case "prefs_key_system_ui_lock_screen_not_disturb_mode":
+                return PARTIAL;
 
             // 系统设置已原生提供清脆和坚实两种触感时，无需重复解锁。旧触感页面仍保留入口。
             case "prefs_key_system_settings_novelty_haptic":

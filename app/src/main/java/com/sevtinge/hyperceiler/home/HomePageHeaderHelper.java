@@ -26,24 +26,19 @@ public class HomePageHeaderHelper {
         }
 
         refreshHeaderViews(context, adapter, listener);
-        refreshFooterGuide(context, adapter);
+        adapter.setFooterVisible(HeaderManager.shouldShowCantSeeAppsGuide(context));
     }
 
     private static void refreshHeaderViews(Context context, ProxyHeaderViewAdapter adapter, View.OnClickListener listener) {
-        View oldView = adapter.getRemoveHintView();
-        LinearLayout masterContainer;
-        boolean isNewContainer = false;
-        if (oldView instanceof LinearLayout linearLayout) {
-            masterContainer = linearLayout;
-            masterContainer.removeAllViews();
-        } else {
+        LinearLayout masterContainer = adapter.getHeader();
+        boolean isNewContainer = masterContainer == null;
+        if (isNewContainer) {
             masterContainer = new LinearLayout(context);
             masterContainer.setOrientation(LinearLayout.VERTICAL);
             masterContainer.setLayoutParams(new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ));
-            isNewContainer = true;
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        } else {
+            masterContainer.removeAllViews();
         }
 
         List<View> bannerViews = HomePageBannerHelper.getBannerViews(context, listener);
@@ -53,45 +48,20 @@ public class HomePageHeaderHelper {
         }
 
         View tipView = HomePageTipHelper.getTipView(context);
-        removeFromParent(tipView);
-        masterContainer.addView(tipView);
-
-        if (masterContainer.getChildCount() > 0) {
-            if (isNewContainer) {
-                if (oldView != null) {
-                    adapter.removeRemovableHintView(oldView);
-                }
-                adapter.addRemovableHintView(masterContainer);
-            } else {
-                masterContainer.requestLayout();
-                masterContainer.invalidate();
-            }
-            return;
+        if (tipView != null) {
+            removeFromParent(tipView);
+            masterContainer.addView(tipView);
         }
 
-        if (oldView != null) {
-            adapter.removeRemovableHintView(oldView);
+        if (masterContainer.getChildCount() == 0) {
+            adapter.setHeader(null);
+        } else if (isNewContainer) {
+            adapter.setHeader(masterContainer);
         }
     }
 
-    private static void refreshFooterGuide(Context context, ProxyHeaderViewAdapter adapter) {
-        View oldFooter = adapter.getFooterHintView();
-        if (!HeaderManager.shouldShowCantSeeAppsGuide(context)) {
-            if (oldFooter != null) {
-                adapter.removeFooterHintView(oldFooter);
-            }
-            return;
-        }
-
-        View footer = createCantSeeAppsGuideView(context);
-        removeFromParent(footer);
-        if (oldFooter != null) {
-            adapter.removeFooterHintView(oldFooter);
-        }
-        adapter.addFooterHintView(footer);
-    }
-
-    private static View createCantSeeAppsGuideView(Context context) {
+    // 列表请求末项时才加载引导布局。重绑页首不再重复创建、移除和插入同一项。
+    public static View createCantSeeAppsGuideView(Context context) {
         Context themedContext = new ContextThemeWrapper(context, com.sevtinge.hyperceiler.R.style.HomeNavigatorContentTheme);
         LayoutInflater inflater = LayoutInflater.from(themedContext);
         View view = inflater.inflate(com.sevtinge.hyperceiler.core.R.layout.preference_recommend, null, false);
@@ -103,7 +73,6 @@ public class HomePageHeaderHelper {
             itemTextView.setText(com.sevtinge.hyperceiler.core.R.string.help_cant_see_apps_guide);
         }
         if (container != null) {
-            container.removeAllViews();
             container.addView(itemView);
         }
 
