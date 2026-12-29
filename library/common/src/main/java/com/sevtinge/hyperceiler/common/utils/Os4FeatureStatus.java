@@ -177,6 +177,8 @@ public final class Os4FeatureStatus {
             case "prefs_key_home_layout_hotseats_margin_horizontal":
             // 已验证底栏左右边距与其余四项同时开启时，取消拖动和松手后的最终归位正常。未确认单项各档，原因是只测了组合，松手瞬间也未达标。
             case "prefs_key_home_layout_hotseats_margin_horizontal_enable":
+            // 已验证开关可关闭再开启，行列控件的可用状态和布局标志同步变化。未确认桌面实际能否按自定义行列重新排列，原因是本次保留原有桌面布局，未向桌面应用配置。
+            case "prefs_key_home_layout_unlock_grids_new":
             // 已验证桌面下边距与其余四项同时开启时，取消拖动和松手后的最终归位正常。未确认单项各档，原因是只测了组合，松手瞬间也未达标。
             case "prefs_key_home_layout_workspace_padding_bottom":
             // 已验证桌面下边距与其余四项同时开启时，取消拖动和松手后的最终归位正常。未确认单项各档，原因是只测了组合，松手瞬间也未达标。
@@ -197,10 +199,14 @@ public final class Os4FeatureStatus {
             case "prefs_key_home_layout_icon_scale_enable":
             // 已验证兼容时桌面和天气页均隐藏告警。未确认不兼容时能否正确提示，原因是本机未触发不兼容分支。
             case "prefs_key_home_is_rust_no_support":
+            // 已验证开关可关闭再开启，偏好快照同步改变。未确认系统是否停止提前启动应用，原因是本次仅在设置页隔离验证，未将配置交给系统框架。
+            case "prefs_key_home_other_disable_prestart":
             // 已验证普通底栏强制浅色和深色会改变亮度并能还原。未确认其他区域和跟随系统切换，原因是仅采集了底栏两侧颜色。
             case "prefs_key_home_other_home_mode":
             // 已验证一次可显示六个快捷项且顺序正确。重复开启后不能稳定显示六项，原因是相同配置再次仅显示前四项，差异来源待查。
             case "prefs_key_home_other_shortcut_remove_restrictions":
+            // 已验证开关可关闭再开启，布局数据中的举报显示标志随之变化。未确认卸载提示中举报入口是否隐藏，原因是本次未发起卸载操作。
+            case "prefs_key_home_title_hide_report_text":
             // 已验证开关和配置标记同步变化并可还原。未确认负一屏实际接收组件，原因是只检查了设置页面，未进行跨屏拖放。
             case "prefs_key_home_widget_allow_moved_to_minus_one_screen":
             // 已验证预设切换和时长变化，短预览只提交一次。未确认实际振感和厂商自定义振动，原因是系统计数不能区分单次预览。
@@ -317,9 +323,9 @@ public final class Os4FeatureStatus {
             case "prefs_key_screenshot_unlock_minimum_crop_limit":
             // 已验证模拟界面中的智能打码选项可由不可用改为可用并恢复。未确认系统菜单或实际打码效果，原因是只模拟了功能状态，未在截屏编辑器中操作。
             case "prefs_key_screenshot_unlock_privacy_marking":
-            // 已验证重启后耗电排行的五行均显示耗电量和百分比，屏幕行保留三段信息。未确认处理器用时，原因是实测应用行没有显示该项。
+            // 已验证自然放电时排行五行都有毫安时和百分比，屏幕行保留三段信息。未确认处理器用时，原因是三帧均未检出该字段，无法确认原始用时是否可用。
             case "prefs_key_security_center_unlock_screen_time":
-            // 已验证温度、电压、电池技术、状态、循环次数和电流均与系统读数一致。未确认新版低电流显示，原因是未能确定新版已加载，也未遇到稳定的非零且低于十毫安的电流。
+            // 已验证放电时温度、电压、电池技术、状态和循环次数。旧版实时电流停在打开页面时的读数，原因是只在页面或系统事件触发时更新。新增定时刷新及低电流显示仍需真机复核。
             case "prefs_key_secutity_center_battery_show_more_info":
             // 已验证手机管家旧管理页由八行增至十二行，新增应用可选且默认未勾选。未确认系统实际显示气泡，原因是新版系统入口不同，未触发气泡通知。
             case "prefs_key_security_center_remove_conversation_bubble_settings_restriction":
@@ -331,10 +337,22 @@ public final class Os4FeatureStatus {
             case "prefs_key_security_center_blurradius":
             // 已验证设置页的叠加层色块可从红色变为绿色并恢复。未确认侧边栏的实际叠加颜色，原因是仅检查了预览色块，未向手机管家应用配置。
             case "prefs_key_security_center_color":
+            // 已验证关闭杜比弹窗选项可独立切换并恢复。未确认播放时能否免去弹窗，原因是只测了设置页，未播放视频。
+            case "prefs_key_security_center_dolby_open":
             // 已验证模块设置中隐藏侧边栏的开关控制侧滑选项的显示，关闭后仍保留子项选择。未确认侧边栏能否真正隐藏，原因是测试使用临时配置，未操作系统侧栏。
             case "prefs_key_security_center_hide_sidebar":
+            // 已验证背景开关控制图标反色选项，关闭再开启时保留选择。未确认图标实际颜色，原因是未打开系统侧边栏。
+            case "prefs_key_security_center_invert_color":
             // 已验证在模块页关闭主开关会隐藏此项，再次开启可继续使用上次选择。未确认隐藏后能否通过侧滑展开，原因是仅在临时配置中测试了设置联动。
             case "prefs_key_security_center_leave_open":
+            // 已验证移除游戏提示选项能开启、重建后保持并关闭。未确认实际游戏提示是否隐藏，原因是未启动游戏模式。
+            case "prefs_key_security_center_remove_game_toast":
+            // 已验证听歌识曲主开关能控制方式和目标两项，重建页面后保留选择。未确认实际跳转，原因是测试没有启动识曲。
+            case "prefs_key_security_center_sidebar_bgm_enable":
+            // 已验证两种拦截方式可切换和恢复，重建后仍为所选项。未确认实际分发路径，原因是只测试了模块设置页。
+            case "prefs_key_security_center_sidebar_bgm_hook_route":
+            // 已验证目标可改为本应用组件，重建后保留且能恢复。未确认识曲能否跳转，原因是只核实了目标存在，未启动它。
+            case "prefs_key_security_center_sidebar_bgm_target_activity":
             // 已验证开关可同时启用三项提示线颜色设置，关闭后恢复。未确认系统侧边栏能否显示自定义提示线，原因是本机手势模式下未出现可见提示线。
             case "prefs_key_security_center_sidebar_line_color":
             // 已验证深色背景的提示线色块可修改并恢复。未确认深色页面的实际线条颜色，原因是本机采用手势模式，深色测试页没有显示提示线。
@@ -347,6 +365,8 @@ public final class Os4FeatureStatus {
             case "prefs_key_security_center_unlock_enhance_contours":
             // 已验证模块中的动态画面补偿开关可独立切换，重建后状态保持。未确认补偿入口和视频流畅度，原因是只测了设置页，未在视频工具箱中播放视频。
             case "prefs_key_security_center_unlock_memc":
+            // 已验证新版视频工具箱开关可切换，页面重建后状态保留。未确认工具箱实际样式，原因是只在模块内使用临时配置。
+            case "prefs_key_security_center_unlock_new_vb":
             // 已验证模块中的极清播放开关可与其他画质选项分别设置，重建页面后保持。未确认工具箱入口和实际清晰度，原因是测试未打开手机管家视频工具箱。
             case "prefs_key_security_center_unlock_s_resolution":
             // 已验证模拟设置列表可新增录音场景一行，关闭后恢复，其他无关选项不变。未确认录音机实际入口与录音效果，原因是仅做了离屏显示测试。
@@ -407,6 +427,8 @@ public final class Os4FeatureStatus {
             case "prefs_key_system_ui_show_charging_c_more":
             // 已验证系统短提示框会模糊底图细纹，左右底色互换后明暗差随之反转。未确认模块开关能增强模糊，原因是开、关、恢复三档共九帧表现相同。
             case "prefs_key_system_framework_background_blur_toast":
+            // 已验证选择样式二时可独立开关亮度百分比，切换样式后仍保留选择。未确认控制中心实际显示效果，原因是按住亮度条即使不移动也可能改写自动亮度设置。
+            case "prefs_key_system_showpct_title":
             // 已验证默认版显示未包含系统端支持的提示并禁用重置，配套版本恢复可操作，换回默认版再次禁用。未确认实际重置效果，原因是未点击或改变熔断状态。
             case "prefs_key_system_ui_status_bar_boot_fuse_reset_request":
             // 已验证默认版禁用状态栏跟随并保留原选择，配套版本可操作，换回后再次禁用。未确认跟随动画，原因是默认版缺少系统端支持，配套版本只检查了控件。
@@ -419,7 +441,7 @@ public final class Os4FeatureStatus {
             case "prefs_key_system_ui_statusbar_battery_detail_custom_temp_path":
             // 已验证硬件指示器在状态栏左右两侧均能随开关出现和消失，两次常规操作都成功。未确认频繁刷新时是否稳定，原因是此前偶发的显示故障还没有复核。
             case "prefs_key_system_ui_statusbar_battery_detail_enable":
-            // 已验证满电接通交流电时，开启仅充电显示后指示器消失，关闭后恢复。未确认从放电切回充电时能否自动显示，原因是测试期间一直满电接电。
+            // 已验证真实放电时普通模式显示，开启仅充电显示后隐藏。未确认充电后是否自动恢复，原因是尚无符合对照条件的充电样本。
             case "prefs_key_system_ui_statusbar_battery_detail_in_charge":
             // 已验证关闭强制小数时，六次观察到整数温度。未确认开启后同一整数会否补显示小数点和零，原因是温度随时间变化，未能在相同整数下重复对照。
             case "prefs_key_system_ui_statusbar_battery_detail_temp_decimal":

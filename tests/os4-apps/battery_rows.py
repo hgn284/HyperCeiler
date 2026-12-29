@@ -33,6 +33,7 @@ assert 'getIntProperty(10)' not in src
 assert src.count('getSystemService(BatteryManager::class.java)') == 1
 fixture = """
 import java.lang.reflect.Method
+private var currentUpdates: AutoCloseable? = null
 private const val TAG = "test"
 private const val packageName = "test"
 private object XposedLog { fun e(vararg args: Any?) {} }
@@ -122,6 +123,12 @@ fun main() {
     res.configuration.language="en"
     ensureDynamicBatteryPreferences(res)
     check(added.size==11 && res.reads==11 && added.all { (it.props[METHOD_SET_TITLE] as String).startsWith("en") })
+    var closed=0
+    currentUpdates=AutoCloseable { closed++ }
+    screen()
+    check(currentUpdates==null && closed==1)
+    clearCapturedPreferences()
+    check(closed==1)
     screen()
     failAdd=true
     ensureDynamicBatteryPreferences(res)

@@ -314,14 +314,21 @@ object MoreBatteryInfoNew : BaseHook() {
         val fragmentClass = findClassIfExists(CHARGE_PROTECT_FRAGMENT_CLASS) ?: return
         val preferenceClass = findClassIfExists("androidx.preference.Preference")
 
-        // Only release the captured screen if this is still the current fragment.
-        registerHotReloadCleanup { clearCapturedPreferences() }
+        // 页面销毁时只释放本页的观察器，热重载时使全部旧回调失效。
+        registerHotReloadCleanup {
+            currentUpdatesAllowed = false
+            clearCapturedPreferences()
+        }
         if (fragmentClass.declaredMethods.any { it.name == "onDestroy" && it.parameterCount == 0 }) {
             runCatching {
                 fragmentClass.interceptHookMethod("onDestroy") { chain ->
                     if (batteryFragment === chain.thisObject) clearCapturedPreferences()
                     chain.proceed()
                 }
+                // 只在能拦截销毁且具备完整可见性接口时使用定时更新。
+                currentUpdatesAllowed = android.os.Build.VERSION.SDK_INT >= 37 &&
+                    fragmentClass.getMethod("isResumed").returnType == Boolean::class.javaPrimitiveType &&
+                    fragmentClass.getMethod("getView").returnType == android.view.View::class.java
             }.onFailure { debugCallbackError("Release battery preferences", it) }
         }
 
@@ -675,13 +682,9 @@ object MoreBatteryInfoNew : BaseHook() {
             resolveStatusText(batteryIntent, modRes)
         )
 
-        setPreferenceText(
-            currentNowPreference,
-            resolveCurrentNowText(batteryManager)
-        )
-        if (BuildConfig.DEBUG && !currentTraceSent && currentNowPreference != null) {
-            currentTraceSent = true
-            android.util.Log.i("HCTargetPath", "BATTERY_CURRENT_V2")
+        // 旧版没有可用窗口时仍使用原来的单次刷新。
+        if (currentNowPreference != null && !ensureCurrentUpdates(batteryManager)) {
+            showCurrentNow(resolveCurrentNowText(batteryManager))
         }
 
         setPreferenceText(
@@ -967,6 +970,48 @@ object MoreBatteryInfoNew : BaseHook() {
         }
     }
 
+    @Volatile private var currentUpdatesAllowed = false
+    private var currentUpdates: ChargeCurrentUpdates? = null
+
+    private fun showCurrentNow(value: String) {
+        val row = currentNowPreference ?: return
+        if (runCatching { row.callMethod(METHOD_GET_TEXT)?.toString() }.getOrNull() == value) return
+        setPreferenceText(row, value)
+        if (BuildConfig.DEBUG && !currentTraceSent) {
+            currentTraceSent = true
+            android.util.Log.i("HCTargetPath", if (currentUpdates != null) "BATTERY_CURRENT_VISIBLE_V3" else "BATTERY_CURRENT_V2")
+        }
+    }
+
+    @Synchronized
+    private fun ensureCurrentUpdates(manager: BatteryManager?): Boolean {
+        if (!currentUpdatesAllowed) return false
+        if (currentUpdates != null) return true
+        val fragment = batteryFragment ?: return false
+        val activity = runCatching { fragment.callMethod("getActivity") as? Activity }.getOrNull() ?: return false
+        if (activity.isFinishing || activity.isDestroyed) return false
+        val updates = ChargeCurrentUpdates(
+            window = activity.window?.decorView ?: return false,
+            visible = {
+                val view = fragment.callMethod("getView") as? android.view.View
+                batteryFragment === fragment && currentNowPreference != null &&
+                    !activity.isFinishing && !activity.isDestroyed &&
+                    view != null && view.isAttachedToWindow && view.isShown &&
+                    fragment.callMethod("isResumed") == true
+            },
+            read = { resolveCurrentNowText(manager) },
+            display = { if (batteryFragment === fragment) showCurrentNow(it) }
+        )
+        return runCatching {
+            updates.start()
+            currentUpdates = updates
+            true
+        }.getOrElse {
+            updates.close()
+            false
+        }
+    }
+
     private fun resolveCurrentNowText(batteryManager: BatteryManager?): String {
         val microamps = try {
             batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
@@ -1097,7 +1142,10 @@ object MoreBatteryInfoNew : BaseHook() {
         }
     }
 
+    @Synchronized
     private fun clearCapturedPreferences() {
+        currentUpdates?.close()
+        currentUpdates = null
         rowConfiguration = null
         batteryInfoCategory = null
         batteryHealthPreference = null
