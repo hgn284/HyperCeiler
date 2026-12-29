@@ -34,6 +34,7 @@ public final class Os4FeatureStatus {
     public static final int LEGACY_HOME = 15;
     public static final int LEGACY_CAMERA = 16;
     public static final int LEGACY_RECORDER = 17;
+    public static final int NATIVE_WALLPAPER = 18;
     private static final String UNAVAILABLE = "（OS4不适用）";
     private static volatile boolean enabled;
     private static BooleanSupplier tablet;
@@ -63,6 +64,7 @@ public final class Os4FeatureStatus {
     private static boolean hidden(int state) {
         if (state == HIDDEN) return true;
         if (state == NATIVE_HAPTIC) return nativeHaptic.getAsBoolean();
+        if (state == NATIVE_WALLPAPER) return capabilities.test(state);
         if (state < NATIVE_DOUBLE_PRESS || state > NATIVE_THEME_IMPORT) return false;
         if ((state == NATIVE_TAPLUS || state == NATIVE_AOD_TIME)
             && (tablet.getAsBoolean() || foldable.getAsBoolean())) return false;
@@ -257,6 +259,10 @@ public final class Os4FeatureStatus {
             case "prefs_key_theme_manager_restore_local_import":
                 return NATIVE_THEME_IMPORT;
 
+            // 原厂壁纸资源已允许超级壁纸，且主题设置页可用时，无需重复解锁。资源或入口不明时保留开关。
+            case "prefs_key_miwallpaper_unlock_super_wallpaper":
+                return NATIVE_WALLPAPER;
+
             // 两版原厂设置仍有旧选择器声明，但已无对应实现类，禁止弹窗规则不能在新页面生效。
             case "prefs_key_system_settings_usb_mode":
             // 新页面缺少旧模式映射，原反向充电编号已用于网络摄像头，不能照搬旧选项。
@@ -335,6 +341,54 @@ public final class Os4FeatureStatus {
             case "prefs_key_sound_recorder_disable_ai_watermark":
                 return LEGACY_RECORDER;
 
+            // 已验证两类自建窗口均可全屏、小窗来回切换。其他应用和关闭对照待验，原因是系统进程沿用原配置且测试指定了窗口模式。
+            case "prefs_key_system_framework_disable_freeform_blacklist":
+            // 已验证贴边小窗的前台判定可切换并恢复。实际贴边和生命周期待验，原因是空白测试页没有可确认的贴边手柄。
+            case "prefs_key_system_framework_freeform_foreground_pin":
+            // 已验证跳转总开关可控制传送门的小窗提示。实际跳转待验，原因是本版安卓系统未注册旧规则且原有接口参数已变化。
+            case "prefs_key_system_framework_freeform_jump":
+            // 已验证传送门能按条件产生小窗提示且匹配后清除。真实跨进程起窗待验，原因是当前系统未注册旧接收路径。
+            case "prefs_key_system_framework_freeform_content_extension":
+            // 已验证自建跨应用分享请求能进入小窗判定，普通请求保留。实际分享起窗待验，原因是当前系统未注册旧跳转规则。
+            case "prefs_key_system_framework_freeform_app_share":
+            // 已验证健康开屏广告判定可被关闭并恢复。真实启动画面待验，原因是未访问账户状态或加载在线广告。
+            case "prefs_key_health_disable_splash_ad":
+            // 已验证商店详情空对象的开屏推广判定可关闭并恢复。其他广告位待验，原因是未加载在线推广。
+            case "prefs_key_market_disable_ads":
+            // 已验证商店两条推送弹窗判定可关闭并恢复。实际弹窗待验，原因是未触发真实通知召回。
+            case "prefs_key_market_disable_start_push_dialog":
+            // 已验证游戏配置仅替换地区标志，显卡能力和嵌套状态保留。实际推广位待验，原因是未打开游戏中心或加载推广。
+            case "prefs_key_securityadd_disable_gb_ads":
+            // 已验证彩铃模式和通知参数在空对象中可关闭并恢复。真实来电待验，原因是未拨打或接听电话。
+            case "prefs_key_incallui_hide_crbt":
+            // 已验证原厂浏览器无参开发者模式读取方法和开启回调。实际菜单待验，原因是未打开用户浏览器。
+            case "prefs_key_browser_debug_mode":
+            // 已验证系统更新的两类自动更新弹窗判定可拦截并恢复。真实提示待验，原因是未发起系统更新。
+            case "prefs_key_updater_diable_dialog":
+            // 已验证原厂截图的复制限制标志可切换并复原。实际写入待验，原因是未操作真实剪贴板。
+            case "prefs_key_screenshot_unlock_copy_to_clipboard":
+            // 已验证实时字幕的机型判定可在三种独立样本中切换。实际字幕待验，原因是未采集真实音频。
+            case "prefs_key_aiasst_ai_captions":
+            // 已验证选择小米云时两种关闭同步的请求可被拦截，其他请求保留。相册页面与实际备份待验，原因是本机新版相册缺少旧版入口且未访问账户。
+            case "prefs_key_gallery_backup_server":
+            // 已验证网络类型菜单的隐藏判定可关闭并恢复。真实运营商菜单待验，原因是未修改网络设置。
+            case "prefs_key_phone_disable_remove_network_mode":
+            // 已验证通话辅助能力和非空样本的两项配置标记可切换，空配置保持不变。通话期间的实际表现待验，原因是未发起真实通话。
+            case "prefs_key_phone_unlock_voice_link":
+            // 已验证两类副卡菜单的隐藏判定可切换。通话期间副卡上网待验，原因是未改写通信设置或实际通话。
+            case "prefs_key_phone_vice_slot_volte":
+            // 已验证智能双卡的菜单能力仅在指定调用内变更，保留整数模式和原始参数。实际切换待验，原因是仍受机型和插卡条件限制。
+            case "prefs_key_phone_smart_dual_sim":
+            // 已验证显示控制码读取回调可返回零并恢复。实际调度待验，原因是未改变真实温控或显示配置。
+            case "prefs_key_powerkeeper_disable_get_display_ctrl_code":
+            // 已验证三个参数的刷新率方法能按开关拦截，双参数路径保留。真实刷新率上限待验，原因是未更改屏幕实际档位。
+            case "prefs_key_powerkeeper_lock_max_fps":
+            // 已验证批量恢复请求可拦截，零项和单项保留。系统持久化待验，原因是未改写真实白名单。
+            case "prefs_key_powerkeeper_prevent_recovery_of_battery_optimization_whitelist":
+            // 已验证独立休眠配置列表能加入目标服务并恢复。真实休眠联网待验，原因是未更改系统名单或网络状态。
+            case "prefs_key_powerkeeper_gms_doze_fix":
+            // 已验证独立原厂对象的静态高刷开关可预置并恢复。实际帧率待验，原因是未写入系统设置且原厂非空配置仍能覆盖该值。
+            case "prefs_key_various_custom_refresh_rate":
             // 已验证原厂空白下载任务可以展开链接并保留来源和描述。真实详情页待验，原因是未打开用户下载记录。
             case "prefs_key_downloads_ui_always_show_link":
             // 已验证自建小窗调整位置后冷启动恢复同一边界，切回全屏也能保持。关闭对照待验，原因是系统进程已启用记忆。

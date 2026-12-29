@@ -20,7 +20,7 @@ import java.util.function.IntPredicate;
 /** 只读当前用户能访问的原厂能力。仅在对应入口需要时查询，查询失败时保留旧入口。 */
 public final class Os4AppCapabilities implements IntPredicate {
     private final Context app;
-    private final long[] expiry = new long[LEGACY_RECORDER + 1];
+    private final long[] expiry = new long[NATIVE_WALLPAPER + 1];
     private int available;
 
     public Os4AppCapabilities(Context context) {
@@ -82,6 +82,7 @@ public final class Os4AppCapabilities implements IntPredicate {
                         .invoke(null, "ro.vendor.audio.playbackcapture.screen", true);
             }
             case NATIVE_THEME_IMPORT -> nativeThemeImport(pm);
+            case NATIVE_WALLPAPER -> nativeWallpaper(pm);
             case LEGACY_USB -> missingUsbChooser(pm);
             case LEGACY_RESIZE -> missingResizeClasses(pm);
             case LEGACY_HOME -> missingLegacyHome(pm);
@@ -157,6 +158,30 @@ public final class Os4AppCapabilities implements IntPredicate {
         int button = res.getIdentifier("import_btn", "id", pkg);
         return version == 11622L ? layout == 0x7f0e0233 && button == 0x7f0b0525
             : layout == 0x7f0e0207 && button == 0x7f0b04e7;
+    }
+
+    private static boolean nativeWallpaper(PackageManager pm) throws PackageManager.NameNotFoundException {
+        String pkg = "com.miui.miwallpaper";
+        var wallpaper = pm.getPackageInfo(pkg, 0);
+        var info = wallpaper.applicationInfo;
+        if (wallpaper.getLongVersionCode() != 500722000L || !active(info) || !availableBase(info)) return false;
+
+        // 这版原厂先读覆盖后的布尔资源，关闭时再查设备数组。直接读取安装包会漏掉系统资源覆盖。
+        var res = pm.getResourcesForApplication(info);
+        int enabled = res.getIdentifier("enable_super_wallpaper", "bool", pkg);
+        if (enabled == 0) return false;
+        if (!res.getBoolean(enabled)) {
+            int devices = res.getIdentifier("enable_super_wallpaper_device", "array", pkg);
+            if (devices == 0 || !java.util.Arrays.asList(res.getStringArray(devices)).contains(Build.DEVICE)) return false;
+        }
+
+        // 原厂搜索给出主题壁纸的显式设置页。无需启动页面、调用壁纸服务或加载外部代码。
+        String theme = "com.android.thememanager";
+        var page = new ComponentName(theme, theme + ".settings.ThemeAndWallpaperSettingActivity");
+        var target = pm.resolveActivity(new Intent().setComponent(page), 0);
+        var activity = target == null ? null : target.activityInfo;
+        return activity != null && activity.enabled && activity.exported && active(activity.applicationInfo)
+            && theme.equals(activity.packageName) && page.getClassName().equals(activity.name);
     }
 
     private static boolean missingUsbChooser(PackageManager pm) throws PackageManager.NameNotFoundException {

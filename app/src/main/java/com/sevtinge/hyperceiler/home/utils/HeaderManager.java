@@ -3,6 +3,7 @@ package com.sevtinge.hyperceiler.home.utils;
 import android.content.Context;
 import android.text.TextUtils;
 
+import com.sevtinge.hyperceiler.common.utils.Os4FeatureStatus;
 import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
 import com.sevtinge.hyperceiler.home.Header;
 import com.sevtinge.hyperceiler.home.HomePageFragment;
@@ -37,6 +38,9 @@ public class HeaderManager {
 
         for (Header header : allHeaders) {
             if (header != null && header.displayStatus) {
+                // 壁纸页仅有超级壁纸一项。原厂已提供时只过滤显示列表，保留用户排序和作用域。
+                if (header.inflatedXml == com.sevtinge.hyperceiler.core.R.xml.miwallpaper
+                    && Os4FeatureStatus.isHidden("prefs_key_miwallpaper_unlock_super_wallpaper")) continue;
                 filtered.add(header);
             }
         }

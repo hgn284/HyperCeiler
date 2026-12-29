@@ -26,74 +26,68 @@ import org.luckypray.dexkit.query.FindMethod;
 import org.luckypray.dexkit.query.matchers.MethodMatcher;
 
 import java.lang.reflect.Method;
-
-import io.github.lingqiqi5211.ezhooktool.xposed.common.HookParam;
-import io.github.lingqiqi5211.ezhooktool.xposed.java.IMethodHook;
+import java.lang.reflect.Modifier;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 public class DebugMode extends BaseHook {
+    private Method mDebugGetter;
     private Method mEnvironmentFlagMethod;
-    private Method mDebugModeMethod1;
-    private Method mDebugModeMethod2;
-    private Method mDebugModeMethod3;
+    private final Set<Method> mLegacyGetters = new LinkedHashSet<>();
+
+    // 新版浏览器把键名拼上版本号，偏好变更监听也引用同一个键。
+    // 优先按无参布尔读取方法定位，避免把监听器或另一个阅读器的同名设置改掉。
+    static Method debugGetter(Class<?> settings) {
+        if (settings == null) return null;
+        try {
+            Method method = settings.getDeclaredMethod("getDebugMode");
+            return method.getReturnType() == boolean.class && !Modifier.isAbstract(method.getModifiers())
+                ? method : null;
+        } catch (NoSuchMethodException | LinkageError | SecurityException ignored) {
+            return null;
+        }
+    }
 
     @Override
     protected boolean useDexKit() {
-        return true;
+        mDebugGetter = debugGetter(findClassIfExists("com.android.browser.BrowserSettings"));
+        return mDebugGetter == null;
+    }
+
+    private void addLegacyGetter(String id, String key) {
+        Method method = optionalMember(id, bridge -> bridge.findMethod(FindMethod.create()
+            .matcher(MethodMatcher.create()
+                .usingStrings(key)
+                .paramCount(0)
+                .returnType(boolean.class)
+            )).singleOrNull());
+        if (method != null && method.getParameterCount() == 0 && method.getReturnType() == boolean.class) {
+            mLegacyGetters.add(method);
+        }
     }
 
     @Override
     protected boolean initDexKit() {
-        mEnvironmentFlagMethod = requiredMember("EnvironmentFlag", bridge -> bridge.findMethod(FindMethod.create()
+        // 旧版按实际存在的键分别适配。多个键命中同一读取方法只注册一次。
+        addLegacyGetter("DebugModeNewGetter", "pref_key_debug_mode_new");
+        addLegacyGetter("DebugModeLegacyGetter", "pref_key_debug_mode");
+        addLegacyGetter("DebugModeVersionGetter", "pref_key_debug_mode_" + getPackageVersionCode(getLpparam()));
+        if (mLegacyGetters.isEmpty()) return false;
+        mEnvironmentFlagMethod = optionalMember("EnvironmentFlag", bridge -> bridge.findMethod(FindMethod.create()
             .matcher(MethodMatcher.create()
                 .usingStrings("environment_flag")
                 .returnType(String.class)
-            )).singleOrNull());
-        mDebugModeMethod1 = requiredMember("DebugMode1", bridge -> bridge.findMethod(FindMethod.create()
-            .matcher(MethodMatcher.create()
-                .usingStrings("pref_key_debug_mode_new")
-                .returnType(boolean.class)
-            )).singleOrNull());
-        mDebugModeMethod2 = requiredMember("DebugMode2", bridge -> bridge.findMethod(FindMethod.create()
-            .matcher(MethodMatcher.create()
-                .usingStrings("pref_key_debug_mode")
-                .returnType(boolean.class)
-            )).singleOrNull());
-        mDebugModeMethod3 = requiredMember("DebugMode3", bridge -> bridge.findMethod(FindMethod.create()
-            .matcher(MethodMatcher.create()
-                .usingStrings("pref_key_debug_mode_" + getPackageVersionCode(getLpparam()))
-                .returnType(boolean.class)
             )).singleOrNull());
         return true;
     }
 
     @Override
     public void init() {
-        hookMethod(mEnvironmentFlagMethod, new IMethodHook() {
-            @Override
-            public void before(HookParam param) {
-                param.setResult("1");
-            }
-        });
-
-        hookMethod(mDebugModeMethod1, new IMethodHook() {
-            @Override
-            public void before(HookParam param) {
-                param.setResult(true);
-            }
-        });
-
-        hookMethod(mDebugModeMethod2, new IMethodHook() {
-            @Override
-            public void before(HookParam param) {
-                param.setResult(true);
-            }
-        });
-
-        hookMethod(mDebugModeMethod3, new IMethodHook() {
-            @Override
-            public void before(HookParam param) {
-                param.setResult(true);
-            }
-        });
+        if (mDebugGetter != null) {
+            hookMethod(mDebugGetter, returnConstant(true));
+            return;
+        }
+        if (mEnvironmentFlagMethod != null) hookMethod(mEnvironmentFlagMethod, returnConstant("1"));
+        for (Method method : mLegacyGetters) hookMethod(method, returnConstant(true));
     }
 }

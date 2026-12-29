@@ -143,7 +143,16 @@ def fixtures(source):
             cache.add(p+n);return new Drawable(n);
         }
     }''',
-    PK+'core.R':'''public final class R {public static class string {
+    PK+'common.utils.Os4FeatureStatus':'''public class Os4FeatureStatus {
+        public static boolean nativeWallpaper;
+        public static boolean isHidden(String key){
+            if(!"prefs_key_miwallpaper_unlock_super_wallpaper".equals(key))throw new AssertionError(key);
+            return nativeWallpaper;
+        }
+    }''',
+    PK+'core.R':'''public final class R {
+        public static class xml {public static final int miwallpaper=78;}
+        public static class string {
         public static int help_cant_see_apps_desc,help_cant_see_apps_desc_no_hidden,help_cant_see_apps_disable,
             help_cant_see_apps_uninstall,help_cant_see_apps_scope;
     }}''',
@@ -158,7 +167,8 @@ def fixtures(source):
     }''',
     PK+'home.Header':'''public class Header {
         public Object id,groupId,iconRes,titleRes,summaryRes,breadCrumbTitleRes,breadCrumbTitle,breadCrumbShortTitleRes,
-            breadCrumbShortTitle,key,intent,extras,fragment,fragmentArguments,inflatedXml;
+            breadCrumbShortTitle,key,intent,extras,fragment,fragmentArguments;
+        public int inflatedXml;
         public boolean displayStatus;
         public CharSequence summary,title;
         public CharSequence getTitle(android.content.res.Resources r){return title;}
@@ -263,6 +273,21 @@ public class Check {
         expect(HeaderManager.buildHiddenReport(c,null).hasEntries(),false);
         expect(HeaderManager.getDisplayHeaders(c,null).size(),0);
     }
+    static void wallpaper(){
+        // 壁纸页随原厂能力动态隐藏，再次展示时应保留用户原来的显示和排序。
+        var wall=make("com.miui.miwallpaper");
+        var other=make("other.app");
+        wall.inflatedXml=com.sevtinge.hyperceiler.core.R.xml.miwallpaper;
+        var items=List.of(other,wall);
+        other.displayStatus=wall.displayStatus=true;
+        for(boolean enabled:List.of(false,true,false)){
+            com.sevtinge.hyperceiler.common.utils.Os4FeatureStatus.nativeWallpaper=enabled;
+            expect(HeaderManager.filterDisplayHeaders(items),enabled?List.of(other):items);
+            expect(states(items),"11");
+        }
+        wall.displayStatus=false;
+        expect(HeaderManager.filterDisplayHeaders(items),List.of(other));
+    }
     static void icon(String p,int size,String expected)throws Exception{
         var received=new ArrayList<IconTitleLoader.AppInfo>();
         IconTitleLoader.load(c,p,size,received::add);
@@ -305,7 +330,11 @@ public class Check {
         expect(IconTitleLoader.getCached(c,"warm.app",32).label(),"ko-KR");
     }
     public static void main(String[] args){
-        try{headers(args);labels();System.out.println("ok");System.exit(0);}
+        try{
+            headers(args);
+            if(!Boolean.getBoolean("baseline"))wallpaper();
+            labels();System.out.println("ok");System.exit(0);
+        }
         catch(Throwable t){t.printStackTrace();System.exit(1);}
     }
 }'''
@@ -329,7 +358,7 @@ def perform(source, tree, baseline):
         check.write_text(TEST,'utf8')
         env=dict(os.environ,JAVA_TOOL_OPTIONS='-XX:-UsePerfData')
         subprocess.run(['javac','--release','17','-encoding','UTF-8','-d',root,*java,check],cwd=root,env=env,check=True)
-        out=subprocess.check_output(['java','-cp',root,'Check',*names],cwd=root,env=env,encoding='utf8',timeout=18).splitlines()
+        out=subprocess.check_output(['java',f'-Dbaseline={baseline}','-cp',root,'Check',*names],cwd=root,env=env,encoding='utf8',timeout=18).splitlines()
     n=len(names)
     expected=[(1,1,n),(1,n+1,n*(n+1))] if baseline else [(0,0,0),(1,1,n)]
     for i,counts in enumerate(expected):
