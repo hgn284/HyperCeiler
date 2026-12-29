@@ -25,6 +25,7 @@ import com.hchen.database.HookBase;
 import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
 import com.sevtinge.hyperceiler.libhook.appbase.systemui.StatusBarActionBootstrap;
 import com.sevtinge.hyperceiler.libhook.base.BaseLoad;
+import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbarfollow.StatusBarFollowPreferences;
 import com.sevtinge.hyperceiler.libhook.rules.systemsettings.AllowManageAllNotifications;
 import com.sevtinge.hyperceiler.libhook.rules.systemsettings.MoreNotificationSettings;
 import com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.AutoDismissExpandedPopupsHook;
@@ -132,8 +133,10 @@ public class SystemUIB extends BaseLoad {
     @Override
     public void onPackageLoaded() {
         final boolean os4 = isHyperOSVersion(4f);
-        if (com.sevtinge.hyperceiler.common.BuildConfig.STATUS_BAR_FOLLOW_AVAILABLE) {
-            initHook(new com.sevtinge.hyperceiler.libhook.rules.systemui.barfollow.StatusBarFollowSystemUi(), PrefsBridge.getBoolean("system_ui_status_bar_follow_enable", false));
+        if (StatusBarFollowPreferences.BUILD_READY) {
+            initHook(new com.sevtinge.hyperceiler.libhook.rules.systemui.barfollow.StatusBarFollowSystemUi(), PrefsBridge.getBoolean(
+                StatusBarFollowPreferences.KEY_RESTORE_STATUS_BAR_FOLLOW,
+                StatusBarFollowPreferences.DEFAULT_RESTORE_STATUS_BAR_FOLLOW));
         }
         initHook(new com.sevtinge.hyperceiler.libhook.rules.home.recent.HomeHideRecentCardsOS4(),
             os4);

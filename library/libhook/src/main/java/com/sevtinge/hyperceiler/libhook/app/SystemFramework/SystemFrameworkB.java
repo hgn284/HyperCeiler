@@ -26,6 +26,7 @@ import com.sevtinge.hyperceiler.libhook.appbase.input.InputMethodConfig;
 import com.sevtinge.hyperceiler.libhook.appbase.systemframework.GlobalActionBootstrap;
 import com.sevtinge.hyperceiler.libhook.appbase.systemframework.ModulePackageTrust;
 import com.sevtinge.hyperceiler.libhook.base.BaseLoad;
+import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbarfollow.StatusBarFollowPreferences;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.corepatch.AllowUpdateSystemApp;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.corepatch.BypassIsolationViolation;
 import com.sevtinge.hyperceiler.libhook.rules.systemframework.corepatch.BypassSignCheckForT;
@@ -100,8 +101,10 @@ public class SystemFrameworkB extends BaseLoad {
 
 
 
-        if (com.sevtinge.hyperceiler.common.BuildConfig.STATUS_BAR_FOLLOW_SERVER_AVAILABLE) {
-            initHook(new com.sevtinge.hyperceiler.libhook.rules.systemframework.statusbarfollow.StatusBarFollowSystemServer(), PrefsBridge.getBoolean("system_ui_status_bar_follow_enable", false));
+        if (StatusBarFollowPreferences.BUILD_READY) {
+            initHook(new com.sevtinge.hyperceiler.libhook.rules.systemframework.statusbarfollow.StatusBarFollowSystemServer(), PrefsBridge.getBoolean(
+                StatusBarFollowPreferences.KEY_RESTORE_STATUS_BAR_FOLLOW,
+                StatusBarFollowPreferences.DEFAULT_RESTORE_STATUS_BAR_FOLLOW));
         }
         initHook(new com.sevtinge.hyperceiler.libhook.rules.weather.WeatherNativeBridgeOS4(),
             com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isMoreHyperOSVersion(4f));
