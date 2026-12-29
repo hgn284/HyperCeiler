@@ -21,7 +21,7 @@ import java.util.function.IntPredicate;
 /** 只读当前用户能访问的原厂能力。仅在对应入口需要时查询，查询失败时保留旧入口。 */
 public final class Os4AppCapabilities implements IntPredicate {
     private final Context app;
-    private final long[] expiry = new long[NATIVE_VOLUME_BLUR + 1];
+    private final long[] expiry = new long[NATIVE_POWER_RANK + 1];
     private int available;
 
     public Os4AppCapabilities(Context context) {
@@ -85,6 +85,7 @@ public final class Os4AppCapabilities implements IntPredicate {
             case NATIVE_THEME_IMPORT -> nativeThemeImport(pm);
             case NATIVE_WALLPAPER -> nativeWallpaper(pm);
             case NATIVE_VOLUME_BLUR -> nativeVolumeBlur(pm);
+            case NATIVE_POWER_RANK -> nativePowerRank(pm);
             case LEGACY_USB -> missingUsbChooser(pm);
             case LEGACY_RESIZE -> missingResizeClasses(pm);
             case LEGACY_HOME -> missingLegacyHome(pm);
@@ -96,6 +97,19 @@ public final class Os4AppCapabilities implements IntPredicate {
     private static boolean availableBase(ApplicationInfo info) {
         return info != null && info.enabled && (info.flags & ApplicationInfo.FLAG_SUSPENDED) == 0
             && (info.splitSourceDirs == null || info.splitSourceDirs.length == 0);
+    }
+
+    private static boolean nativePowerRank(PackageManager pm) throws PackageManager.NameNotFoundException {
+        if (Build.VERSION.SDK_INT != 37) return false;
+        String pkg = "com.miui.securitycenter";
+        var center = pm.getPackageInfo(pkg, 0);
+        var info = center.applicationInfo;
+        // 仅匹配实测自带排行的原厂单包。不同渠道的同名版本、分包或停用的电池页保留开关。
+        if (center.getLongVersionCode() != 40001381L || !"13.8.1-261023.0.1".equals(center.versionName)
+            || !active(info) || !availableBase(info) || info.sourceDir == null
+            || new File(info.sourceDir).length() != 66_791_459L) return false;
+        var page = pm.getActivityInfo(new ComponentName(pkg, "com.miui.powercenter.PowerMainActivity"), 0);
+        return page != null && page.enabled && page.exported;
     }
 
     private static boolean missingLegacyHome(PackageManager pm) throws PackageManager.NameNotFoundException {

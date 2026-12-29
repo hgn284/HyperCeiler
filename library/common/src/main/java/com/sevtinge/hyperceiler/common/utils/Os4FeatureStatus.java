@@ -36,6 +36,7 @@ public final class Os4FeatureStatus {
     public static final int LEGACY_RECORDER = 17;
     public static final int NATIVE_WALLPAPER = 18;
     public static final int NATIVE_VOLUME_BLUR = 19;
+    public static final int NATIVE_POWER_RANK = 20;
     private static final String UNAVAILABLE = "（OS4不适用）";
     private static volatile boolean enabled;
     private static BooleanSupplier tablet;
@@ -66,6 +67,9 @@ public final class Os4FeatureStatus {
         if (state == HIDDEN) return true;
         if (state == NATIVE_HAPTIC) return nativeHaptic.getAsBoolean();
         if (state == NATIVE_WALLPAPER || state == NATIVE_VOLUME_BLUR) return capabilities.test(state);
+        if (state == NATIVE_POWER_RANK) {
+            return !tablet.getAsBoolean() && !foldable.getAsBoolean() && capabilities.test(state);
+        }
         if (state < NATIVE_DOUBLE_PRESS || state > NATIVE_THEME_IMPORT) return false;
         if ((state == NATIVE_TAPLUS || state == NATIVE_AOD_TIME)
             && (tablet.getAsBoolean() || foldable.getAsBoolean())) return false;
@@ -267,6 +271,11 @@ public final class Os4FeatureStatus {
             // 原厂插件 18.3.2.91.0 的音量条模糊判定恒为真。关闭此项后四组底图仍有模糊，重复开启无额外效果。
             case "prefs_key_system_ui_plugin_enable_volume_blur":
                 return NATIVE_VOLUME_BLUR;
+
+            // 手机管家 13.8.1 原厂电池页在两个开关都关闭时已有五行排行、屏幕行和更多应用，展开后可见六行。
+            // 开启旧规则只观察到详细数据分隔符前多余空格消失。隐藏重复的排行入口，保留原配置和独立的详细数据开关。
+            case "prefs_key_security_center_power_consumption_ranking":
+                return NATIVE_POWER_RANK;
 
             // 两版原厂设置仍有旧选择器声明，但已无对应实现类，禁止弹窗规则不能在新页面生效。
             case "prefs_key_system_settings_usb_mode":
@@ -763,7 +772,8 @@ public final class Os4FeatureStatus {
             case "prefs_key_screenshot_unlock_minimum_crop_limit":
             // 已验证模拟界面中的智能打码选项可由不可用改为可用并恢复。未确认系统菜单或实际打码效果，原因是只模拟了功能状态，未在截屏编辑器中操作。
             case "prefs_key_screenshot_unlock_privacy_marking":
-            // 已验证自然放电时排行五行都有毫安时和百分比，屏幕行保留三段信息。未确认处理器用时，原因是三帧均未检出该字段，无法确认原始用时是否可用。
+            // 自然放电时五行有毫安时和百分比，屏幕行保留三段信息。交流满电时四组对照确认仅开启详细数据才显示毫安时，展开后六行可见。
+            // 各组均未显示处理器用时，无法确认应用原始用时是否可用。
             case "prefs_key_security_center_unlock_screen_time":
             // 已验证手机管家旧管理页由八行增至十二行，新增应用可选且默认未勾选。未确认系统实际显示气泡，原因是新版系统入口不同，未触发气泡通知。
             case "prefs_key_security_center_remove_conversation_bubble_settings_restriction":
