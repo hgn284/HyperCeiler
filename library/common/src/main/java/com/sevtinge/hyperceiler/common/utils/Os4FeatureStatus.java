@@ -43,6 +43,7 @@ public final class Os4FeatureStatus {
     public static final int NATIVE_SETTINGS_ENTRIES = 21;
     public static final int NATIVE_FOLDER_BLUR = 22;
     private static final int LEGACY_STRONG_TOAST = NATIVE_FOLDER_BLUR + 1;
+    private static final int HIDDEN_PHONE = LEGACY_STRONG_TOAST + 1;
     private static final String UNAVAILABLE = "（OS4不适用）";
     private static volatile boolean enabled;
     private static BooleanSupplier tablet;
@@ -71,6 +72,8 @@ public final class Os4FeatureStatus {
 
     private static boolean hidden(int state) {
         if (state == HIDDEN) return true;
+        // 平板和折叠屏可能使用其他文件夹布局，按机型过滤显示，保留检索索引和配置。
+        if (state == HIDDEN_PHONE) return !tablet.getAsBoolean() && !foldable.getAsBoolean();
         if (state == NATIVE_HAPTIC) return nativeHaptic.getAsBoolean();
         if (state == NATIVE_WALLPAPER || state == NATIVE_VOLUME_BLUR) return capabilities.test(state);
         if (state == NATIVE_POWER_RANK || state == NATIVE_SETTINGS_ENTRIES || state == NATIVE_FOLDER_BLUR) {
@@ -468,6 +471,28 @@ public final class Os4FeatureStatus {
             // 系统设置已原生提供清脆和坚实两种触感时，无需重复解锁。旧触感页面仍保留入口。
             case "prefs_key_system_settings_novelty_haptic":
                 return NATIVE_HAPTIC;
+
+            // 四代直板机不再使用旧的横三宫格背景视图，开关没有改变实际背景。
+            case "prefs_key_home_big_folder_icon_bg_2x1":
+            // 横三宫格背景编辑依赖旧视图，随开关隐藏。
+            case "prefs_key_home_big_folder_icon_bg_2x1_custom":
+            // 横三宫格宽度从 145 调到 84 后重启桌面，实际背景宽度不变。
+            case "prefs_key_home_big_folder_icon_bg_width_2x1":
+            // 横三宫格高度从 62 调到 112 后重启桌面，实际背景高度不变。
+            case "prefs_key_home_big_folder_icon_bg_height_2x1":
+            // 四代直板机不再使用旧的竖三宫格背景视图，开关没有改变实际背景。
+            case "prefs_key_home_big_folder_icon_bg_1x2":
+            // 竖三宫格背景编辑依赖旧视图，随开关隐藏。
+            case "prefs_key_home_big_folder_icon_bg_1x2_custom":
+            // 竖三宫格宽度从 62 调到 116 后重启桌面，实际背景宽度不变。
+            case "prefs_key_home_big_folder_icon_bg_width_1x2":
+            // 竖三宫格高度从 145 调到 88 后重启桌面，实际背景高度不变。
+            case "prefs_key_home_big_folder_icon_bg_height_1x2":
+            // 四代直板机已改用普通图标缩放，旧的图标大小开关不再控制桌面图标。
+            case "prefs_key_home_title_icon_size_enable":
+            // 旧图标大小从 128 调到 243 后桌面图标未变，保留旧系统设置值。
+            case "prefs_key_home_title_icon_size":
+                return HIDDEN_PHONE;
 
             // 已确认适配失败，隐藏对应入口。
             // 已用翻页和隐藏模式定位真实指示器，开启底部边距后，圆点位置仍未变化。

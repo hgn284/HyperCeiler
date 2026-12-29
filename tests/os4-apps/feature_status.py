@@ -37,7 +37,7 @@ for line in text.splitlines():
         pending.clear()
     previous = current
 assert not pending and len(groups) == len(re.findall(r'(?m)^[ \t]*case\b', text)), '存在未归类的设置键'
-assert set(groups.values()) == {'HIDDEN', 'AVAILABLE', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_THEME_IMPORT', 'NATIVE_WALLPAPER', 'NATIVE_VOLUME_BLUR', 'NATIVE_POWER_RANK', 'NATIVE_SETTINGS_ENTRIES', 'NATIVE_FOLDER_BLUR', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_HOME', 'LEGACY_CAMERA', 'LEGACY_RECORDER', 'LEGACY_STRONG_TOAST'}
+assert set(groups.values()) == {'HIDDEN', 'HIDDEN_PHONE', 'AVAILABLE', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_THEME_IMPORT', 'NATIVE_WALLPAPER', 'NATIVE_VOLUME_BLUR', 'NATIVE_POWER_RANK', 'NATIVE_SETTINGS_ENTRIES', 'NATIVE_FOLDER_BLUR', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_HOME', 'LEGACY_CAMERA', 'LEGACY_RECORDER', 'LEGACY_STRONG_TOAST'}
 xml_keys = {e.get('{http://schemas.android.com/apk/res/android}key')
             for module in ('app', 'library/core', 'library/common', 'library/libhook')
             for f in (root/module/'src/main/res/xml').glob('*.xml') for e in ElementTree.parse(f).iter()}
@@ -48,14 +48,22 @@ assert {k for k,s in groups.items() if s == 'PARTIAL'} == {
     'prefs_key_home_layout_icon_scale', 'prefs_key_home_layout_icon_scale_enable',
     'prefs_key_home_other_seek_points'
 }
-# 两个背景编辑入口随对应开关隐藏，保留横、竖三宫格和已可用的缩放项。
+# 各个背景编辑入口随对应开关隐藏，中型文件夹的横、纵向缩放保留。
 for suffix in ('small_folder_icon_bg', 'small_folder_icon_bg_custom', 'small_folder_icon_bg_size',
                'big_folder_icon_bg', 'big_folder_icon_bg_custom', 'big_folder_icon_bg_width',
                'big_folder_icon_bg_height', 'folder_shade', 'folder_shade_level', 'folder_animation',
                'folder_anim_1', 'folder_anim_2', 'folder_anim_3', 'folder_anim_4',
                'other_always_blur_launcher_wallpaper', 'other_blur_radius'):
     assert groups['prefs_key_home_'+suffix] == 'HIDDEN'
-for suffix in ('big_folder_icon_bg_1x2', 'big_folder_icon_bg_2x1', 'layout_small_folder_scale',
+for size in ('1x2', '2x1'):
+    for field in ('{}', '{}_custom', 'width_{}', 'height_{}'):
+        assert groups['prefs_key_home_big_folder_icon_bg_' + field.format(size)] == 'HIDDEN_PHONE'
+for direction in ('horizontal', 'vertical'):
+    for suffix in ('', '_enable'):
+        assert groups[f'prefs_key_home_layout_medium_folder_{direction}_scale{suffix}'] == 'AVAILABLE'
+for suffix in ('', '_enable'):
+    assert groups['prefs_key_home_title_icon_size' + suffix] == 'HIDDEN_PHONE'
+for suffix in ('layout_small_folder_scale',
                'layout_big_folder_scale', 'folder_columns'):
     assert groups.get('prefs_key_home_'+suffix) != 'HIDDEN'
 # 旧搜索栏的开关和数值同时隐藏，独立的页面指示器仍按自己的规则显示。
@@ -68,8 +76,8 @@ assert groups['prefs_key_home_folder_blur'] == 'NATIVE_FOLDER_BLUR'
 assert groups.get('prefs_key_home_folder_unlock_blur_supported') != 'NATIVE_FOLDER_BLUR'
 folder = ElementTree.parse(root/'library/core/src/main/res/xml/home_folder.xml')
 android = '{http://schemas.android.com/apk/res/android}'
-for size in ('small', 'big'):
-    parent = 'prefs_key_home_'+size+'_folder_icon_bg'
+for suffix in ('small_folder_icon_bg', 'big_folder_icon_bg', 'big_folder_icon_bg_2x1', 'big_folder_icon_bg_1x2'):
+    parent = 'prefs_key_home_' + suffix
     assert any(x.get(android+'key') == parent+'_custom' and x.get(android+'dependency') == parent
                for x in folder.iter())
 
@@ -328,7 +336,8 @@ class Check {
    for(String[] entry:entries){
     String state=entry[1];
     assert isExcludedFromIndex(entry[0])==(on&&state.equals("HIDDEN"));
-    check(entry[0],on&&(state.equals("HIDDEN")||(state.equals("NATIVE_HAPTIC")&&haptic)
+    check(entry[0],on&&(state.equals("HIDDEN")||(state.equals("HIDDEN_PHONE")&&!tablet&&!fold)
+      ||(state.equals("NATIVE_HAPTIC")&&haptic)
       ||(state.equals("NATIVE_DOUBLE_PRESS")&&(bits&2)!=0)
       ||(state.equals("NATIVE_AOD_TIME")&&!tablet&&!fold&&(bits&4)!=0)
       ||(state.equals("NATIVE_AOD_AON")&&(bits&8)!=0)
