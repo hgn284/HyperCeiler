@@ -23,9 +23,9 @@ for case in cases:
     previous = text[:case.start()].splitlines()[-1].strip()
     assert re.match(r'//.*[\u3400-\u9fff]', previous), '缺少紧邻的中文注释 ' + key
     result = re.search(r'(?m)^[ \t]*return\s+(\w+)\s*;', text[case.end():])
-    assert result and result[1] in ('HIDDEN', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS'), '分组不明确 ' + key
+    assert result and result[1] in ('HIDDEN', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_THEME_IMPORT', 'LEGACY_USB'), '分组不明确 ' + key
     groups[key] = result[1]
-assert set(groups.values()) == {'HIDDEN', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS'}
+assert set(groups.values()) == {'HIDDEN', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_THEME_IMPORT', 'LEGACY_USB'}
 xml_keys = {e.get('{http://schemas.android.com/apk/res/android}key')
             for module in ('app', 'library/core', 'library/common', 'library/libhook')
             for f in (root/module/'src/main/res/xml').glob('*.xml') for e in ElementTree.parse(f).iter()}
@@ -35,7 +35,7 @@ assert not groups.keys() - xml_keys, '找不到 XML 设置项 ' + str(groups.key
 search = root/'app/src/main'/package/'search'
 helper = (search/'SearchHelper.java').read_text('utf-8')
 adapter = (search/'SearchResultAdapter.java').read_text('utf-8')
-assert 'Os4FeatureStatus.isHidden(keyAttr)' in helper and 'mod.title = modTitle;' in helper
+assert 'Os4FeatureStatus.isExcludedFromIndex(keyAttr)' in helper and 'Os4FeatureStatus.isHidden(item.key)' in helper and 'mod.title = modTitle;' in helper
 assert 'Os4FeatureStatus.isHidden(' in adapter and 'Os4FeatureStatus.label(ad.key, ad.title)' in adapter
 recommend = (root/'library/core/src/main'/package/'prefs/RecommendPreference.java').read_text('utf-8')
 assert 'Os4FeatureStatus.isHidden(' in recommend and 'Os4FeatureStatus.label(' in recommend
@@ -128,7 +128,7 @@ class Check {
  }
  public static void main(String[] args){
   // 同一键覆盖旧系统、直板机、平板、折叠屏，以及原生触感可用与不可用的组合。
-  for(int flags=0;flags<512;flags++){
+  for(int flags=0;flags<4096;flags++){
    boolean on=(flags&1)!=0, tablet=(flags&2)!=0, fold=(flags&4)!=0, haptic=(flags&8)!=0;
    final int bits=flags>>4;
    Os4FeatureStatus.initialize(on,()->tablet,()->fold,()->haptic,state->(bits&(1<<(state-6)))!=0);
@@ -139,13 +139,17 @@ class Check {
    for(String arg:args){
     var entry=arg.split("=",2);
     String state=entry[1];
+    assert isExcludedFromIndex(entry[0])==(on&&state.equals("HIDDEN"));
     check(entry[0],on&&(state.equals("HIDDEN")||(state.equals("NATIVE_HAPTIC")&&haptic)
       ||(state.equals("NATIVE_DOUBLE_PRESS")&&(bits&2)!=0)
       ||(state.equals("NATIVE_AOD_TIME")&&!tablet&&!fold&&(bits&4)!=0)
       ||(state.equals("NATIVE_AOD_AON")&&(bits&8)!=0)
-      ||(state.equals("NATIVE_TAPLUS")&&!tablet&&!fold&&(bits&16)!=0)),
+      ||(state.equals("NATIVE_TAPLUS")&&!tablet&&!fold&&(bits&16)!=0)
+      ||(state.equals("NATIVE_RECORDER")&&(bits&32)!=0)
+      ||(state.equals("NATIVE_THEME_IMPORT")&&(bits&64)!=0)),
       on&&state.equals("PARTIAL"),on&&((state.equals("TABLET_ONLY")&&!tablet)||(state.equals("FOLD_ONLY")&&!fold)
-      ||(state.equals("GALLERY_NATIVE")&&(bits&1)!=0)));
+      ||(state.equals("GALLERY_NATIVE")&&(bits&1)!=0)
+      ||(state.equals("LEGACY_USB")&&(bits&128)!=0)));
    }
   }
  }
@@ -157,4 +161,4 @@ with tempfile.TemporaryDirectory() as tmp:
         path.write_text(body, encoding='utf-8')
     subprocess.run(['javac','--release','17','-encoding','UTF-8','-d',tmp,source.resolve(),*files],cwd=tmp,check=True)
     subprocess.run(['java','-ea','-cp',tmp,'Check',*(k+'='+v for k,v in groups.items())],cwd=tmp,check=True)
-print('通过五百一十二组系统及硬件条件，核对设置、搜索、推荐和重建。规则数',len(groups))
+print('通过四千零九十六组系统及硬件条件，核对设置、搜索、推荐和重建。规则数',len(groups))

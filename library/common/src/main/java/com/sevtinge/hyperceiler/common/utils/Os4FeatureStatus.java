@@ -27,6 +27,9 @@ public final class Os4FeatureStatus {
     public static final int NATIVE_AOD_TIME = 8;
     public static final int NATIVE_AOD_AON = 9;
     public static final int NATIVE_TAPLUS = 10;
+    public static final int NATIVE_RECORDER = 11;
+    public static final int NATIVE_THEME_IMPORT = 12;
+    public static final int LEGACY_USB = 13;
     private static final String UNAVAILABLE = "（OS4不适用）";
     private static volatile boolean enabled;
     private static BooleanSupplier tablet;
@@ -56,7 +59,7 @@ public final class Os4FeatureStatus {
     private static boolean hidden(int state) {
         if (state == HIDDEN) return true;
         if (state == NATIVE_HAPTIC) return nativeHaptic.getAsBoolean();
-        if (state < NATIVE_DOUBLE_PRESS || state > NATIVE_TAPLUS) return false;
+        if (state < NATIVE_DOUBLE_PRESS || state > NATIVE_THEME_IMPORT) return false;
         if ((state == NATIVE_TAPLUS || state == NATIVE_AOD_TIME)
             && (tablet.getAsBoolean() || foldable.getAsBoolean())) return false;
         return capabilities.test(state);
@@ -65,11 +68,16 @@ public final class Os4FeatureStatus {
     private static boolean unavailable(int state) {
         return (state == TABLET_ONLY && !tablet.getAsBoolean())
             || (state == FOLD_ONLY && !foldable.getAsBoolean())
-            || (state == GALLERY_NATIVE && capabilities.test(state));
+            || ((state == GALLERY_NATIVE || state == LEGACY_USB) && capabilities.test(state));
     }
 
     public static boolean isUnavailable(String key) {
         return enabled && unavailable(status(key));
+    }
+
+    /** 动态能力只影响当前显示。系统组件更新后，原本隐藏的条目仍可从本地索引找回。 */
+    public static boolean isExcludedFromIndex(String key) {
+        return enabled && status(key) == HIDDEN;
     }
 
     public static boolean isHidden(String key) {
@@ -209,6 +217,20 @@ public final class Os4FeatureStatus {
             // 直板手机在非电脑模式下可由系统直接打开传送门设置，其他形态保留原入口。
             case "prefs_key_content_extension_unlock_taplus":
                 return NATIVE_TAPLUS;
+
+            // 系统录屏已按原厂默认值启用播放音频支持，模块只重复设置同一属性，不代表每个应用都能录音。
+            case "prefs_key_screenrecorder_force_support_playback_capture":
+                return NATIVE_RECORDER;
+
+            // 原厂本地主题页已直接提供导入按钮，旧版页尾的编号已指向其他控件，无需再次插入。
+            case "prefs_key_theme_manager_restore_local_import":
+                return NATIVE_THEME_IMPORT;
+
+            // 两版原厂设置仍有旧选择器声明，但已无对应实现类，禁止弹窗规则不能在新页面生效。
+            case "prefs_key_system_settings_usb_mode":
+            // 新页面缺少旧模式映射，原反向充电编号已用于网络摄像头，不能照搬旧选项。
+            case "prefs_key_system_settings_usb_mode_choose":
+                return LEGACY_USB;
 
             // 系统设置已原生提供清脆和坚实两种触感时，无需重复解锁。旧触感页面仍保留入口。
             case "prefs_key_system_settings_novelty_haptic":

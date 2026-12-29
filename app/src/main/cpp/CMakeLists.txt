@@ -141,4 +141,12 @@ if(NOT HYPERCEILER_HYOS_BACKEND)
     target_compile_features(HyperCeilerAmbientOS4 PRIVATE cxx_std_20)
     target_compile_options(HyperCeilerAmbientOS4 PRIVATE -Wall -Wextra -Werror -fvisibility=hidden)
     target_link_libraries(HyperCeilerAmbientOS4 PRIVATE dl log)
+
+    # 仅压缩应用内的两份调试库。保留汇编、独立后端和发布版的参数，单独指定的热点优化仍优先。
+    if(ANDROID AND ANDROID_ABI STREQUAL "arm64-v8a" AND ANDROID_NATIVE_API_LEVEL GREATER_EQUAL 35)
+        foreach(target IN ITEMS HyperCeilerNative HyperCeilerAmbientOS4)
+            target_compile_options(${target} PRIVATE "$<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-Os>")
+            target_link_options(${target} PRIVATE "$<$<CONFIG:Debug>:-Wl,--pack-dyn-relocs=android+relr>")
+        endforeach()
+    endif()
 endif()

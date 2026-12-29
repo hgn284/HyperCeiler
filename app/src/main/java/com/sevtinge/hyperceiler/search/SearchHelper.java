@@ -50,7 +50,8 @@ public class SearchHelper {
     private static final String PREF_INDEX_META = "search_index_meta";
     private static final String KEY_INDEX_FINGERPRINT = "fingerprint";
 
-    private static final Set<Integer> REGISTERED = Collections.synchronizedSet(new HashSet<>());
+    // 建表和清空均已持有索引锁，不需要每个页面再锁一次。
+    private static final Set<Integer> REGISTERED = new HashSet<>();
 
     private static final Object INDEX_LOCK = new Object();
     private record GroupMaps(Map<String, String> packages, Map<String, Integer> icons) {}
@@ -227,7 +228,8 @@ public class SearchHelper {
                         String isVisibleAttr = xml.getAttributeValue(APP_NS, "isPreferenceVisible");
                         String childFragment = xml.getAttributeValue(ANDROID_NS, "fragment");
 
-                        boolean blocked = Os4FeatureStatus.isHidden(keyAttr);
+                        // 只永久排除确定失败项。原生能力会随组件更新改变，查询时按当前设备重新过滤。
+                        boolean blocked = Os4FeatureStatus.isExcludedFromIndex(keyAttr);
                         boolean isHidden = blocked || HomeOS4EntryVisibility.isHidden(
                             xmlResId, keyAttr, "false".equals(isVisibleAttr), os4);
                         String modTitle = isHidden || TextUtils.isEmpty(keyAttr) ? null : resolveStringRef(res, titleAttr);
@@ -266,29 +268,25 @@ public class SearchHelper {
     }
 
     public static List<ModEntity> search(Context context, String keyword) {
-        if (TextUtils.isEmpty(keyword)) return new ArrayList<>();
+        if (TextUtils.isEmpty(keyword)) return List.of();
         String trimmed = keyword.trim();
+        if (trimmed.isEmpty()) return List.of();
         ModDao dao = AppDatabase.getInstance(context).modDao();
-
-        // 中文（简体/繁体）按字模糊匹配，其它语言按词汇匹配
-        if (containsChinese(trimmed)) {
-            return dao.testSearch(trimmed);
-        } else {
-            String query = trimmed.replace("'", "''") + "*";
-            return dao.search(query);
-        }
+        String prefix = prefixQuery(trimmed);
+        List<ModEntity> results = prefix == null ? dao.searchTitle(trimmed) : dao.search(prefix);
+        // 在搜索线程解析设备能力。列表仍会检查旧索引及从其他入口传入的结果。
+        results.removeIf(item -> Os4FeatureStatus.isHidden(item.key));
+        return results;
     }
 
-    private static boolean containsChinese(String text) {
+    static String prefixQuery(String text) {
+        // 中文及带标点的输入按原文匹配。只将普通字词传入全文检索，避免引号或运算符变成查询语法。
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);
-            if (c >= 0x4E00 && c <= 0x9FFF  // CJK Unified Ideographs
-                || c >= 0x3400 && c <= 0x4DBF  // CJK Extension A
-                || c >= 0xF900 && c <= 0xFAFF) { // CJK Compatibility Ideographs
-                return true;
-            }
+            if (c == ' ') continue;
+            if (!Character.isLetterOrDigit(c) || Character.UnicodeScript.of(c) == Character.UnicodeScript.HAN) return null;
         }
-        return false;
+        return "\"" + text.replace(" ", "\" \"") + "*\"";
     }
 
     public static void clearIndex() {
