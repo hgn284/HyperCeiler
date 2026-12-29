@@ -91,21 +91,9 @@ public class OtherSettings extends DashboardFragment
         setStyleMode(mPct);
         mPctStyle.setOnPreferenceChangeListener(this);
 
-        if (!isHyperOSVersion(4f) || android.os.Build.VERSION.SDK_INT != 37) {
-            mVolume.setOnPreferenceChangeListener(generateListener(volumePlugin()));
-        } else if (mVolume.isChecked()) {
-            // Only older installs may need to undo an explicit disable. Defer the
-            // package query until opt-out and leave the default state untouched.
-            mVolume.setOnPreferenceChangeListener((preference, value) ->
-                Boolean.TRUE.equals(value) || restoreLegacyVolumePlugin(preference));
-        }
-
-        mPower.setOnPreferenceChangeListener(generateListener(
-            new ComponentName(
-                "miui.systemui.plugin",
-                "miui.systemui.globalactions.GlobalActionsPlugin"
-            )
-        ));
+        boolean nativeDialogs = isHyperOSVersion(4f) && android.os.Build.VERSION.SDK_INT == 37;
+        bindDialog(mVolume, "miui.systemui.volume.VolumeDialogPlugin", nativeDialogs);
+        bindDialog(mPower, "miui.systemui.globalactions.GlobalActionsPlugin", nativeDialogs);
     }
 
     @Override
@@ -125,12 +113,23 @@ public class OtherSettings extends DashboardFragment
         mShowPctBlur.setVisible(mode == 2);
     }
 
-    private static ComponentName volumePlugin() {
-        return new ComponentName("miui.systemui.plugin", "miui.systemui.volume.VolumeDialogPlugin");
+    private void bindDialog(SwitchPreference toggle, String className, boolean nativeDialogs) {
+        if (!nativeDialogs) {
+            toggle.setOnPreferenceChangeListener(generateListener(new ComponentName("miui.systemui.plugin", className)));
+        } else if (toggle.isChecked()) {
+            // Only an older install may have explicitly disabled the component.
+            // Query once at opt-out, never on page load. Keep the listener on failure.
+            toggle.setOnPreferenceChangeListener((preference, value) -> {
+                if (Boolean.TRUE.equals(value)) return true;
+                ComponentName plugin = new ComponentName("miui.systemui.plugin", className);
+                if (!restoreLegacyPlugin(preference, plugin)) return false;
+                toggle.setOnPreferenceChangeListener(null);
+                return true;
+            });
+        }
     }
 
-    private boolean restoreLegacyVolumePlugin(Preference preference) {
-        ComponentName plugin = volumePlugin();
+    private boolean restoreLegacyPlugin(Preference preference, ComponentName plugin) {
         try {
             if (requireContext().getPackageManager().getComponentEnabledSetting(plugin)
                 != PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
