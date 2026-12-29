@@ -82,7 +82,7 @@ public final class QsTileSuperBlur {
 
     /** Only small tile callbacks reach this debug-only trace. No view, state, values or errors are logged. */
     private static final class Trace {
-        static final int MODE = 1, DRAWABLE = 2, ACCEPT = 4, FAILURE = 8;
+        static final int MODE = 1, DRAWABLE = 2, ACCEPT = 4, FAILURE = 8, GLASS = 16, MISSING = 32;
         private static volatile int seen;
 
         static void once(int bit, String code, Object view) {
@@ -106,12 +106,73 @@ public final class QsTileSuperBlur {
         }
     }
 
+    // Optional vendor endpoint. Do not change material mode or hook the shared setter.
+    private static final class Glass {
+        private final MethodHandle mode, fromColor, toColor, fromGlass, toGlass, style;
+        private final Field lights, source, colors;
+        private Tokens cached;
+
+        // These glass tokens are constants on the plugin singleton. Neither the view nor its
+        // current LightParams or dynamic color values can be retained across frames.
+        private record Tokens(Object normal, Object active, Object colorProvider) {}
+
+        static Glass find(ClassLoader loader, Class<?> owner) {
+            try {
+                return new Glass(loader, owner);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+                return null;
+            }
+        }
+
+        Glass(ClassLoader loader, Class<?> owner) throws ReflectiveOperationException {
+            Class<?> bg = loader.loadClass("miui.systemui.util.MiBackgroundStyle");
+            Class<?> blend = loader.loadClass("miui.systemui.util.MiuiColorBlendToken");
+            mode = method(bg, "isBionicsMode");
+            source = field(bg, "INSTANCE");
+            colors = field(blend, "INSTANCE");
+            lights = field(owner, "currentLightParams");
+            fromColor = method(blend, "getCC_TILE_DEFAULT_BLEND_COLORS");
+            toColor = method(blend, "getCC_TILE_ON_BLEND_COLORS");
+            fromGlass = method(bg, "getDEFAULT_GLASS_TOKEN");
+            toGlass = method(bg, "getVOLUMPANEL_COLLAPSED_OPEN_GLASS_TOKEN");
+            Class<?> color = fromColor.type().returnType();
+            Class<?> glass = fromGlass.type().returnType();
+            style = method(bg, "setMiBackgroundStyle", View.class, color, color, float.class,
+                    glass, glass, float.class, boolean.class, boolean.class, float.class, lights.getType());
+        }
+
+        private Tokens tokens() throws Throwable {
+            Tokens known = cached;
+            if (known != null) return known;
+            Object bg = source.get(null), provider = colors.get(null);
+            if (bg == null || provider == null) return null;
+            Object normal = fromGlass.invoke(bg), active = toGlass.invoke(bg);
+            if (normal == null || active == null) return null;
+            return cached = new Tokens(normal, active, provider);
+        }
+
+        // Reuse the collapsed slider's glass treatment, just as Classic uses its foreground
+        // palette. The host re-applies its own style before each callback, even on a recycled icon.
+        boolean active(View owner, View target) throws Throwable {
+            Object light = lights.get(owner);
+            if (light == null) return false;
+            Tokens t = tokens();
+            if (t == null) return false;
+            Object off = fromColor.invoke(t.colorProvider()), on = toColor.invoke(t.colorProvider());
+            if (off == null || on == null) return false;
+            style.invoke(target, off, on, 1f, t.normal(), t.active(), 1f, true, true, 0f, light);
+            return true;
+        }
+    }
+
     private static final class Blend implements IMethodHook {
         private final Field state, value, disabled, card, detail, icon, pluginContext, activeColor;
         private final MethodHandle restricted, enabled, material, apply;
+        private final Glass glass;
         private Palette palette;
 
         Blend(ClassLoader loader, Class<?> owner, boolean large) throws ReflectiveOperationException {
+            glass = large ? null : Glass.find(loader, owner);
             state = field(owner, "state");
             Class<?> type = state.getType();
             value = field(type, "state");
@@ -157,18 +218,31 @@ public final class QsTileSuperBlur {
                 if (!(boolean) material.invoke(owner.getContext())) return;
 
                 View target = small ? (View) icon.get(owner) : owner;
+                if (target == null) return;
+                if (glass != null && (boolean) glass.mode.invoke()) {
+                    if (level == 2) {
+                        boolean applied = glass.active(owner, target);
+                        if (BuildConfig.DEBUG) {
+                            if (applied) Trace.once(Trace.GLASS, "BLEND GLASS_RETURN", null);
+                            else Trace.once(Trace.MISSING, "BLEND GLASS_MISSING", null);
+                        }
+                    }
+                    return;
+                }
                 // The icon itself uses the SystemUI context, not the plugin's resources.
                 Context plugin = small ? (Context) pluginContext.get(owner) : owner.getContext();
-                if (target == null || plugin == null) return;
+                if (plugin == null) return;
                 Resources res = plugin.getResources();
                 if (palette == null || !palette.matches(res)) palette = new Palette(plugin);
                 ArrayList<Point> selected = level == 2 ? palette.active : palette.normal;
-                if (BuildConfig.DEBUG && small && selected == null) {
-                    Trace.once(Trace.FAILURE, "BLEND NO_PALETTE", null);
-                } else if (BuildConfig.DEBUG && small && apply.type().returnType() == boolean.class) {
+                if (selected == null) {
+                    if (BuildConfig.DEBUG && small) Trace.once(Trace.FAILURE, "BLEND NO_PALETTE", null);
+                    return;
+                }
+                if (BuildConfig.DEBUG && small && apply.type().returnType() == boolean.class) {
                     if ((boolean) apply.invoke(target, selected)) Trace.once(Trace.ACCEPT, "BLEND ACCEPT", null);
                     else Trace.once(Trace.FAILURE, "BLEND DECLINE", null);
-                } else if (selected != null) {
+                } else {
                     apply.invoke(target, selected);
                 }
             } catch (Throwable failure) {

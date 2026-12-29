@@ -101,6 +101,36 @@ public class MiBlurCompat {
         calls++; target=x; values=p; return true;
     }
 }""")
+    util="miui.systemui.util."
+    put(util+"ColorBlendToken","public enum ColorBlendToken {OFF, ON}")
+    put(util+"BionicsToken","public enum BionicsToken {NORMAL, ORIGINAL, COLLAPSED_OPEN}")
+    put(util+"LightParams","public class LightParams {}")
+    put(util+"MiuiColorBlendToken","""
+public class MiuiColorBlendToken {
+    public static final MiuiColorBlendToken INSTANCE=new MiuiColorBlendToken();
+    public ColorBlendToken getCC_TILE_DEFAULT_BLEND_COLORS(){ return ColorBlendToken.OFF; }
+    public ColorBlendToken getCC_TILE_ON_BLEND_COLORS(){ return ColorBlendToken.ON; }
+}""")
+    put(util+"MiBackgroundStyle","""
+import android.view.View;
+public final class MiBackgroundStyle {
+    public static final MiBackgroundStyle INSTANCE=new MiBackgroundStyle();
+    public static boolean enabled, unavailable, fail;
+    public static int calls, normalReads, activeReads;
+    public static View last;
+    public static LightParams lights;
+    public static boolean isBionicsMode(){return enabled;}
+    public BionicsToken getDEFAULT_GLASS_TOKEN(){normalReads++; return BionicsToken.NORMAL;}
+    public BionicsToken getVOLUMPANEL_COLLAPSED_OPEN_GLASS_TOKEN(){activeReads++; return unavailable?null:BionicsToken.COLLAPSED_OPEN;}
+    public static void setMiBackgroundStyle(View target,ColorBlendToken off,ColorBlendToken on,float fg,
+            BionicsToken from,BionicsToken to,float progress,boolean a,boolean b,float press,LightParams light){
+        if(!enabled || off!=ColorBlendToken.OFF || on!=ColorBlendToken.ON || fg!=1f ||
+            from!=BionicsToken.NORMAL || to!=BionicsToken.COLLAPSED_OPEN ||
+            progress!=1f || !a || !b || press!=0f || light==null) throw new AssertionError("unexpected");
+        if(fail)throw new IllegalStateException("vendor");
+        last=target;lights=light;calls++;
+    }
+}""")
     common="""
 import android.view.View;
 import android.content.Context;
@@ -108,6 +138,7 @@ import fixture.State;
 """
     put(tile+".QSTileItemIconView",common+"""
 public class QSTileItemIconView extends View {
+    public miui.systemui.util.LightParams currentLightParams=new miui.systemui.util.LightParams();
     public boolean card,isDetailTile,restricted,enabled=true;
     public State state=new State();
     public View icon=new View();
@@ -131,6 +162,8 @@ import android.graphics.Point;
 import com.sevtinge.hyperceiler.libhook.base.BaseHook;
 import static com.sevtinge.hyperceiler.libhook.base.BaseHook.fire;
 import miui.systemui.controlcenter.qs.tileview.*;
+import miui.systemui.util.MiBackgroundStyle;
+import miui.systemui.util.LightParams;
 import miui.systemui.controlcenter.utils.ControlCenterUtils;
 import static miui.systemui.util.MiBlurCompat.*;
 public class Check {
@@ -178,6 +211,57 @@ public class Check {
         assert calls==2004;
         large.state.state=1;fire(large,ANIM,null,1f);
         assert calls==2005 && values.get(0).equals(new Point(44,100));
+        assert MiBackgroundStyle.calls==0;
+        MiBackgroundStyle.enabled=true;
+        int baselineQueries=r.queries;
+        assert MiBackgroundStyle.normalReads==0 && MiBackgroundStyle.activeReads==0;
+        MiBackgroundStyle.unavailable=true;run(small,1f);MiBackgroundStyle.unavailable=false;
+        assert MiBackgroundStyle.calls==0 && calls==2005;
+        assert MiBackgroundStyle.normalReads==1 && MiBackgroundStyle.activeReads==1;
+        for(int i=0;i<2000;i++)run(small,1f);
+        assert MiBackgroundStyle.calls==2000 && MiBackgroundStyle.last==small.icon : "missing ordinary Bionics endpoint";
+        assert MiBackgroundStyle.lights==small.currentLightParams;
+        assert calls==2005 && r.queries==baselineQueries;
+        assert MiBackgroundStyle.normalReads==2 && MiBackgroundStyle.activeReads==2 : "repeated glass lookup";
+        run(small,0f);run(small,.9f);run(small,Float.NaN);
+        fire(small,SMALL,null,1f,0.5f);
+        fire(small,SMALL,new RuntimeException(),1f,0f);
+        small.card=true;run(small,1f);small.card=false;
+        small.isDetailTile=true;run(small,1f);small.isDetailTile=false;
+        small.restricted=true;run(small,1f);small.restricted=false;
+        small.enabled=false;run(small,1f);small.enabled=true;
+        small.state.activeBgColor=1;run(small,1f);small.state.activeBgColor=0;
+        small.state.disabledByPolicy=true;run(small,1f);small.state.disabledByPolicy=false;
+        ControlCenterUtils.open=false;run(small,1f);ControlCenterUtils.open=true;
+        small.state.state=1;run(small,0f);small.state.state=2;
+        small.currentLightParams=null;run(small,1f);
+        small.currentLightParams=new LightParams();
+        small.icon=null;run(small,1f);small.icon=new View();
+        MiBackgroundStyle.fail=true;run(small,1f);MiBackgroundStyle.fail=false;
+        assert MiBackgroundStyle.calls==2000 && calls==2005;
+        run(small,1f);
+        assert MiBackgroundStyle.calls==2001 && MiBackgroundStyle.last==small.icon;
+        assert MiBackgroundStyle.lights==small.currentLightParams && calls==2005;
+        assert MiBackgroundStyle.normalReads==2 && MiBackgroundStyle.activeReads==2;
+        fire(large,BIG,null,false);
+        assert MiBackgroundStyle.calls==2001 && calls==2006 && target==large;
+        MiBackgroundStyle.enabled=false;
+        run(small,1f);
+        assert MiBackgroundStyle.calls==2001 && calls==2007 && target==small.icon;
+        for(String missing : List.of("MiBackgroundStyle","MiuiColorBlendToken")){
+            BaseHook.hooks.clear();
+            QsTileSuperBlur.initQsTileSuperBlur(new ClassLoader(loader){
+                public Class<?> loadClass(String name)throws ClassNotFoundException{
+                    if(name.endsWith(missing))throw new ClassNotFoundException();
+                    return super.loadClass(name);
+                }
+            });
+            assert BaseHook.hooks.size()==3;
+            int old=calls;
+            run(small,1f);
+            assert MiBackgroundStyle.calls==2001 && calls==old+1;
+        }
+        System.out.println("PASS Bionics active endpoint x2000, original light object, no palette requests, target only, null/guards/vendor error, Classic after mode switch, unchanged card");
         for(String absent:List.of("QSCardItemView","QSTileItemIconView","MiBlurCompat")){
             BaseHook.hooks.clear();
             QsTileSuperBlur.initQsTileSuperBlur(new ClassLoader(loader){

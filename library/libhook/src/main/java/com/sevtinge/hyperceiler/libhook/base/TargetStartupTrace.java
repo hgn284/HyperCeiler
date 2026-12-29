@@ -31,7 +31,8 @@ final class TargetStartupTrace {
         if (systemUi && "module.tile".equals(id) && code != null) {
             switch (code) {
                 case "BLEND CLASSIC", "BLEND BIONICS", "BLEND UNKNOWN", "BLEND DRAWABLE",
-                     "BLEND ACCEPT", "BLEND DECLINE", "BLEND NO_PALETTE", "BLEND ERROR" -> emit(code);
+                     "BLEND ACCEPT", "BLEND DECLINE", "BLEND NO_PALETTE", "BLEND ERROR",
+                     "BLEND GLASS_RETURN", "BLEND GLASS_MISSING" -> emit(code);
             }
         }
         if ("module.target".equals(id)) {
