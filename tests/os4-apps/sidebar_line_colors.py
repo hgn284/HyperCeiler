@@ -6,6 +6,9 @@ FQ = 'com.sevtinge.hyperceiler.'
 EZ = 'io.github.lingqiqi5211.ezhooktool.xposed.'
 SIDE = 'com.miui.dock.sidebar.'
 STUBS = {
+'android.util.Log': 'public static int i(String tag,String line){return 0;}',
+FQ+'libhook.BuildConfig':'public static final boolean DEBUG=true;',
+
 'android.app.Application': '''
  public static String process="com.miui.securitycenter:ui";
  public static String getProcessName(){return process;}
@@ -117,6 +120,7 @@ FQ+'common.utils.PrefsBridge': '''
 FQ+'libhook.base.BaseHook': '''
  public final String TAG="Sidebar";
  public void init(){}
+ public ClassLoader getClassLoader(){return getClass().getClassLoader();}
  public static java.util.Map<String,Integer> values=new java.util.HashMap<>(), ids=new java.util.HashMap<>();
  public static void setObjectReplacement(String pkg,String type,String name,Object argb){
     if(!pkg.equals("com.miui.securitycenter")||!type.equals("color"))throw new AssertionError();
@@ -193,15 +197,21 @@ class Verify {
    BaseHook.ids.clear();
    PrefsBridge.selected=Map.of(P+"_default",0,P+"_dark",33,P+"_light",22);
    SidebarLineCustom.INSTANCE.init();
-   check(BaseHook.update==null&&BaseHook.init==null&&BaseHook.values.isEmpty());
-   BaseHook.pending.accept(new Context());
-   var once=BaseHook.init;
-   BaseHook.pending.accept(new Context());
-   check(once!=null&&once==BaseHook.init&&BaseHook.values.isEmpty()&&BaseHook.ids.isEmpty());
+   check(BaseHook.pending==null&&BaseHook.init!=null&&BaseHook.update!=null);
+   check(BaseHook.values.isEmpty()&&BaseHook.ids.isEmpty());
+   var start=new HookParam(null,22);
+   BaseHook.update.before(start);
+   check(start.args[0].equals(22));
+   Resources.raw[3]=22;
+   f ambiguous=new f(new Context(),0,null);
+   ambiguous.color=22;
+   BaseHook.init.after(new HookParam(ambiguous,new Context(),0,null));
+   check(ambiguous.color==22);
+   Resources.raw[3]=33;
    for(int[] pair:new int[][]{{11,0},{22,33},{33,22},{888,888}}){
      f line=new f(new Context(),0,null);
      line.color=pair[0];line.line.setColor(pair[0]);line.outline.setColor(pair[0]);
-     BaseHook.init.after(new HookParam(line));
+     BaseHook.init.after(new HookParam(line,new Context(),0,null));
      check(line.line.getColor()==pair[1]&&line.color==pair[1]&&line.outline.getColor()==pair[0]);
      HookParam update=new HookParam(line,pair[0]);
      BaseHook.update.before(update);
@@ -209,13 +219,10 @@ class Verify {
    }
    f hidden=new f(new Context(),0,null);
    hidden.color=33;
-   BaseHook.init.after(new HookParam(hidden));
+   BaseHook.init.after(new HookParam(hidden,new Context(),0,null));
    check(hidden.line.getColor()==0&&hidden.color==22);
    BaseHook.init=null;BaseHook.update=null;BaseHook.defer=false;
-   Resources.raw[3]=22;
-   sample(0,true,false);
-   check(BaseHook.init==null&&BaseHook.update==null);
-   Resources.raw[3]=33;BaseHook.fail=true;
+   BaseHook.fail=true;
    sample(0,true,false);
    check(BaseHook.init==null&&BaseHook.update==null);
    BaseHook.fail=false;
@@ -243,7 +250,7 @@ class Verify {
        check(!stale.found.containsKey("prefs_key_"+P));
    }
    ThreadUtils.hold=false;verifyDrawing();
-   System.out.println("旧系统、缺少资源、异步重建、构造时初始化、换色、透明态及失败回退测试通过");
+   System.out.println("旧系统、缺少资源、异步重建、无挂载回调时构造初始化、换色、透明态及失败回退测试通过");
  }
 }
 '''

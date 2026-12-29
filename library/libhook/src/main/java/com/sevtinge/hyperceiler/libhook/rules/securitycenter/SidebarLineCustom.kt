@@ -22,6 +22,8 @@ import android.app.Application
 import android.content.Context
 import android.content.res.Resources
 import android.graphics.Paint
+import android.util.Log
+import com.sevtinge.hyperceiler.libhook.BuildConfig
 import android.graphics.drawable.Drawable
 import io.github.lingqiqi5211.ezhooktool.xposed.common.HookParam
 import io.github.lingqiqi5211.ezhooktool.xposed.java.IMethodHook
@@ -57,6 +59,16 @@ object SidebarLineColors {
 }
 
 object SidebarLineCustom : BaseHook() {
+    // 调试版仅记录固定阶段，绝不记录颜色、设置内容、包名或异常文本。
+    private fun stage(code: String) {
+        if (BuildConfig.DEBUG) Log.i("HCTargetPath", "LINE $code")
+    }
+
+    private fun declined(code: String): Boolean {
+        stage(code)
+        return false
+    }
+
     private const val SIDEBAR = "com.miui.dock.sidebar."
 
     /** 同一套映射只处理手机管家原色，未知颜色保持不变。 */
@@ -78,33 +90,50 @@ object SidebarLineCustom : BaseHook() {
             Modifier.isStatic(it.modifiers) && it.returnType == result && it.parameterTypes.contentEquals(args)
         }?.apply { isAccessible = true }
 
-    private fun installDrawable(context: Context, palette: Palette): Boolean {
-        if (Application.getProcessName() != "${SidebarLineColors.PACKAGE}:ui") return false
-        val colors = palette.original
-        if (colors[0] == colors[1] || colors[1] == colors[2] || colors[2] == colors[0]) return false
-        val params = findClassIfExists(SIDEBAR + "SidebarColorParams", context.classLoader) ?: return false
+    private fun installDrawable(selected: IntArray): Boolean {
+        if (Application.getProcessName() != "${SidebarLineColors.PACKAGE}:ui") return declined("WRONG_PROCESS")
+        val loader = getClassLoader()
+        var active: Palette? = null
+        fun read(context: Context): Palette? {
+            if (context.packageName != SidebarLineColors.PACKAGE) return null
+            val colors = SidebarLineColors.read(context.resources) ?: return null
+            if (colors[0] == colors[1] || colors[1] == colors[2] || colors[2] == colors[0]) {
+                stage("SAME_COLORS")
+                return null
+            }
+            return Palette(colors, selected).also { active = it }
+        }
+        val params = findClassIfExists(SIDEBAR + "SidebarColorParams", loader) ?: return declined("NO_PARAMS")
         val owner = sequenceOf("SidebarLineDrawable", "f")
-            .mapNotNull { findClassIfExists(SIDEBAR + it, context.classLoader) }
+            .mapNotNull { findClassIfExists(SIDEBAR + it, loader) }
             .singleOrNull { type ->
                 Drawable::class.java.isAssignableFrom(type) && type.declaredFields.count { it.type == params } == 1
-            } ?: return false
+            } ?: return declined("NO_DRAWABLE")
         val int = Int::class.javaPrimitiveType!!
         val constructor = owner.declaredConstructors.singleOrNull { member ->
             val args = member.parameterTypes
             args.size == 3 && args[0] == Context::class.java && args[1] == int && args[2].name.startsWith(SIDEBAR)
-        } ?: return false
-        val getColor = accessor(owner, int, owner) ?: return false
-        val setColor = accessor(owner, Void.TYPE, owner, int) ?: return false
-        val getPaint = accessor(owner, Paint::class.java, owner) ?: return false
+        } ?: return declined("NO_CONSTRUCTOR")
+        val getColor = accessor(owner, int, owner) ?: return declined("NO_GET_COLOR")
+        val setColor = accessor(owner, Void.TYPE, owner, int) ?: return declined("NO_SET_COLOR")
+        val getPaint = accessor(owner, Paint::class.java, owner) ?: return declined("NO_GET_PAINT")
         // 颜色动画仅在目标改变时启动。排除 Drawable.setAlpha，不拦截逐帧绘制。
         val update = owner.declaredMethods.singleOrNull {
             !Modifier.isStatic(it.modifiers) && it.name != "setAlpha" && it.returnType == Void.TYPE &&
                 it.parameterTypes.singleOrNull() == int
-        } ?: return false
+        } ?: return declined("NO_UPDATE")
 
+        stage("SHAPE_MATCH")
         val initial = findAndHookConstructor(owner, Context::class.java, int, constructor.parameterTypes[2],
             object : IMethodHook {
                 override fun after(param: HookParam) {
+                    stage("DRAWABLE_NEW")
+                    // 使用绘制对象实际收到的宿主资源。只在初次构造时查表。
+                    val context = param.args.firstOrNull() as? Context ?: return
+                    val palette = active ?: read(context) ?: run {
+                        stage("NO_TABLE")
+                        return
+                    }
                     val line = param.thisObject
                     try {
                         val color = getColor.invoke(null, line) as Int
@@ -112,6 +141,7 @@ object SidebarLineCustom : BaseHook() {
                         val replacement = palette.replace(color)
                         // 初次绘制可能取默认色，也可能取浅色。同步动画起点和画笔，保留原生透明态。
                         if (color != replacement) {
+                            stage("INITIAL_REPLACE")
                             setColor.invoke(null, line, replacement)
                             if (paint.color == color) paint.color = replacement
                         }
@@ -119,22 +149,24 @@ object SidebarLineCustom : BaseHook() {
                         XposedLog.e(TAG, SidebarLineColors.PACKAGE, "读取提示线初始颜色失败", error)
                     }
                 }
-            }) ?: return false
+            }) ?: return declined("NO_HANDLE")
         var installed = false
         try {
             installed = hookMethod(update, object : IMethodHook {
                 override fun before(param: HookParam) {
                     val color = param.args[0] as? Int ?: return
-                    val mapped = palette.replace(color)
+                    val mapped = active?.replace(color) ?: return
+                    stage(if (mapped != color) "REPLACE" else "KEEP")
                     if (mapped != color) param.args[0] = mapped
                 }
             }) != null
+            stage(if (installed) "BOUND" else "NO_UPDATE_HANDLE")
             return installed
         } finally {
             if (!installed) initial.unhook()
         }
     }
-    /** 旧系统保留原路径，四代在目标应用取得上下文后选择单一实现。 */
+    /** 旧系统保留原路径，四代优先用目标类加载器注册，避免错过应用挂载。 */
     override fun init() {
         val default = PrefsBridge.getInt("security_center_sidebar_line_color_default", -1294740525)
         val dark = PrefsBridge.getInt("security_center_sidebar_line_color_dark", -6842473)
@@ -142,35 +174,37 @@ object SidebarLineCustom : BaseHook() {
         val pkg = SidebarLineColors.PACKAGE
         val base = SidebarLineColors.BASE
         if (!isHyperOSVersion(4f)) {
+            stage("OLD_OS")
             setResReplacement(pkg, "color", base, default)
             setResReplacement(pkg, "color", "${base}_dark", light)
             setResReplacement(pkg, "color", "${base}_light", dark)
             return
         }
 
+        if (tryDrawable(intArrayOf(default, dark, light))) return
+        stage("WAIT_APP")
         var registered = false
         runOnApplicationAttach { context ->
+            stage(if (context.packageName == pkg) "APP" else "OTHER_APP")
             if (!registered && context.packageName == pkg) {
                 val original = SidebarLineColors.read(context.resources)
+                stage(if (original != null) "TABLE" else "NO_TABLE")
                 if (original != null) {
                     registered = true
-                    val palette = Palette(original, intArrayOf(default, dark, light))
-                    if (!tryDrawable(context, palette)) {
-                        // 未识别的组件保留按资源名称替换的路径，不能让同一个颜色被转换两次。
-                        setObjectReplacement(pkg, "color", base, default)
-                        setObjectReplacement(pkg, "color", "${base}_dark", dark)
-                        setObjectReplacement(pkg, "color", "${base}_light", light)
-                    }
+                    // 未识别的组件保留按资源名称替换的路径。
+                    setObjectReplacement(pkg, "color", base, default)
+                    setObjectReplacement(pkg, "color", "${base}_dark", dark)
+                    setObjectReplacement(pkg, "color", "${base}_light", light)
                 }
             }
         }
     }
 
-    private fun tryDrawable(context: Context, palette: Palette): Boolean = try {
-        installDrawable(context, palette)
+    private fun tryDrawable(selected: IntArray): Boolean = try {
+        installDrawable(selected)
     } catch (_: Exception) {
-        false
+        declined("REFLECTION_ERROR")
     } catch (_: LinkageError) {
-        false
+        declined("TYPE_ERROR")
     }
 }
