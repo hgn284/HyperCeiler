@@ -147,6 +147,12 @@ public final class Os4FeatureStatus {
             case "prefs_key_system_framework_clean_share_apps":
             // 已验证开启后可操作分享应用选项，模拟单项与多项分享时可隐藏并恢复测试应用。未确认实际分享面板变化，原因是使用了隔离列表。
             case "prefs_key_system_framework_clean_share_menu":
+            // 已验证本机正式模块的音量判断逻辑，在独立样本中可将普通媒体首次按键从暂缓调整改为立即调整，静音、铃声及缺少控制器的分支保持原值。未确认真实音量键首次按下时能否调节音量，原因是本次没有向系统音频服务发送按键或音量调整请求。
+            case "prefs_key_system_framework_volume_first_press":
+            // 已验证正式模块在默认十五档时保留原结果，在十六、二十三和二十九档时返回指定值，并保持媒体默认音量参数不变。未确认系统媒体音量上限是否随之改变，原因是本次仅在独立样本内运行处理逻辑，未改变真实音量或系统属性。
+            case "prefs_key_system_framework_volume_media_steps":
+            // 已验证正式模块读取独立内存开关后，按该值分派的媒体阶数处理仅在开启时返回自定义档位。未确认开关在系统音频服务启动时能否生效，原因是独立样本没有重启或接入系统音频服务。
+            case "prefs_key_system_framework_volume_media_steps_enable":
             // 已验证开启后显示水印长度选项，关闭后隐藏并禁用。未确认相册能否添加更长水印，原因是未在图片上输入或应用水印。
             case "prefs_key_gallery_enable_un_privacy_watermark":
             // 已验证水印长度可显示 0 和 50，恢复为 14 后显示默认标记。未确认相册实际允许的字数，原因是未在图片上添加水印。
@@ -315,6 +321,8 @@ public final class Os4FeatureStatus {
             case "prefs_key_scanner_ppt":
             // 已验证扫一扫在开关切换前后均显示“翻译”。未确认本开关对翻译功能的实际影响，原因是关闭时已有入口，测试未提交翻译内容。
             case "prefs_key_scanner_translation":
+            // 已验证独立回调能将录屏改到影片目录，查询可同时识别新旧目录并排除未完成的录像。未确认系统录屏实际文件和相册入口，原因是仅使用内存数据库，没有录制屏幕。
+            case "prefs_key_screenrecorder_save_to_movies":
             // 已验证隔离测试可选中四种已知机型，七组无效输入均保留原结果。未确认实际截屏的外壳样式，原因是仅测试了机型选择，未加载外壳绘图。
             case "prefs_key_screenshot_device_customize":
             // 已验证模拟编辑器会取消删除原图的指令，关闭选项后恢复。未确认编辑后是否保留两个文件，原因是只检查了保存参数，未实际截屏和写入文件。
@@ -417,6 +425,8 @@ public final class Os4FeatureStatus {
             case "prefs_key_system_ui_focus_notification_list":
             // 已验证头部渐变模糊开关能切换，重建手机设置页后仍保留，随后可以关闭。未确认通知栏和控制中心头部是否出现渐变，原因是没有比较两处实际画面。
             case "prefs_key_system_ui_shade_header_gradient_blur":
+            // 已验证自建卡片能响应动作，主包规则能让模拟受限来源的图标和动作在独立窗口恢复。未确认真实受限播放器的变化，原因是系统原本就允许自建来源。
+            case "prefs_key_system_ui_control_center_media_control_unlock_custom_actions":
             // 已验证开启后亮度条左侧图标变得可点击，关闭后恢复，右侧始终不可点击。未确认点击后自动亮度和角标的变化，原因是只检查了点击状态，未触发亮度切换。
             case "prefs_key_system_ui_control_center_brightness_icon_toggle_auto":
             // 已验证三个蓝白磁贴均变为目标色，九个暗底磁贴保持原色。未确认整页着色一致，原因是其余四格中有一格混色，另一格外环匹配率为72%，低于75%的要求。
@@ -483,6 +493,8 @@ public final class Os4FeatureStatus {
             case "prefs_key_system_ui_statusbar_mobile_network_icon_vertical_offset":
             // 已验证启用双排信号图标后，四个滑杆均可操作，数值只写入隔离存储。未确认状态栏是否出现两排真实信号，原因是没有同时接入两张手机卡。
             case "prefs_key_system_ui_statusbar_network_icon_enable":
+            // 已验证独立接收器能拦下符合音量插件格式的灵动提示，其他来源及取消操作仍放行。未确认真实状态栏能否隐藏提示，原因是没有切换系统静音状态，其他来源也未核实。
+            case "prefs_key_system_ui_status_bar_hide_smart_strong_toast":
             // 已验证隐藏录音图标的开关可切换，重建设置页后选中状态保留并能撤回。未确认状态栏图标是否隐藏，原因是未发起录音，现场也没有可对照的录音图标。
             case "prefs_key_system_ui_status_bar_hide_icon_call_record":
             // 已验证麦克风静音图标的隐藏选项能开启并保留，关闭后页面也能恢复。未确认实际通话中的图标是否消失，原因是没有进行通话或切换麦克风状态。
@@ -687,6 +699,8 @@ public final class Os4FeatureStatus {
             case "prefs_key_custom_background_corner_radius":
             // 已验证主开关能控制背景颜色、圆角及模糊相关选项，重开页面状态保持。未确认外部应用是否采用自定义背景，原因是只验证了设置联动和保存。
             case "prefs_key_custom_background_enabled":
+            // 已验证小爱在独立测试中可解析五个改写后的网页请求。未确认从识屏打开网页的效果，原因是测试未启动识屏或浏览器。
+            case "prefs_key_voiceassist_use_default_browser":
                 return PARTIAL;
             default:
                 return NORMAL;
