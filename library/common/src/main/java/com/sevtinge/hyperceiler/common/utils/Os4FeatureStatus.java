@@ -204,6 +204,8 @@ public final class Os4FeatureStatus {
             case "prefs_key_home_layout_icon_scale":
             // 已验证冷启动后桌面和底栏图标缩放及关闭复原。当前进程内调小未生效，原因是从百分之一百零三调回九十九后仍保持原宽，重启桌面才更新。
             case "prefs_key_home_layout_icon_scale_enable":
+            // 仅滑动模式初始隐藏，滑动时能显示，但翻页结束后未恢复隐藏，静置十六秒仍有圆点。
+            case "prefs_key_home_other_seek_points":
                 return PARTIAL;
             // 折叠屏网格需要折叠屏桌面，直板机没有折叠布局。
             case "prefs_key_home_layout_fold_grid_enable":
@@ -468,6 +470,10 @@ public final class Os4FeatureStatus {
                 return NATIVE_HAPTIC;
 
             // 已确认适配失败，隐藏对应入口。
+            // 已用翻页和隐藏模式定位真实指示器，开启底部边距后，圆点位置仍未变化。
+            case "prefs_key_home_layout_indicator_margin_bottom_enable":
+            // 底部边距从 64 调到 76 后重启桌面，指示器仍在同一纵坐标，当前布局未应用此参数。
+            case "prefs_key_home_layout_indicator_margin_bottom":
             // 四代桌面把原搜索栏的两个参数位改给页面指示器，开启旧宽度开关不会改变搜索栏。
             case "prefs_key_home_layout_searchbar_width_enable":
             // 宽度设为 8 和 44 dp 后重启桌面，搜索栏宽度均为 1322 像素。
@@ -593,7 +599,6 @@ public final class Os4FeatureStatus {
             case "prefs_key_home_layout_workspace_padding_horizontal_enable":
             case "prefs_key_home_layout_workspace_padding_top":
             case "prefs_key_home_layout_workspace_padding_top_enable":
-            case "prefs_key_home_other_seek_points":
             case "prefs_key_home_is_rust_no_support":
             case "prefs_key_home_other_disable_prestart":
             case "prefs_key_home_other_home_mode":

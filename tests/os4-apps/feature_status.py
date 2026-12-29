@@ -43,9 +43,10 @@ xml_keys = {e.get('{http://schemas.android.com/apk/res/android}key')
             for f in (root/module/'src/main/res/xml').glob('*.xml') for e in ElementTree.parse(f).iter()}
 assert not groups.keys() - xml_keys, '找不到 XML 设置项 ' + str(groups.keys() - xml_keys)
 
-# 同进程内调小缩放已有失败证据，冷启动仍然可用。缺少条件的验证项不按失败处理。
+# 图标调小未实时刷新，指示器翻页后未重新隐藏。缺少条件的验证项不按失败处理。
 assert {k for k,s in groups.items() if s == 'PARTIAL'} == {
-    'prefs_key_home_layout_icon_scale', 'prefs_key_home_layout_icon_scale_enable'
+    'prefs_key_home_layout_icon_scale', 'prefs_key_home_layout_icon_scale_enable',
+    'prefs_key_home_other_seek_points'
 }
 # 两个背景编辑入口随对应开关隐藏，保留横、竖三宫格和已可用的缩放项。
 for suffix in ('small_folder_icon_bg', 'small_folder_icon_bg_custom', 'small_folder_icon_bg_size',
@@ -61,7 +62,8 @@ for suffix in ('big_folder_icon_bg_1x2', 'big_folder_icon_bg_2x1', 'layout_small
 for name in ('width', 'margin_bottom'):
     for suffix in ('', '_enable'):
         assert groups['prefs_key_home_layout_searchbar_' + name + suffix] == 'HIDDEN'
-assert groups.get('prefs_key_home_other_seek_points') != 'HIDDEN'
+assert groups['prefs_key_home_layout_indicator_margin_bottom'] == 'HIDDEN'
+assert groups['prefs_key_home_layout_indicator_margin_bottom_enable'] == 'HIDDEN'
 assert groups['prefs_key_home_folder_blur'] == 'NATIVE_FOLDER_BLUR'
 assert groups.get('prefs_key_home_folder_unlock_blur_supported') != 'NATIVE_FOLDER_BLUR'
 folder = ElementTree.parse(root/'library/core/src/main/res/xml/home_folder.xml')
