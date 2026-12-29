@@ -6,7 +6,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 source = (root / 'app/src/main/java/com/sevtinge/hyperceiler/Os4AppCapabilities.java').read_text('utf8')
-assert 'case LEGACY_HOME, NATIVE_FOLDER_BLUR -> homeCapability(pm, state);' in source
+assert 'case LEGACY_HOME, NATIVE_FOLDER_BLUR, NATIVE_HOME_NO_WORD -> homeCapability(pm, state);' in source
 
 
 def method(signature):
@@ -24,7 +24,8 @@ expiry = next(line for line in source.splitlines() if 'private final long[] expi
 # 仅读取生产方法。替身记录每个查询次数，避免把系统属性或设置读取失败当作开启。
 test = '''import java.util.function.Consumer;
 class Check {
-    static final int GALLERY_NATIVE=6, LEGACY_HOME=15, NATIVE_FOLDER_BLUR=22;
+    static final int GALLERY_NATIVE=6, LEGACY_HOME=15, NATIVE_FOLDER_BLUR=22,
+        NATIVE_HOME_NO_WORD=23, CAPABILITY_LIMIT=NATIVE_HOME_NO_WORD+1;
     static class SystemClock {
         static long now=1;
         static long elapsedRealtime() { return now; }
@@ -61,12 +62,27 @@ class Check {
             };
         }
     }
+    record ComponentName(String pkg, String cls) {}
+    static class Page {
+        boolean enabled=true, exported=true;
+    }
     static class PackageManager {
         static final int GET_META_DATA=128;
         static class NameNotFoundException extends Exception {}
         ApplicationInfo applicationInfo=new ApplicationInfo();
         long version=801030343L;
-        int queries;
+        String versionName="RELEASE-8.01.03.343-261102-12071722-R";
+        Page page=new Page();
+        int queries, pages;
+        boolean pageMissing, pageDenied;
+        Page getActivityInfo(ComponentName name,int flags) throws NameNotFoundException {
+            assert name.pkg().equals("com.miui.home") && flags==0;
+            assert name.cls().equals("com.miui.home.settings.MiuiHomeSettingActivity");
+            pages++;
+            if (pageMissing) throw new NameNotFoundException();
+            if (pageDenied) throw new SecurityException();
+            return page;
+        }
         boolean missing, denied, linkage;
         long getLongVersionCode() { return version; }
         PackageManager getPackageInfo(String name, int flags) throws NameNotFoundException {
@@ -106,7 +122,7 @@ class Check {
     Check getContentResolver() { return this; }
     int available;
     boolean query(int state) throws ReflectiveOperationException, PackageManager.NameNotFoundException {
-        assert state==NATIVE_FOLDER_BLUR || state==LEGACY_HOME;
+        assert state==NATIVE_FOLDER_BLUR || state==LEGACY_HOME || state==NATIVE_HOME_NO_WORD;
         return homeCapability(pm,state);
     }
 ''' + expiry + '\n' + methods + '''
@@ -119,7 +135,7 @@ class Check {
         Settings.Secure.enabled=1;
         setup.accept(instance.pm);
         cases++;
-        assert !instance.test(NATIVE_FOLDER_BLUR+1) && instance.pm.queries==0;
+        assert !instance.test(CAPABILITY_LIMIT) && instance.pm.queries==0;
         for (int i=0;i<100;i++) assert instance.test(NATIVE_FOLDER_BLUR)==blur : cases;
         assert instance.pm.queries==1 && File.reads<=1 && PropUtils.reads<=1 && Settings.Secure.reads<=1;
         if (blur) assert File.reads==1 && PropUtils.reads==1 && Settings.Secure.reads==1;
@@ -131,7 +147,46 @@ class Check {
         assert instance.test(NATIVE_FOLDER_BLUR)==blur;
         return instance;
     }
+    static Check verifyNoWord(boolean expected, int pages, Consumer<PackageManager> setup) {
+        Check instance=new Check();
+        File.reads=PropUtils.reads=Settings.Secure.reads=0;
+        setup.accept(instance.pm);
+        for(int i=0;i<100;i++) assert instance.test(NATIVE_HOME_NO_WORD)==expected;
+        assert instance.pm.queries==1 && instance.pm.pages==pages && File.reads<=1;
+        assert PropUtils.reads==0 && Settings.Secure.reads==0;
+        return instance;
+    }
+    static void noWordCases() {
+        verifyNoWord(false,0,p->p.version=801027719L);
+        verifyNoWord(false,0,p->p.version++);
+        verifyNoWord(false,0,p->p.versionName=null);
+        verifyNoWord(false,0,p->p.versionName="其他渠道");
+        verifyNoWord(false,0,p->p.applicationInfo.sourceDir="other.apk");
+        verifyNoWord(false,0,p->p.applicationInfo.sourceDir="denied.apk");
+        verifyNoWord(false,0,p->p.applicationInfo.metaData=null);
+        verifyNoWord(false,0,p->p.applicationInfo.enabled=false);
+        verifyNoWord(false,0,p->p.applicationInfo.flags|=ApplicationInfo.FLAG_HAS_CODE);
+        verifyNoWord(false,0,p->p.applicationInfo.splitSourceDirs=new String[]{"分包"});
+        verifyNoWord(false,1,p->p.page=null);
+        verifyNoWord(false,1,p->p.page.exported=false);
+        verifyNoWord(false,1,p->p.page.enabled=false);
+        verifyNoWord(false,1,p->p.pageDenied=true);
+        verifyNoWord(false,1,p->p.pageMissing=true);
+        verifyNoWord(true,1,p->p.applicationInfo.flags=ApplicationInfo.FLAG_UPDATED_SYSTEM_APP);
+        Check instance=verifyNoWord(true,1,p->{});
+        instance.pm.page.enabled=false;
+        SystemClock.now+=9999;
+        assert instance.test(NATIVE_HOME_NO_WORD) && instance.pm.pages==1;
+        SystemClock.now++;
+        assert !instance.test(NATIVE_HOME_NO_WORD) && instance.pm.pages==2;
+        instance.pm.page.enabled=true;
+        SystemClock.now+=10000;
+        assert instance.test(NATIVE_HOME_NO_WORD) && instance.pm.pages==3;
+        assert PropUtils.reads==0 && Settings.Secure.reads==0;
+        System.out.println("原厂无字模式能力与十秒缓存测试通过，百次查询仅读一次设置页，不读取开关。");
+    }
     public static void main(String[] args) {
+        noWordCases();
         verify(true,true,p->p.applicationInfo.flags=ApplicationInfo.FLAG_UPDATED_SYSTEM_APP);
         verify(true,true,p->p.applicationInfo.splitSourceDirs=new String[0]);
         verify(false,true,p->p.version=801027719L);

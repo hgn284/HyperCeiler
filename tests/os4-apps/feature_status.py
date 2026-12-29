@@ -37,7 +37,7 @@ for line in text.splitlines():
         pending.clear()
     previous = current
 assert not pending and len(groups) == len(re.findall(r'(?m)^[ \t]*case\b', text)), '存在未归类的设置键'
-assert set(groups.values()) == {'HIDDEN', 'HIDDEN_PHONE', 'AVAILABLE', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_THEME_IMPORT', 'NATIVE_WALLPAPER', 'NATIVE_VOLUME_BLUR', 'NATIVE_POWER_RANK', 'NATIVE_SETTINGS_ENTRIES', 'NATIVE_FOLDER_BLUR', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_HOME', 'LEGACY_CAMERA', 'LEGACY_RECORDER', 'LEGACY_STRONG_TOAST'}
+assert set(groups.values()) == {'HIDDEN', 'HIDDEN_PHONE', 'AVAILABLE', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_THEME_IMPORT', 'NATIVE_WALLPAPER', 'NATIVE_VOLUME_BLUR', 'NATIVE_POWER_RANK', 'NATIVE_SETTINGS_ENTRIES', 'NATIVE_FOLDER_BLUR', 'NATIVE_HOME_NO_WORD', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_HOME', 'LEGACY_CAMERA', 'LEGACY_RECORDER', 'LEGACY_STRONG_TOAST'}
 xml_keys = {e.get('{http://schemas.android.com/apk/res/android}key')
             for module in ('app', 'library/core', 'library/common', 'library/libhook')
             for f in (root/module/'src/main/res/xml').glob('*.xml') for e in ElementTree.parse(f).iter()}
@@ -73,6 +73,8 @@ for name in ('width', 'margin_bottom'):
 assert groups['prefs_key_home_layout_indicator_margin_bottom'] == 'HIDDEN'
 assert groups['prefs_key_home_layout_indicator_margin_bottom_enable'] == 'HIDDEN'
 assert groups['prefs_key_home_folder_blur'] == 'NATIVE_FOLDER_BLUR'
+assert groups['prefs_key_home_drawer_font_hidden'] == 'NATIVE_HOME_NO_WORD'
+assert groups['prefs_key_home_title_title_marquee'] == 'HIDDEN_PHONE'
 assert groups.get('prefs_key_home_folder_unlock_blur_supported') != 'NATIVE_FOLDER_BLUR'
 folder = ElementTree.parse(root/'library/core/src/main/res/xml/home_folder.xml')
 android = '{http://schemas.android.com/apk/res/android}'
@@ -318,6 +320,20 @@ class Check {
   // 同一键覆盖旧系统、直板机、平板、折叠屏，以及原生触感可用与不可用的组合。
   String[][] entries=java.util.Arrays.stream(args).map(s->s.split("=",2)).toArray(String[][]::new);
   assert LEGACY_RECORDER==17 && NATIVE_WALLPAPER==18 && NATIVE_VOLUME_BLUR==19 && NATIVE_POWER_RANK==20 && NATIVE_SETTINGS_ENTRIES==21 && NATIVE_FOLDER_BLUR==22;
+  assert NATIVE_HOME_NO_WORD==23 && CAPABILITY_LIMIT>NATIVE_HOME_NO_WORD && CAPABILITY_LIMIT<=Integer.SIZE;
+  // 桌面两项能力相互独立，覆盖系统、设备类型和缓存命中前后的组合，避免将旧矩阵再扩大一倍。
+  for (int flags=0;flags<32;flags++) {
+   boolean on=(flags&1)!=0, tablet=(flags&2)!=0, fold=(flags&4)!=0;
+   boolean noWord=(flags&8)!=0, blur=(flags&16)!=0;
+   Os4FeatureStatus.initialize(on,()->tablet,()->fold,()->false,
+      state->state==NATIVE_HOME_NO_WORD ? noWord : state==NATIVE_FOLDER_BLUR && blur);
+   boolean phone=on&&!tablet&&!fold;
+   check("prefs_key_home_drawer_font_hidden",phone&&noWord,false,false);
+   check("prefs_key_home_folder_blur",phone&&blur,false,false);
+   check("prefs_key_home_title_title_marquee",phone,false,false);
+   assert !isExcludedFromIndex("prefs_key_home_drawer_font_hidden");
+   assert !isExcludedFromIndex("prefs_key_home_title_title_marquee");
+  }
   // 逐个校验新增能力开和关两种状态，并保留所有旧能力的完整组合。
   for(int flags=0;flags<2097152;flags++){
    boolean on=(flags&1)!=0, tablet=(flags&2)!=0, fold=(flags&4)!=0, haptic=(flags&8)!=0;

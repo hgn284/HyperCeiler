@@ -42,7 +42,9 @@ public final class Os4FeatureStatus {
     public static final int NATIVE_POWER_RANK = 20;
     public static final int NATIVE_SETTINGS_ENTRIES = 21;
     public static final int NATIVE_FOLDER_BLUR = 22;
-    private static final int LEGACY_STRONG_TOAST = NATIVE_FOLDER_BLUR + 1;
+    public static final int NATIVE_HOME_NO_WORD = 23;
+    public static final int CAPABILITY_LIMIT = NATIVE_HOME_NO_WORD + 1;
+    private static final int LEGACY_STRONG_TOAST = CAPABILITY_LIMIT;
     private static final int HIDDEN_PHONE = LEGACY_STRONG_TOAST + 1;
     private static final String UNAVAILABLE = "（OS4不适用）";
     private static volatile boolean enabled;
@@ -72,11 +74,12 @@ public final class Os4FeatureStatus {
 
     private static boolean hidden(int state) {
         if (state == HIDDEN) return true;
-        // 平板和折叠屏可能使用其他文件夹布局，按机型过滤显示，保留检索索引和配置。
+        // 平板和折叠屏的桌面实现可能不同，按机型过滤显示，保留检索索引和配置。
         if (state == HIDDEN_PHONE) return !tablet.getAsBoolean() && !foldable.getAsBoolean();
         if (state == NATIVE_HAPTIC) return nativeHaptic.getAsBoolean();
         if (state == NATIVE_WALLPAPER || state == NATIVE_VOLUME_BLUR) return capabilities.test(state);
-        if (state == NATIVE_POWER_RANK || state == NATIVE_SETTINGS_ENTRIES || state == NATIVE_FOLDER_BLUR) {
+        if (state == NATIVE_POWER_RANK || state == NATIVE_SETTINGS_ENTRIES
+            || state == NATIVE_FOLDER_BLUR || state == NATIVE_HOME_NO_WORD) {
             return !tablet.getAsBoolean() && !foldable.getAsBoolean() && capabilities.test(state);
         }
         if (state < NATIVE_DOUBLE_PRESS || state > NATIVE_THEME_IMPORT) return false;
@@ -311,6 +314,10 @@ public final class Os4FeatureStatus {
             case "prefs_key_home_folder_blur":
                 return NATIVE_FOLDER_BLUR;
 
+            // 原厂桌面设置的“无字模式”可选“全部无字”，保留旧配置供其他桌面使用。
+            case "prefs_key_home_drawer_font_hidden":
+                return NATIVE_HOME_NO_WORD;
+
             // 原厂插件 18.3.2.91.0 的音量条模糊判定恒为真。关闭此项后四组底图仍有模糊，重复开启无额外效果。
             case "prefs_key_system_ui_plugin_enable_volume_blur":
                 return NATIVE_VOLUME_BLUR;
@@ -492,6 +499,8 @@ public final class Os4FeatureStatus {
             case "prefs_key_home_title_icon_size_enable":
             // 旧图标大小从 128 调到 243 后桌面图标未变，保留旧系统设置值。
             case "prefs_key_home_title_icon_size":
+            // 四代直板机桌面未接入旧文字控件的滚动逻辑。关闭、开启、还原后长标题始终截断且不滚动。
+            case "prefs_key_home_title_title_marquee":
                 return HIDDEN_PHONE;
 
             // 已确认适配失败，隐藏对应入口。

@@ -7,7 +7,7 @@ import tempfile
 root = Path(__file__).resolve().parents[2]
 source = (root/'app/src/main/java/com/sevtinge/hyperceiler/Os4AppCapabilities.java').read_text('utf8')
 assert 'case NATIVE_WALLPAPER -> nativeWallpaper(pm);' in source
-assert 'new long[NATIVE_FOLDER_BLUR + 1]' in source
+assert 'new long[CAPABILITY_LIMIT]' in source
 
 def method(name):
     assert source.count(name) == 1
@@ -20,7 +20,7 @@ methods = '\n'.join(method(name) for name in [
 
 # 仅模拟包管理器返回的数据。测试不装载任何应用代码，不运行系统服务。
 test = '''class Check {
-    static final int GALLERY_NATIVE=6, NATIVE_WALLPAPER=18, NATIVE_FOLDER_BLUR=22;
+    static final int GALLERY_NATIVE=6, NATIVE_WALLPAPER=18, CAPABILITY_LIMIT=NATIVE_WALLPAPER+1;
     static class SystemClock { static long now=1; static long elapsedRealtime(){return now;} }
     static class Build { static String DEVICE="设备甲"; }
     static class ApplicationInfo {
@@ -72,7 +72,7 @@ test = '''class Check {
         }
     }
     final PackageManager pm=new PackageManager();
-    final long[] expiry=new long[NATIVE_FOLDER_BLUR+1];
+    final long[] expiry=new long[CAPABILITY_LIMIT];
     int available;
     boolean query(int state)throws ReflectiveOperationException,PackageManager.NameNotFoundException {
         assert state==NATIVE_WALLPAPER;

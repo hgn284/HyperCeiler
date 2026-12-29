@@ -9,7 +9,7 @@ root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().pare
 source = (root / 'app/src/main/java/com/sevtinge/hyperceiler/Os4AppCapabilities.java').read_text('utf8')
 assert 'case NATIVE_SETTINGS_ENTRIES -> nativeSettingsEntries(pm);' in source
 assert 'case NATIVE_POWER_RANK -> nativePowerRank(pm);' in source
-assert 'new long[NATIVE_FOLDER_BLUR + 1]' in source
+assert 'new long[CAPABILITY_LIMIT]' in source
 
 
 def method(signature):
@@ -25,7 +25,7 @@ methods = '\n'.join(method(signature) for signature in (
 # 只模拟包管理器和文件长度，不创建安装包，也不启动手机管家。
 test = '''import java.util.function.Consumer;
 class Check {
-    static final int GALLERY_NATIVE=6, NATIVE_POWER_RANK=20, NATIVE_SETTINGS_ENTRIES=21, NATIVE_FOLDER_BLUR=22;
+    static final int GALLERY_NATIVE=6, NATIVE_POWER_RANK=20, NATIVE_SETTINGS_ENTRIES=21, CAPABILITY_LIMIT=NATIVE_SETTINGS_ENTRIES+1;
     static class SystemClock {
         static long now=1;
         static long elapsedRealtime() { return now; }
@@ -84,7 +84,7 @@ class Check {
         }
     }
     final PackageManager pm=new PackageManager();
-    final long[] expiry=new long[NATIVE_FOLDER_BLUR+1];
+    final long[] expiry=new long[CAPABILITY_LIMIT];
     int available;
     boolean query(int state) throws ReflectiveOperationException, PackageManager.NameNotFoundException {
         if (state==NATIVE_SETTINGS_ENTRIES) return nativeSettingsEntries(pm);

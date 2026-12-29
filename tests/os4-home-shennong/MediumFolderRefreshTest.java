@@ -293,7 +293,38 @@ public final class MediumFolderRefreshTest {
         System.out.println("PASS 98 grid boundaries and stale grid pairs, malformed type rejected");
     }
 
+    private static void checkLegacyOpenRate() throws Exception {
+        String key = HomeLayoutPrefsSnapshot.LEGACY_OPEN_KEY;
+        if (!matches("integer/" + key) || !matches("integer/prefs_key_" + key)
+                || matches("integer/" + key + "_other")) throw new AssertionError("旧倍率观察范围不正确");
+        for (Object legacy : new Object[]{null, 10, 29, 30, 45, 100, 175, 200, 201, 500, "60", true}) {
+            for (Boolean on : new Boolean[]{null, false, true}) {
+                for (Integer rate : new Integer[]{null, 42, 100, 165}) {
+                    Map<String, Object> values = new HashMap<>();
+                    if (legacy != null) values.put("prefs_key_" + key, legacy);
+                    if (on != null) values.put("prefs_key_home_animation_open_rate_enable", on);
+                    if (rate != null) values.put("prefs_key_home_animation_open_rate", rate);
+                    values.put("prefs_key_home_animation_recents_enable", true);
+                    values.put("prefs_key_home_animation_recents_rate", 135);
+                    var saved = Map.copyOf(values);
+                    try (var cursor = HomeLayoutPrefsSnapshot.cursorValues(saved)) {
+                        var result = HomeLayoutNativeEndpointOS4.readLocalSnapshot(null, cursor);
+                        int[] tweaks = result.layout().tweaks();
+                        int old = legacy instanceof Integer n && n >= 30 && n <= 200 ? n : 100;
+                        int enabled = (on != null ? on : old != 100) ? 1 : 0;
+                        int expected = rate != null ? rate : old;
+                        if (!saved.equals(values) || tweaks[12] != enabled || tweaks[13] != expected
+                                || tweaks[14] != 1 || tweaks[15] != 135)
+                            throw new AssertionError("应用时长参数有误 " + values);
+                    }
+                }
+            }
+        }
+        System.out.println("应用动画旧值、显式关闭、新值优先及最近任务独立性共 144 组通过");
+    }
+
     public static void main(String[] args) throws Exception {
+        checkLegacyOpenRate();
         checkTitleFrames();
         checkStoredTitles();
         checkSnapshotIsolation();

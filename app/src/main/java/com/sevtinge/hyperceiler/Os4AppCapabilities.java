@@ -21,7 +21,7 @@ import java.util.function.IntPredicate;
 /** 只读当前用户能访问的原厂能力。仅在对应入口需要时查询，查询失败时保留旧入口。 */
 public final class Os4AppCapabilities implements IntPredicate {
     private final Context app;
-    private final long[] expiry = new long[NATIVE_FOLDER_BLUR + 1];
+    private final long[] expiry = new long[CAPABILITY_LIMIT];
     private int available;
 
     public Os4AppCapabilities(Context context) {
@@ -89,7 +89,7 @@ public final class Os4AppCapabilities implements IntPredicate {
             case NATIVE_SETTINGS_ENTRIES -> nativeSettingsEntries(pm);
             case LEGACY_USB -> missingUsbChooser(pm);
             case LEGACY_RESIZE -> missingResizeClasses(pm);
-            case LEGACY_HOME, NATIVE_FOLDER_BLUR -> homeCapability(pm, state);
+            case LEGACY_HOME, NATIVE_FOLDER_BLUR, NATIVE_HOME_NO_WORD -> homeCapability(pm, state);
             case LEGACY_CAMERA, LEGACY_RECORDER -> missingMediaTarget(pm, state == LEGACY_CAMERA);
             default -> false;
         };
@@ -131,14 +131,21 @@ public final class Os4AppCapabilities implements IntPredicate {
         var home = pm.getPackageInfo("com.miui.home", PackageManager.GET_META_DATA);
         long version = home.getLongVersionCode();
         var info = home.applicationInfo;
-        // 两版纯原生桌面都缺少旧桌面类，只有新版实测了文件夹背景模糊。
-        boolean verifiedBlur = version == 801030343L;
-        if (state == LEGACY_HOME) return (verifiedBlur || version == 801027719L) && pureNativeHome(info);
+        // 旧类缺失和原厂功能是独立判断。仅新版单包核实过无字模式和文件夹背景模糊。
+        if (!pureNativeHome(info)) return false;
+        if (state == LEGACY_HOME) return version == 801030343L || version == 801027719L;
+        if (version != 801030343L || info.sourceDir == null
+            || new File(info.sourceDir).length() != 61_506_900L) return false;
 
+        if (state == NATIVE_HOME_NO_WORD) {
+            // 只核对已验证的版本和原厂设置入口，不读取用户是否开启无字模式。
+            if (!"RELEASE-8.01.03.343-261102-12071722-R".equals(home.versionName)) return false;
+            var page = pm.getActivityInfo(new ComponentName("com.miui.home",
+                "com.miui.home.settings.MiuiHomeSettingActivity"), 0);
+            return page != null && page.enabled && page.exported;
+        }
         // 关闭模块后原厂仍会在打开文件夹时模糊背景。系统不支持、用户关闭或查询失败时保留入口。
-        return verifiedBlur && pureNativeHome(info) && info.sourceDir != null
-            && new File(info.sourceDir).length() == 61_506_900L
-            && PropUtils.getProp("persist.sys.background_blur_supported", false)
+        return PropUtils.getProp("persist.sys.background_blur_supported", false)
             && Settings.Secure.getInt(app.getContentResolver(), "background_blur_enable", 0) == 1;
     }
 
