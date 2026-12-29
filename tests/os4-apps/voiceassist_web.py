@@ -131,6 +131,7 @@ class Uri private constructor(private val value: URI) {
 package android.os
 class Bundle(vararg entries: Pair<String, Any?>) {
     val values = entries.toMap()
+    fun get(key: String) = values[key]
     fun keySet() = values.keys
     fun getBundle(key: String): Bundle? = null
     fun putParcelable(key: String, value: Any) {}

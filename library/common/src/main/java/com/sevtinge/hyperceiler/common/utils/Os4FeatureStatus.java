@@ -135,6 +135,8 @@ public final class Os4FeatureStatus {
             case "prefs_key_content_extension_browser":
             // 已验证两种打开方式对模拟网页链接的处理符合预期，其他类型不变。未确认传送门的实际跳转，原因是只核对了系统跳转参数，未打开网页。
             case "prefs_key_content_extension_link_open_mode":
+            // 已验证用自建空白任务运行正式模块的可见性处理逻辑后，系统普通最近任务列表只在开启时包含被排除的测试页，关闭后恢复隐藏。未确认真实应用能否自动触发该处理以及桌面能否显示对应卡片，原因是测试只在独立应用内按内存开关调用正式处理方法，没有接入其他应用或打开桌面最近任务界面。
+            case "prefs_key_system_framework_enhance_recents_visibility":
             // 已验证点击后生成正确的打开方式应用选择请求，模拟勾选可移除测试候选。未确认所选应用在系统菜单中隐藏，原因是未进入选择器或调用真实菜单。
             case "prefs_key_system_framework_clean_open_apps":
             // 已验证主开关控制应用选择入口，隔离测试中可隐藏并恢复自建的打开方式候选。未确认实际菜单变化，原因是测试使用模拟配置，未接入系统菜单。
@@ -251,6 +253,8 @@ public final class Os4FeatureStatus {
             case "prefs_key_mediaeditor_unlock_custom_photo_frames_v2":
             // 已验证刷新率页面在关闭时收到两档，开启后收到五档，恢复后仍为五档。未确认菜单显示与实际刷新率，原因是智能模式隐藏了自定义列表。
             case "prefs_key_mi_settings_show_fps":
+            // 已验证独立样本中互传网页可交给默认浏览器。未确认真实接收效果，原因是未进行设备互传。
+            case "prefs_key_mishare_use_default_browser":
             // 已验证点击作者入口会生成一次指向正确作者主页的请求。未确认网页能否正常打开，原因是测试在请求交给浏览器前停止。
             case "prefs_key_about_author":
             // 已验证点击贡献者入口能启动模块内的子页面。未确认名单与个人链接能否显示，原因是测试在列表加载阶段未取得完成结果。
@@ -309,6 +313,8 @@ public final class Os4FeatureStatus {
             case "prefs_key_system_settings_safe_mode_enable":
             // 已验证系统界面的安全模式可独立开启和关闭，其他四项不受影响。未确认系统界面是否停止加载模块，原因是测试未重启该进程。
             case "prefs_key_system_ui_safe_mode_enable":
+            // 已验证独立样本中搜索网页指向默认浏览器，异常时保留原流程。未确认实际搜索结果，原因是请求未发出。
+            case "prefs_key_quicksearchbox_use_default_browser":
             // 已验证扫一扫在开关切换前后都显示“扫名片”。未确认本选项能新增入口或改善识别，原因是本机关闭时已有入口，测试未扫描名片。
             case "prefs_key_scanner_card":
             // 已验证扫一扫在开关切换及恢复后都显示“转文档”。未确认该入口由开关提供，原因是关闭后仍可见，测试也未执行文档转换。
@@ -383,6 +389,8 @@ public final class Os4FeatureStatus {
             case "prefs_key_sound_recorder_unlock_recording_scene":
             // 已验证系统设置首页三屏内十五个指定标题的显示和可点击状态。未确认已切换为国际版布局，原因是单独开启后结果相同，缺少国际版专属项目对照。
             case "prefs_key_system_settings_international_build":
+            // 已验证模拟路由入口的两个网页可交给默认浏览器。未确认实际打开效果，原因是测试未读取网关或访问路由器。
+            case "prefs_key_system_settings_router_use_default_browser":
             // 已验证在手机设置页打开自定义行列数后，六个行列选项都能调整并分别保留。未确认控制中心实际排版，原因是本机使用新版面板，未显示旧面板。
             case "prefs_key_system_control_center_old_enable":
             // 已验证在隔离设置页调整竖屏展开列数后，其余五项不变，重开页面仍保留该值。未确认竖屏磁贴实际列数，原因是本机没有显示旧版面板。
@@ -455,10 +463,14 @@ public final class Os4FeatureStatus {
             case "prefs_key_system_ui_show_battery_temperature":
             // 已验证旧版锁屏显示的166毫安与同步采样相符，并显示4.4伏和0.73瓦。未确认切换到安培后的显示与换算，原因是只实测了毫安模式。
             case "prefs_key_system_ui_show_charging_c_more":
+            // 已验证独立窗口四个方向的读数与屏幕实际角度一致，显示与隐藏建议每次只读取一次。未确认导航栏按钮是否出现及点击能否旋转，原因是只旋转了自建窗口，未改变全局方向锁定或触发实体转动。
+            case "prefs_key_system_framework_other_rotation_button_int":
             // 已验证系统短提示框会模糊底图细纹，左右底色互换后明暗差随之反转。未确认模块开关能增强模糊，原因是开、关、恢复三档共九帧表现相同。
             case "prefs_key_system_framework_background_blur_toast":
             // 已验证选择样式二时可独立开关亮度百分比，切换样式后仍保留选择。未确认控制中心实际显示效果，原因是按住亮度条即使不移动也可能改写自动亮度设置。
             case "prefs_key_system_showpct_title":
+            // 已验证小窗规则在独立样本中能显示和还原提示条，模拟锁屏、未悬浮和同一任务时不显示。未确认通知下滑能否打开小窗，原因是真实通知未出现可核实的悬浮标记。
+            case "prefs_key_system_ui_notification_freeform":
             // 已验证默认版显示未包含系统端支持的提示并禁用重置，配套版本恢复可操作，换回默认版再次禁用。未确认实际重置效果，原因是未点击或改变熔断状态。
             case "prefs_key_system_ui_status_bar_boot_fuse_reset_request":
             // 已验证默认版禁用状态栏跟随并保留原选择，配套版本可操作，换回后再次禁用。未确认跟随动画，原因是默认版缺少系统端支持，配套版本只检查了控件。
