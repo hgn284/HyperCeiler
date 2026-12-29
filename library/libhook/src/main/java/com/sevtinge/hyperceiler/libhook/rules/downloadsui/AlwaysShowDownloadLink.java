@@ -18,7 +18,6 @@
  */
 package com.sevtinge.hyperceiler.libhook.rules.downloadsui;
 
-import com.sevtinge.hyperceiler.common.log.XposedLog;
 import com.sevtinge.hyperceiler.libhook.base.BaseHook;
 
 import org.luckypray.dexkit.query.FindClass;
@@ -37,9 +36,7 @@ import io.github.lingqiqi5211.ezhooktool.xposed.common.HookParam;
 import io.github.lingqiqi5211.ezhooktool.xposed.java.IMethodHook;
 
 public class AlwaysShowDownloadLink extends BaseHook {
-    private Class<?> mDownloadInfoClass;
     private Method mShowTaskDetailMethod;
-    private Field mDownloadUrlField;
     private Field mDownloadDescField;
 
     @Override
@@ -49,7 +46,7 @@ public class AlwaysShowDownloadLink extends BaseHook {
 
     @Override
     protected boolean initDexKit() {
-        mDownloadInfoClass = requiredMember("DownloadInfo", bridge -> bridge.findClass(FindClass.create()
+        Class<?> downloadInfoClass = requiredMember("DownloadInfo", bridge -> bridge.findClass(FindClass.create()
             .excludePackages("androidx")
             .matcher(ClassMatcher.create()
                 .usingEqStrings("/s", " | ", "/")
@@ -58,14 +55,14 @@ public class AlwaysShowDownloadLink extends BaseHook {
             .matcher(MethodMatcher.create()
                 .declaredClass(ClassMatcher.create().usingStrings("onEventMainThread noScrollListView="))
                 .usingNumbers(4, 8, 0)
-                .paramTypes(mDownloadInfoClass)
+                .paramTypes(downloadInfoClass)
                 .returnType(void.class)
             )).singleOrNull());
-        mDownloadUrlField = requiredMember("DownloadUrl", bridge -> bridge.findField(FindField.create()
+        Field downloadUrlField = requiredMember("DownloadUrl", bridge -> bridge.findField(FindField.create()
             .matcher(FieldMatcher.create()
                 .addReadMethod(MethodMatcher.create()
                     .usingStrings("android.intent.action.PICK", "com.android.fileexplorer"))
-                .declaredClass(mDownloadInfoClass)
+                .declaredClass(downloadInfoClass)
                 .type(String.class)
             )).singleOrNull());
         mDownloadDescField = requiredMember("DownloadDesc", bridge -> {
@@ -74,12 +71,12 @@ public class AlwaysShowDownloadLink extends BaseHook {
                     .addReadMethod(MethodMatcher.create()
                         .declaredClass(ClassMatcher.create().usingStrings("onEventMainThread noScrollListView="))
                         .usingNumbers(4, 8, 0)
-                        .paramTypes(mDownloadInfoClass)
+                        .paramTypes(downloadInfoClass)
                         .returnType(void.class))
                     .type(String.class)
                 ));
             for (FieldData field : fieldDataList) {
-                if (field.getName().equals(mDownloadUrlField.getName())) {
+                if (field.getName().equals(downloadUrlField.getName())) {
                     continue;
                 }
                 return field;
@@ -92,20 +89,10 @@ public class AlwaysShowDownloadLink extends BaseHook {
     @Override
     public void init() {
         hookMethod(mShowTaskDetailMethod, new IMethodHook() {
+            @Override
             public void before(HookParam param) {
-                String url = (String) getObjectField(param.getArgs()[0], mDownloadUrlField.getName());
-                // @TODO 显示来源应用和路径
-                XposedLog.d(TAG, getPackageName(), "url:" + url);
                 setObjectField(param.getArgs()[0], mDownloadDescField.getName(), "");
             }
         });
-
-        // findAndHookMethod("h1.h", "R", "i1.a",new IMethodHook() {
-        //     @Override
-        //     public void before(HookParam param) {
-        //         XposedLog.d(TAG, getPackageName(), "source: " + getObjectField(param.getArgs[0], "r") + "  path: " + getObjectField(param.getArgs[0], "i"));
-        //         setObjectField(param.getArgs[0], "y", "");
-        //     }
-        // });
     }
 }
