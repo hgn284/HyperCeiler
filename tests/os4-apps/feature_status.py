@@ -57,6 +57,13 @@ assert reload.index('fragment.addPreferencesFromResource(') < reload.index('Os4F
 
 # 只模拟界面属性，任何额外持久化依赖均会使编译失败。
 files = {
+'fan/preference/R.java': '''package fan.preference;
+public class R {
+ public static class layout {
+  public static final int miuix_preference_widget_seekbar_compat_no_title=1;
+  public static final int miuix_preference_widget_seekbar_compat=2;
+ }
+}''',
 'android/text/TextUtils.java': '''package android.text;
 public class TextUtils {
  public static boolean isEmpty(CharSequence s){return s==null||s.length()==0;}
@@ -65,6 +72,12 @@ public class TextUtils {
 'androidx/preference/Preference.java': '''package androidx.preference;
 public class Preference {
  public boolean enabled=true, selectable=true;
+ public String dependency="开关";
+ public int layout=1;
+ public String getDependency(){return dependency;}
+ public void setDependency(String key){dependency=key;}
+ public int getLayoutResource(){return layout;}
+ public void setLayoutResource(int id){layout=id;}
  public void setEnabled(boolean value){if(enabled!=value){enabled=value;changes++;}}
  public void setSelectable(boolean value){if(selectable!=value){selectable=value;changes++;}}
  public int changes; public String key; public CharSequence title; public boolean visible=true, single=true;
@@ -99,7 +112,12 @@ class Check {
   var p=new Preference(); p.key=key; p.title="示例"; inner.rows.add(p);
   var old=new Preference(); old.key=key; old.visible=false; old.title="已隐藏"; root.rows.add(old);
   var empty=new Preference(); empty.key=key; inner.rows.add(empty);
-  apply(root); int changes=p.changes; apply(root);
+  apply(root); int changes=p.changes;
+  // 实际列表适配器会让仍有依赖的禁用项随绑定消失。
+  if(p.getDependency()!=null&&!p.enabled)p.setVisible(false);
+  assert (p.getDependency()==null)==blocked && p.layout==(blocked?2:1):key;
+  assert p.visible==!hidden:key;
+  apply(root);
   assert changes==p.changes && empty.single && empty.changes==(blocked?2:hidden?1:0):key;
   assert old.visible==blocked && p.visible==!hidden && empty.visible==!hidden : key;
   assert empty.title==null && title.contentEquals(p.title) && p.single==!(partial||blocked):key;

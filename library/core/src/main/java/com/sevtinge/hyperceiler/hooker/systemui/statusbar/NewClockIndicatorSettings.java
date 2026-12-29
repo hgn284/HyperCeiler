@@ -26,6 +26,7 @@ import androidx.preference.SwitchPreference;
 import com.sevtinge.hyperceiler.common.utils.Os4FeatureStatus;
 import com.sevtinge.hyperceiler.core.R;
 import com.sevtinge.hyperceiler.dashboard.DashboardFragment;
+import com.sevtinge.hyperceiler.prefs.XmlPreference;
 
 public class NewClockIndicatorSettings extends DashboardFragment {
 
@@ -39,7 +40,19 @@ public class NewClockIndicatorSettings extends DashboardFragment {
         PreferenceCategory padClock = findPreference("prefs_key_system_ui_statusbar_clock_pad_show");
         if (!isPad()) {
             // 在手机上保留只读分组，便于查看不适用的日期时钟选项。
-            padClock.setVisible(Os4FeatureStatus.isUnavailable("prefs_key_system_ui_statusbar_clock_pad_hide"));
+            String key = "prefs_key_system_ui_statusbar_clock_pad_hide";
+            boolean readOnly = Os4FeatureStatus.isUnavailable(key);
+            padClock.setVisible(readOnly);
+            if (readOnly) {
+                // 布局入口只负责跳转。保留它才能查看下一级五个已禁用的日期时钟设置。
+                for (int i = 0; i < padClock.getPreferenceCount(); i++) {
+                    if (padClock.getPreference(i) instanceof XmlPreference link
+                        && link.getInflatedXml() == R.xml.system_ui_status_bar_new_clock_indicator_4) {
+                        link.setDependency(null);
+                        link.setTitle(Os4FeatureStatus.label(key, link.getTitle()));
+                    }
+                }
+            }
             return;
         }
 

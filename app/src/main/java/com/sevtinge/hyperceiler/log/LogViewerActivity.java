@@ -22,7 +22,6 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.ResolveInfo;
-import android.content.res.ColorStateList;
 import android.net.Uri;
 import android.text.TextUtils;
 import android.view.Menu;
@@ -34,7 +33,6 @@ import android.view.ViewGroup;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.content.FileProvider;
-import androidx.core.graphics.drawable.DrawableCompat;
 
 import com.sevtinge.hyperceiler.R;
 import com.sevtinge.hyperceiler.common.base.BaseActivity;
@@ -412,14 +410,6 @@ public class LogViewerActivity extends BaseActivity {
             }
             grantUriPermission(packageName, contentUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
         }
-    }
-
-    private void tintMenuItemIcon(MenuItem item, ColorStateList tint) {
-        if (item == null || item.getIcon() == null) {
-            return;
-        }
-        item.setIcon(DrawableCompat.wrap(item.getIcon().mutate()));
-        DrawableCompat.setTintList(item.getIcon(), tint);
     }
 
     @Override

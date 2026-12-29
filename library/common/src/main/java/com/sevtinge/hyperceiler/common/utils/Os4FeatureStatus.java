@@ -86,7 +86,12 @@ public final class Os4FeatureStatus {
             }
             boolean blocked = unavailable(state);
             if (blocked) {
-                // 依赖项可能暂时让 isEnabled 返回假，仍须单独禁用，防止上级开关变化后恢复可调。
+                // 偏好列表会把带依赖的禁用项再次隐藏。仅解除本页只读项的依赖，不改原配置。
+                if (!TextUtils.isEmpty(item.getDependency())) item.setDependency(null);
+                // 原本无标题的网格滑杆也要能看到名称和不适用原因。
+                if (item.getLayoutResource() == fan.preference.R.layout.miuix_preference_widget_seekbar_compat_no_title) {
+                    item.setLayoutResource(fan.preference.R.layout.miuix_preference_widget_seekbar_compat);
+                }
                 item.setEnabled(false);
                 item.setSelectable(false);
                 if (!item.isVisible()) item.setVisible(true);

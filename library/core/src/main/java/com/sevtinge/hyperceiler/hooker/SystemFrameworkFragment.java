@@ -39,6 +39,9 @@ public class SystemFrameworkFragment extends DashboardFragment {
     public void initPrefs() {
         mMipad = findPreference("prefs_key_system_framework_mipad");
         // 非平板也能查看只读的适用性说明，子项由统一规则禁用。
-        mMipad.setVisible(isPad() || Os4FeatureStatus.isUnavailable("prefs_key_mipad_input_restore_esc"));
+        String key = "prefs_key_mipad_input_restore_esc";
+        boolean readOnly = Os4FeatureStatus.isUnavailable(key);
+        mMipad.setVisible(readOnly || isPad());
+        if (readOnly) mMipad.setTitle(Os4FeatureStatus.label(key, mMipad.getTitle()));
     }
 }
