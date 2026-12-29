@@ -59,6 +59,21 @@ for key in ('mediaeditor_unlock_aigc','theme_manager_force_video_wallpaper_loop'
     assert groups['prefs_key_'+key]=='PARTIAL'
 
 assert 'prefs_key_secutity_center_battery_show_more_info' not in groups
+for key in (
+    'home_dock_unlock_style',
+    'system_ui_unlock_all_focus',
+    'system_framework_allow_manage_all_notifications',
+    'calendar_unlock_subscription',
+    'disable_mishare_auto_off',
+    'various_fuck_xlDownload',
+    'miui_package_installer_apk_info',
+    'camera_unlock_4k60',
+    'camera_cloud_watermark',
+    'mediaeditor_unlock_cloud_custom_photo',
+):
+    assert groups['prefs_key_'+key]=='PARTIAL'
+for key in ('system_ui_unlock_clipboard','home_other_portrait_reverse'):
+    assert 'prefs_key_'+key not in groups
 assert 'NATIVE_HAPTIC' == groups['prefs_key_system_settings_novelty_haptic']
 assert sum(v=='TABLET_ONLY' for v in groups.values())==17
 assert 'new Os4AppCapabilities(this)' in app

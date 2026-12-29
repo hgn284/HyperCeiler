@@ -335,6 +335,26 @@ public final class Os4FeatureStatus {
             case "prefs_key_sound_recorder_disable_ai_watermark":
                 return LEGACY_RECORDER;
 
+            // 已验证底栏八种样式中五种在独立内容层产生像素变化并复原。另三种及解锁同步待验，原因是测试窗口缺少真实桌面父容器。
+            case "prefs_key_home_dock_unlock_style":
+            // 已验证两处焦点通知判断可对指定样本放行并复原。真实通知显示待验，原因是未向系统发送焦点通知。
+            case "prefs_key_system_ui_unlock_all_focus":
+            // 已验证通知渠道的可调属性在读写和序列化后可恢复。真实管理页面待验，原因是未修改系统注册的通知渠道。
+            case "prefs_key_system_framework_allow_manage_all_notifications":
+            // 已验证日历五项订阅相关布尔值可分别写入并恢复，其他键不变。在线订阅待验，原因是只写入了隔离测试存储。
+            case "prefs_key_calendar_unlock_subscription":
+            // 已验证原厂十分钟自动关闭计时器在测试进程中停止排队并复原。持续互传待验，原因是没有连接第二台设备。
+            case "prefs_key_disable_mishare_auto_off":
+            // 已验证原厂文件方法可阻止指定日志目录写入并保留同名片段的普通文件。真实下载待验，原因是只使用测试进程的私有目录。
+            case "prefs_key_various_fuck_xlDownload":
+            // 已验证大小换算包含超过两吉字节的样本。完整信息卡与升级对照待验，原因是没有在原厂安装页面发起应用替换。
+            case "prefs_key_miui_package_installer_apk_info":
+            // 已验证帧率判断可在不同能力样本间切换和恢复。实际录像待验，原因是未占用摄像头采集视频。
+            case "prefs_key_camera_unlock_4k60":
+            // 已验证相机原厂解析器在测试样本中可忽略指定限制字段并还原。云端下发及拍摄待验，原因是只解析了本地空白素材。
+            case "prefs_key_camera_cloud_watermark":
+            // 已验证编辑器原厂解析器在测试样本中可忽略指定限制字段并还原。云端下发及导出待验，原因是未联网或访问用户相册。
+            case "prefs_key_mediaeditor_unlock_cloud_custom_photo":
             // 已验证固定投屏事件在空白接收器中可被阻止并还原。挂机后的真实省电状态待验，原因是没有连接投屏设备。
             case "prefs_key_security_center_power_saver":
             // 已验证三种原厂手动入口及内部类在空白对照中保留手动选择。实际自动开启和缩略图待验，原因是未切换含私人内容的预览设置。

@@ -166,21 +166,6 @@ object UnlockCustomPhotoFrames : BaseHook() {
             }.single {
                 it.paramTypes[0] == it.returnType
             }
-
-            /*bridge.findClass {
-                matcher {
-                    addUsingString(
-                        "PhotoWatermarkRepository",
-                        StringMatchType.Contains
-                    )
-                }
-            }.findMethod {
-                matcher {
-                    // 2.2.0.8 开始已混淆此字符串
-                    // addUsingString("https://www.baidu.com", StringMatchType.Contains)
-                    addInvoke("Ljava/net/URL;->openConnection()Ljava/net/URLConnection;")
-                }
-            }.single()*/
         }
     }
 
@@ -265,26 +250,23 @@ object UnlockCustomPhotoFrames : BaseHook() {
         // 2.0.9.0.6 之后的新水印改成云控方案，和相机一样
         runCatching {
             if (isCloudData && cloudA != null) {
-                // 强制拉取云端配置
+                // 保留原厂传入的本地画框配置。
                 cloudA?.createBeforeHook {
-                    val getConfig = it.args[0]
-                    it.result = getConfig
+                    it.result = it.args[0]
                 }
 
                 JSONObject::class.java.findMethod { name("optJSONObject") }
                     .createHook {
                         before {
-                            // 忽略时间和机型限制
-                            val limitation = it.args[0] as String
-                            if (limitation.contains("limitation")) {
-                                XposedLog.d(TAG, lpparam.packageName, "block limitation optJSONObject")
+                            // 编辑器 2.10.43.3.4 读取完整的水印限制键。空参数和相似键留给原厂处理。
+                            if ("limitation" == it.args.firstOrNull()) {
                                 it.result = null
                             }
                         }
                     }
             }
         }.onFailure {
-            XposedLog.e(TAG, lpparam.packageName, "cloudA not found, maybe not supported")
+            XposedLog.e(TAG, lpparam.packageName, "编辑器水印配置入口注册失败", it)
         }
     }
 
