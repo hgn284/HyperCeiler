@@ -27,13 +27,12 @@ import java.lang.reflect.Modifier
 
 object SelectName : BaseHook() {
     override fun init() {
-        // OS4's grid and document grid inflate their own labels. FileListItemWithFav
-        // and NewFileListItem already run the base FileListItem inflation callback.
+        // 普通网格与文档网格各自绑定文件名。收藏列表和新版列表沿用 FileListItem，避免重复注册。
         val layouts = listOf(
             "FileListItem" to "mFileNameTextView",
             "FileGridItem" to "mFileNameTextView",
             "DocsGridItemWithFav" to "mFileNameTextView",
-            // RecentAdapter's list and grid delegates use separate views on OS4.
+            // 澎湃 OS 4 的「最近」页在列表和网格里使用另一组标题控件。
             "ListItemView" to "mFileName",
             "GridItemView" to "mFileName"
         )
@@ -41,9 +40,9 @@ object SelectName : BaseHook() {
             try {
                 install("com.android.fileexplorer.view.$name", fieldName)
             } catch (failure: Exception) {
-                XposedLog.w(TAG, "Skipping unsupported filename layout $name", failure)
+                XposedLog.w(TAG, "跳过不兼容的文件名布局 $name", failure)
             } catch (failure: LinkageError) {
-                XposedLog.w(TAG, "Skipping unavailable filename layout $name", failure)
+                XposedLog.w(TAG, "跳过无法加载的文件名布局 $name", failure)
             }
         }
     }
@@ -58,7 +57,7 @@ object SelectName : BaseHook() {
         inflate.createAfterHook { param ->
             if (param.hasThrowable) return@createAfterHook
             val label = field.get(param.thisObject) as? TextView ?: return@createAfterHook
-            // Leave the ROM's original wrapping/selection policy alone for disabled options.
+            // 两个开关独立生效。关闭的一项沿用原布局，避免覆盖多行或原生选择行为。
             if (PrefsBridge.getBoolean("file_explorer_can_selectable")) label.setTextIsSelectable(true)
             if (PrefsBridge.getBoolean("file_explorer_is_single_line")) label.isSingleLine = true
         }
