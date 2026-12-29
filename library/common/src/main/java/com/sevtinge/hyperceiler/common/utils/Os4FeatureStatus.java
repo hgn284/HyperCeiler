@@ -199,6 +199,8 @@ public final class Os4FeatureStatus {
             case "prefs_key_system_ui_status_bar_strong_toast_test_long_text":
                 return LEGACY_STRONG_TOAST;
 
+            // 侧边栏解锁仅在平板的手机管家进程注册。直板手机保留只读说明，不改动原有开关和其他侧边栏选项。
+            case "prefs_key_security_center_unlock_pad_sidebar":
             // 应用布局优化只在平板系统设置中注册，手机不加载对应规则，保留平板原有开关。
             case "prefs_key_system_settings_unlock_ui_mode":
             // 无极缩放手势只在平板系统界面初始化，手机没有对应的平板窗口手势。
@@ -667,7 +669,9 @@ public final class Os4FeatureStatus {
             case "home_recent_haptic_effects":
             // 取得当前卡片间距后，横向滑过一张卡片会振动一次。首次布局还未提供间距时无法判断跨卡，重启桌面后也可能暂时没有反馈。
             case "prefs_key_home_recent_card_haptic":
-            // 已验证默认显示及隐藏清理按钮。未确认禁用与隐藏行为能否区分，原因是禁用时也看不到按钮，且未执行实际清理。
+            // 关闭模式下清理图标和可点击节点同时消失。未实际清空后台任务，无法确认所有清理路径均已停用。
+            case "prefs_key_home_layout_recents_no_clear":
+            // 三种模式的保存与回显均正常。隐藏时保留可点击节点，关闭时移除。为保留其他任务，未验证按下后的清理结果。
             case "prefs_key_home_recent_clear_action_os4":
             // 已验证小圆角档四角同步变小。未确认大圆角档全部生效，原因是该档有一角变化明显偏小，检测框高度也发生变化。
             case "prefs_key_task_view_corners":

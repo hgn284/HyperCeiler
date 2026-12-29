@@ -102,7 +102,7 @@ object NewNetworkSpeedStyle : BaseHook() {
                             if (number != null && unit != null) {
                                 // 成功获取视图后，移除监听器以避免重复执行
                                 v.removeOnLayoutChangeListener(this)
-                                applyStyle(meter, number, unit)
+                                applyStyle(number, unit)
                                 width?.apply(meter)
                             }
                         }
@@ -126,14 +126,14 @@ object NewNetworkSpeedStyle : BaseHook() {
                 val number = meter.getObjectField("mNetworkSpeedNumberText") as? TextView
                 val unit = meter.getObjectField("mNetworkSpeedUnitText") as? TextView
                 if (number != null && unit != null) {
-                    applyStyle(meter, number, unit)
+                    applyStyle(number, unit)
                     width?.apply(meter)
                 }
             }
         }
     }
 
-    private fun applyStyle(meter: View, number: TextView, unit: TextView) {
+    private fun applyStyle(number: TextView, unit: TextView) {
         if (networkStyle != 0) {
             unit.visibility = View.GONE
             if (networkStyle == 2 || networkStyle == 4) {
@@ -141,7 +141,7 @@ object NewNetworkSpeedStyle : BaseHook() {
                 number.maxLines = 2
             }
             textFont(number) // 加粗
-            margin(number) // 偏移量设置
+            margin(number, null) // 自定义样式只显示数字控件
             align(number) // 水平对齐
             textSize(number) // 网速字体大小调整
             textLineSpacing(number) // 网速行间距调整
@@ -149,9 +149,8 @@ object NewNetworkSpeedStyle : BaseHook() {
             // 加粗
             textFont(number)
             textFont(unit)
-            // 偏移量设置
-            margin(number)
-            margin(unit)
+            // 原生样式的数字和单位共用本次回调的边距，下一次主题或密度变化时重新读取。
+            margin(number, unit)
             // 水平对齐官方的寄，改不了
             textSize(number) // 网速字体大小调整
             textSize(unit) // 网速字体大小调整
@@ -191,7 +190,7 @@ object NewNetworkSpeedStyle : BaseHook() {
         }
     }
 
-    private fun margin(id: TextView) {
+    private fun margin(number: TextView, unit: TextView?) {
         val leftMargin = dp2px(
             PrefsBridge.getInt("system_ui_statusbar_network_speed_left_margin", 0) * 0.5f
         )
@@ -205,10 +204,12 @@ object NewNetworkSpeedStyle : BaseHook() {
             0
         }
 
-        id.setPaddingRelative(leftMargin, topMargin, rightMargin, 0)
-        if (networkStyle != 0) {
-            id.translationX = 0f
-            id.translationY = 0f
+        number.setPaddingRelative(leftMargin, topMargin, rightMargin, 0)
+        if (unit != null) {
+            unit.setPaddingRelative(leftMargin, topMargin, rightMargin, 0)
+        } else {
+            number.translationX = 0f
+            number.translationY = 0f
         }
     }
 }

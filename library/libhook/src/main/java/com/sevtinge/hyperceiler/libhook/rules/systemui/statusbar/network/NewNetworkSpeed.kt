@@ -318,29 +318,22 @@ object NewNetworkSpeed : BaseHook() {
         val number = numberField.get(meter) as? CharSequence ?: return false
         val numberText = numberTextField.get(meter) as? TextView ?: return false
         // 确保非固定宽度模式下保持原生 WRAP_CONTENT，避免热重载遗留宽度导致截断省略号
-        val fixedW = userFixedWidth
-        if (fixedW <= 10) {
-            val mLp = meter.layoutParams
-            if (legacyMeterWidth && mLp != null && mLp.width != ViewGroup.LayoutParams.WRAP_CONTENT) {
-                mLp.width = ViewGroup.LayoutParams.WRAP_CONTENT
-                meter.layoutParams = mLp
-            }
+        if (userFixedWidth <= 10) {
+            // 四代的外层宽度交给独立规则处理，刷新文字时只检查内部容器。
+            if (legacyMeterWidth) restoreWrapContent(meter)
             val container = numberText.parent as? View
-            if (container != null && container !== meter) {
-                val cLp = container.layoutParams
-                if (cLp != null && cLp.width != ViewGroup.LayoutParams.WRAP_CONTENT) {
-                    cLp.width = ViewGroup.LayoutParams.WRAP_CONTENT
-                    container.layoutParams = cLp
-                }
-            }
-            val nLp = numberText.layoutParams
-            if (nLp != null && nLp.width != ViewGroup.LayoutParams.WRAP_CONTENT) {
-                nLp.width = ViewGroup.LayoutParams.WRAP_CONTENT
-                numberText.layoutParams = nLp
-            }
+            if (container != null && container !== meter) restoreWrapContent(container)
+            restoreWrapContent(numberText)
         }
         StatusBarRefreshClock.setTextPreservingLayout(numberText, number)
         return true
+    }
+
+    private fun restoreWrapContent(view: View) {
+        val params = view.layoutParams ?: return
+        if (params.width == ViewGroup.LayoutParams.WRAP_CONTENT) return
+        params.width = ViewGroup.LayoutParams.WRAP_CONTENT
+        view.layoutParams = params
     }
 
     private fun flushDirtyMetersIfVisible() {
