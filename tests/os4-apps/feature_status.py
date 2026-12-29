@@ -23,9 +23,9 @@ for case in cases:
     previous = text[:case.start()].splitlines()[-1].strip()
     assert re.match(r'//.*[\u3400-\u9fff]', previous), '缺少紧邻的中文注释 ' + key
     result = re.search(r'(?m)^[ \t]*return\s+(\w+)\s*;', text[case.end():])
-    assert result and result[1] in ('HIDDEN', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC'), '分组不明确 ' + key
+    assert result and result[1] in ('HIDDEN', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS'), '分组不明确 ' + key
     groups[key] = result[1]
-assert set(groups.values()) == {'HIDDEN', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC'}
+assert set(groups.values()) == {'HIDDEN', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS'}
 xml_keys = {e.get('{http://schemas.android.com/apk/res/android}key')
             for module in ('app', 'library/core', 'library/common', 'library/libhook')
             for f in (root/module/'src/main/res/xml').glob('*.xml') for e in ElementTree.parse(f).iter()}
@@ -47,6 +47,8 @@ assert 'isUnavailable(ad.key)' in adapter and 'isUnavailable(key)' in recommend
 assert 'prefs_key_secutity_center_battery_show_more_info' not in groups
 assert 'NATIVE_HAPTIC' == groups['prefs_key_system_settings_novelty_haptic']
 assert sum(v=='TABLET_ONLY' for v in groups.values())==17
+assert 'new Os4AppCapabilities(this)' in app
+assert sum(v=='GALLERY_NATIVE' for v in groups.values())==6
 assert sum(v=='FOLD_ONLY' for v in groups.values())==3
 base = (common.parent/'base/BasePreferenceFragment.java').read_text('utf-8')
 assert base.index('Os4FeatureStatus.apply(getPreferenceScreen())') < base.index('super.onViewCreated(')
@@ -126,9 +128,10 @@ class Check {
  }
  public static void main(String[] args){
   // 同一键覆盖旧系统、直板机、平板、折叠屏，以及原生触感可用与不可用的组合。
-  for(int flags=0;flags<16;flags++){
+  for(int flags=0;flags<512;flags++){
    boolean on=(flags&1)!=0, tablet=(flags&2)!=0, fold=(flags&4)!=0, haptic=(flags&8)!=0;
-   Os4FeatureStatus.initialize(on,()->tablet,()->fold,()->haptic);
+   final int bits=flags>>4;
+   Os4FeatureStatus.initialize(on,()->tablet,()->fold,()->haptic,state->(bits&(1<<(state-6)))!=0);
    String nav="prefs_key_system_framework_mipad";
    assert !isHidden(nav) && !isUnavailable(nav) && !isPartial(nav);
    assert label(nav,label(nav,"平板设置")).toString().equals(on&&!tablet?"平板设置（OS4不适用）":"平板设置");
@@ -136,8 +139,13 @@ class Check {
    for(String arg:args){
     var entry=arg.split("=",2);
     String state=entry[1];
-    check(entry[0],on&&(state.equals("HIDDEN")||(state.equals("NATIVE_HAPTIC")&&haptic)),
-      on&&state.equals("PARTIAL"),on&&((state.equals("TABLET_ONLY")&&!tablet)||(state.equals("FOLD_ONLY")&&!fold)));
+    check(entry[0],on&&(state.equals("HIDDEN")||(state.equals("NATIVE_HAPTIC")&&haptic)
+      ||(state.equals("NATIVE_DOUBLE_PRESS")&&(bits&2)!=0)
+      ||(state.equals("NATIVE_AOD_TIME")&&!tablet&&!fold&&(bits&4)!=0)
+      ||(state.equals("NATIVE_AOD_AON")&&(bits&8)!=0)
+      ||(state.equals("NATIVE_TAPLUS")&&!tablet&&!fold&&(bits&16)!=0)),
+      on&&state.equals("PARTIAL"),on&&((state.equals("TABLET_ONLY")&&!tablet)||(state.equals("FOLD_ONLY")&&!fold)
+      ||(state.equals("GALLERY_NATIVE")&&(bits&1)!=0)));
    }
   }
  }
@@ -149,4 +157,4 @@ with tempfile.TemporaryDirectory() as tmp:
         path.write_text(body, encoding='utf-8')
     subprocess.run(['javac','--release','17','-encoding','UTF-8','-d',tmp,source.resolve(),*files],cwd=tmp,check=True)
     subprocess.run(['java','-ea','-cp',tmp,'Check',*(k+'='+v for k,v in groups.items())],cwd=tmp,check=True)
-print('通过十六组系统及硬件条件，核对设置、搜索、推荐和重建。规则数',len(groups))
+print('通过五百一十二组系统及硬件条件，核对设置、搜索、推荐和重建。规则数',len(groups))

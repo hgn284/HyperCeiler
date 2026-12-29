@@ -94,7 +94,7 @@ public class Application extends fan.app.Application
         super.onCreate();
         if (com.sevtinge.hyperceiler.libhook.provider.HomeDockGlassProvider.isProcess(this)) return;
         Os4FeatureStatus.initialize((int) getHyperOSVersion() == 4,
-            () -> Hardware.TABLET, DeviceTypeUtils::isFoldable, () -> Haptics.NATIVE);
+            () -> Hardware.TABLET, DeviceTypeUtils::isFoldable, () -> Haptics.NATIVE, new Os4AppCapabilities(this));
         // 应用启动阶段，预热非 UI 任务（如 Shell、语言包、权限检查）
         AppInitializer.initOnAppCreate(this);
         syncHookAvailabilityIfUnlocked();

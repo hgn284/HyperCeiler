@@ -7,6 +7,7 @@ import androidx.preference.Preference;
 import androidx.preference.PreferenceGroup;
 
 import java.util.function.BooleanSupplier;
+import java.util.function.IntPredicate;
 
 /**
  * 澎湃系统 4 的实测显示规则。仅影响入口，不清空配置，也不改动功能执行逻辑。
@@ -21,17 +22,31 @@ public final class Os4FeatureStatus {
     private static final int TABLET_ONLY = 3;
     private static final int FOLD_ONLY = 4;
     private static final int NATIVE_HAPTIC = 5;
+    public static final int GALLERY_NATIVE = 6;
+    public static final int NATIVE_DOUBLE_PRESS = 7;
+    public static final int NATIVE_AOD_TIME = 8;
+    public static final int NATIVE_AOD_AON = 9;
+    public static final int NATIVE_TAPLUS = 10;
     private static final String UNAVAILABLE = "（OS4不适用）";
     private static volatile boolean enabled;
     private static BooleanSupplier tablet;
     private static BooleanSupplier foldable;
     private static BooleanSupplier nativeHaptic;
 
+    private static IntPredicate capabilities;
+
     private Os4FeatureStatus() {}
 
     /** 在应用启动时确定系统版本，列表绑定和搜索时无需重复读取系统属性。 */
     public static void initialize(boolean os4, BooleanSupplier isTablet,
                                   BooleanSupplier isFoldable, BooleanSupplier hasHaptic) {
+        initialize(os4, isTablet, isFoldable, hasHaptic, ignored -> false);
+    }
+
+    public static void initialize(boolean os4, BooleanSupplier isTablet,
+                                  BooleanSupplier isFoldable, BooleanSupplier hasHaptic,
+                                  IntPredicate hasCapability) {
+        capabilities = hasCapability;
         tablet = isTablet;
         foldable = isFoldable;
         nativeHaptic = hasHaptic;
@@ -39,12 +54,18 @@ public final class Os4FeatureStatus {
     }
 
     private static boolean hidden(int state) {
-        return state == HIDDEN || (state == NATIVE_HAPTIC && nativeHaptic.getAsBoolean());
+        if (state == HIDDEN) return true;
+        if (state == NATIVE_HAPTIC) return nativeHaptic.getAsBoolean();
+        if (state < NATIVE_DOUBLE_PRESS || state > NATIVE_TAPLUS) return false;
+        if ((state == NATIVE_TAPLUS || state == NATIVE_AOD_TIME)
+            && (tablet.getAsBoolean() || foldable.getAsBoolean())) return false;
+        return capabilities.test(state);
     }
 
     private static boolean unavailable(int state) {
         return (state == TABLET_ONLY && !tablet.getAsBoolean())
-            || (state == FOLD_ONLY && !foldable.getAsBoolean());
+            || (state == FOLD_ONLY && !foldable.getAsBoolean())
+            || (state == GALLERY_NATIVE && capabilities.test(state));
     }
 
     public static boolean isUnavailable(String key) {
@@ -159,6 +180,36 @@ public final class Os4FeatureStatus {
             case "prefs_key_system_ui_statusbar_clock_vertical_offset_4":
                 return TABLET_ONLY;
 
+            // 纯原生图库没有旧版超动态显示判断方法，混合包仍保留原开关。
+            case "prefs_key_gallery_enable_hdr_enhanced":
+            // 纯原生图库没有照片电影的旧版查询类，编辑器也未确认等价查询。
+            case "prefs_key_gallery_enable_photo_movie":
+            // 纯原生图库不加载旧版文字识别辅助类，无法套用原解锁规则。
+            case "prefs_key_gallery_enable_ocr":
+            // 纯原生图库没有旧版表格识别方法，原开关不能控制新入口。
+            case "prefs_key_gallery_enable_ocr_form":
+            // 纯原生图库的文档转换不再经过旧版辅助类，原开关对此路径不适用。
+            case "prefs_key_gallery_enable_pdf":
+            // 纯原生图库没有原规则依赖的用户信息构造方法，不能据此更改回收站保留时长。
+            case "prefs_key_gallery_longer_trashbin_time":
+                return GALLERY_NATIVE;
+
+            // 系统已开启双指操作能力且传送门设置可达，关闭模块开关仍有单指和双指长按两项。
+            case "prefs_key_content_extension_double_press":
+                return NATIVE_DOUBLE_PRESS;
+
+            // 原厂息屏组件已解除仅轻触显示的限制，无需重复覆盖同一特性位。屏幕另有限制时保留。
+            case "prefs_key_aod_unlock_always_on_display_hyper":
+                return NATIVE_AOD_TIME;
+
+            // 原厂组件已读取智能息屏支持位且智能感知组件已启用，模块只重复开启同一位，不代表已验证传感器效果。
+            case "prefs_key_aod_unlock_aon":
+                return NATIVE_AOD_AON;
+
+            // 直板手机在非电脑模式下可由系统直接打开传送门设置，其他形态保留原入口。
+            case "prefs_key_content_extension_unlock_taplus":
+                return NATIVE_TAPLUS;
+
             // 系统设置已原生提供清脆和坚实两种触感时，无需重复解锁。旧触感页面仍保留入口。
             case "prefs_key_system_settings_novelty_haptic":
                 return NATIVE_HAPTIC;
@@ -193,6 +244,16 @@ public final class Os4FeatureStatus {
                 return HIDDEN;
 
             // 仅以下范围通过验证，保留原来的可见性和可用条件。
+            // 已验证编辑器能匹配证件照能力查询。未确认图库菜单和成片，原因是仅核对了查询路径，未导入人像。
+            case "prefs_key_gallery_enable_id_photo":
+            // 已验证编辑器能匹配魔法抠图能力查询。未确认实际抠图效果，原因是尚未在图库中选取测试素材。
+            case "prefs_key_gallery_enable_magic_matting":
+            // 已验证编辑器能匹配视频剪辑能力查询。未确认剪辑及导出，原因是未使用真实视频完成创作。
+            case "prefs_key_gallery_enable_video_editor":
+            // 已验证编辑器能匹配视频特效能力查询。未确认特效入口和渲染，原因是尚未在图库中触发真实创作。
+            case "prefs_key_gallery_enable_video_post":
+            // 已验证锁屏历史数量判断和列表回调的边界处理。未确认实际多存一套，原因是仅使用独立样本，未改动用户锁屏。
+            case "prefs_key_aod_unlimited_lockscreen_sets":
             // 已验证手机管家独立样本中推荐行消失并恢复，普通与快捷分组保留。未确认实际侧栏显示，原因是测试未加载用户的推荐列表。
             case "prefs_key_disable_security_center_sidebar_show_suggest":
             // 已验证高级阳光模式的三档选择、普通档回退和自定义滑杆联动。未确认磁贴实际提亮及恢复，原因是仅在独立页面切换样本，未调节屏幕亮度。
