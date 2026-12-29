@@ -72,7 +72,26 @@ for key in (
     'mediaeditor_unlock_cloud_custom_photo',
 ):
     assert groups['prefs_key_'+key]=='PARTIAL'
-for key in ('system_ui_unlock_clipboard','home_other_portrait_reverse'):
+for key in (
+    'downloads_ui_always_show_link',
+    'system_framework_freeform_sticky',
+    'system_framework_freeform_count',
+    'home_other_portrait_reverse',
+    'system_framework_bypass_force_mi_appstore',
+    'system_framework_market_use_detailmini',
+    'system_framework_bypass_force_downloadui',
+    'system_framework_native_file_picker',
+    'security_center_disable_offline_info_manager',
+    'security_center_remove_low_battery_reminder',
+    'security_center_game_performance_wild_mode',
+    'contacts_business_hall_ad_block',
+    'contacts_disable_offline_info_manager',
+    'various_theme_disable_ads',
+    'remotecontroller_disable_ad',
+    'photopicker_disable_reroute',
+):
+    assert groups['prefs_key_'+key]=='PARTIAL'
+for key in ('system_ui_unlock_clipboard','system_framework_freeform_bubble'):
     assert 'prefs_key_'+key not in groups
 assert 'NATIVE_HAPTIC' == groups['prefs_key_system_settings_novelty_haptic']
 assert sum(v=='TABLET_ONLY' for v in groups.values())==17

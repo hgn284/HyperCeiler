@@ -2,9 +2,16 @@ package com.sevtinge.hyperceiler.hooker.home;
 
 import com.sevtinge.hyperceiler.core.R;
 
-/** Keep the search index consistent with the OS4-only runtime preference replacements. */
+/** 让桌面搜索索引与四代的动态设置入口保持一致。 */
 public final class HomeOS4EntryVisibility {
+    static final String PORTRAIT_REVERSE = "prefs_key_home_other_portrait_reverse";
+
     private HomeOS4EntryVisibility() {}
+
+    /** 旧桌面有同名开关，不能受新版页面的显示条件影响。 */
+    public static boolean isNewPortraitReverse(int xml, String key) {
+        return xml == R.xml.home_other_new && PORTRAIT_REVERSE.equals(key);
+    }
 
     /** 这五项原来在四代桌面移除。已确认不适用时，页面会恢复只读说明，搜索也要能找到。 */
     public static int readOnlyPage(String key) {
@@ -20,6 +27,7 @@ public final class HomeOS4EntryVisibility {
 
     public static boolean isHidden(int xml, String key, boolean xmlHidden, boolean os4) {
         if (key == null) return xmlHidden;
+        if (isNewPortraitReverse(xml, key)) return !os4;
         if (!os4) {
             // These controls are only made visible by the OS4 settings pages.
             if (xml == R.xml.home_layout && ("prefs_key_home_layout_hotseats_margin_horizontal_enable".equals(key)

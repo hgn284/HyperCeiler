@@ -20,6 +20,7 @@ import com.sevtinge.hyperceiler.common.log.AndroidLog;
 import com.sevtinge.hyperceiler.common.utils.Os4FeatureStatus;
 import com.sevtinge.hyperceiler.dashboard.DashboardFragment;
 import com.sevtinge.hyperceiler.home.HomePageFragment;
+import com.sevtinge.hyperceiler.hooker.home.HomeOS4AdaptationGate;
 import com.sevtinge.hyperceiler.hooker.home.HomeOS4EntryVisibility;
 import com.sevtinge.hyperceiler.libhook.utils.api.ThreadPoolManager;
 import com.sevtinge.hyperceiler.prefs.LayoutPreference;
@@ -277,6 +278,9 @@ public class SearchHelper {
         // 在搜索线程解析设备能力。列表仍会检查旧索引及从其他入口传入的结果。
         // 旧版系统仍按原有索引显示。四代的这五项只有在页面恢复只读说明时才可检索。
         results.removeIf(item -> Os4FeatureStatus.isHidden(item.key)
+            // 桌面组件可以单独更新。只对四代新页的反向竖屏复查当前活动，避免保留失效链接。
+            || (HomeOS4EntryVisibility.isNewPortraitReverse(item.xmlResId, item.key)
+                && (!isHyperOSVersion(4f) || !HomeOS4AdaptationGate.hasPortraitReverseTarget(context)))
             || (HomeOS4EntryVisibility.readOnlyPage(item.key) != 0
                 && Os4FeatureStatus.hideReadOnlyEntry(item.key)));
         return results;

@@ -335,6 +335,38 @@ public final class Os4FeatureStatus {
             case "prefs_key_sound_recorder_disable_ai_watermark":
                 return LEGACY_RECORDER;
 
+            // 已验证原厂空白下载任务可以展开链接并保留来源和描述。真实详情页待验，原因是未打开用户下载记录。
+            case "prefs_key_downloads_ui_always_show_link":
+            // 已验证自建小窗调整位置后冷启动恢复同一边界，切回全屏也能保持。关闭对照待验，原因是系统进程已启用记忆。
+            case "prefs_key_system_framework_freeform_sticky":
+            // 已验证三个自建小窗同时可见并保持各自尺寸。原厂上限和更多窗口待验，原因是未关闭该设置重启系统进程。
+            case "prefs_key_system_framework_freeform_count":
+            // 已验证空白桌面测试窗口解除方向限制后可实际转为反向竖屏。同一窗口回切未稳定，真实桌面随传感器转向待验，原因是只控制了空白窗口的系统旋转条件。
+            case "prefs_key_home_other_portrait_reverse":
+            // 已验证商店详情跳转能生成选择请求并保留目标。真实选择界面待验，原因是未将测试请求交给外部商店。
+            case "prefs_key_system_framework_bypass_force_mi_appstore":
+            // 已验证商店详情请求可切换到小窗地址并保留参数。实际窗口大小待验，原因是未打开应用商店。
+            case "prefs_key_system_framework_market_use_detailmini":
+            // 已验证下载请求可切换到选择器且不影响相似动作。真实分享后的选择界面待验，原因是未打开用户下载记录。
+            case "prefs_key_system_framework_bypass_force_downloadui":
+            // 已验证文件选择请求可保留原入口并按候选项筛选照片组件。真实选取结果待验，原因是只查询了系统声明，未打开用户文件。
+            case "prefs_key_system_framework_native_file_picker":
+            // 已验证网络助手原厂离线数据标记在独立样本中可关闭并还原。实际加载待验，原因是未切换网络或读取用户流量数据。
+            case "prefs_key_security_center_disable_offline_info_manager":
+            // 已验证低电弹窗和提示音两项设置的回调可分别覆盖和恢复，近似键不受影响。全局提示音路径及实际提醒待验，原因是测试机满电且未模拟电量。
+            case "prefs_key_security_center_remove_low_battery_reminder":
+            // 已验证原厂狂暴模式能力判断在独立进程中可切换并恢复。实际游戏效果待验，原因是未更改性能模式或运行游戏。
+            case "prefs_key_security_center_game_performance_wild_mode":
+            // 已验证营业厅三类推荐列表可清空并还原，普通列表保留。真实营业厅页面和弹窗待验，原因是未访问运营商服务。
+            case "prefs_key_contacts_business_hall_ad_block":
+            // 已验证通讯录营业厅的离线标记可按预期关闭并恢复。实际页面加载待验，原因是未访问通讯录或切换网络。
+            case "prefs_key_contacts_disable_offline_info_manager":
+            // 已验证主题素材广告判定可恢复，空白窗口中的字体和铃声推广行可隐藏并复原。在线列表待验，原因是未加载真实推广内容。
+            case "prefs_key_various_theme_disable_ads":
+            // 已验证遥控器原厂横幅关闭状态在两组独立样本中可切换并恢复。真实横幅待验，原因是未操作用户设备或遥控页面。
+            case "prefs_key_remotecontroller_disable_ad":
+            // 已验证两种文档选择请求可切回原生地址并恢复。真实选择界面待验，原因是只核对了组件解析，未打开文件。
+            case "prefs_key_photopicker_disable_reroute":
             // 已验证底栏八种样式中五种在独立内容层产生像素变化并复原。另三种及解锁同步待验，原因是测试窗口缺少真实桌面父容器。
             case "prefs_key_home_dock_unlock_style":
             // 已验证两处焦点通知判断可对指定样本放行并复原。真实通知显示待验，原因是未向系统发送焦点通知。
