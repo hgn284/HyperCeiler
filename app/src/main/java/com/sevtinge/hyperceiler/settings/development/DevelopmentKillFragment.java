@@ -171,7 +171,7 @@ public class DevelopmentKillFragment extends SettingsPreferenceFragment implemen
         ArrayList<String> processes = new ArrayList<>();
         if (!pkg.matches("[A-Za-z0-9_.]+")) return processes;
 
-        // The package may also occur in arguments, e.g. when a tool queries an idle app.
+        // 只匹配主进程和冒号子进程，避免把相似包名或命令参数当成正在运行的应用。
         mShell.add("ps -A -o PID,ARGS=CMD | grep -F '" + pkg + "'").over().sync();
         for (String row : mShell.getOutPut()) {
             String[] fields = row.trim().split("\\s+", 3);
