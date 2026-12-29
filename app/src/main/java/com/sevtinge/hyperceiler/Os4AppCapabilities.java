@@ -11,6 +11,7 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.view.WindowManager;
 
 import com.sevtinge.hyperceiler.libhook.utils.api.PropUtils;
 
@@ -20,7 +21,7 @@ import java.util.function.IntPredicate;
 /** 只读当前用户能访问的原厂能力。仅在对应入口需要时查询，查询失败时保留旧入口。 */
 public final class Os4AppCapabilities implements IntPredicate {
     private final Context app;
-    private final long[] expiry = new long[NATIVE_WALLPAPER + 1];
+    private final long[] expiry = new long[NATIVE_VOLUME_BLUR + 1];
     private int available;
 
     public Os4AppCapabilities(Context context) {
@@ -83,6 +84,7 @@ public final class Os4AppCapabilities implements IntPredicate {
             }
             case NATIVE_THEME_IMPORT -> nativeThemeImport(pm);
             case NATIVE_WALLPAPER -> nativeWallpaper(pm);
+            case NATIVE_VOLUME_BLUR -> nativeVolumeBlur(pm);
             case LEGACY_USB -> missingUsbChooser(pm);
             case LEGACY_RESIZE -> missingResizeClasses(pm);
             case LEGACY_HOME -> missingLegacyHome(pm);
@@ -158,6 +160,19 @@ public final class Os4AppCapabilities implements IntPredicate {
         int button = res.getIdentifier("import_btn", "id", pkg);
         return version == 11622L ? layout == 0x7f0e0233 && button == 0x7f0b0525
             : layout == 0x7f0e0207 && button == 0x7f0b04e7;
+    }
+
+    private boolean nativeVolumeBlur(PackageManager pm) throws PackageManager.NameNotFoundException {
+        var plugin = pm.getPackageInfo("miui.systemui.plugin", 0);
+        var info = plugin.applicationInfo;
+        // 仅认已验证的原厂单包。其他构建即使版本名相同，也不能假定使用相同的模糊判定。
+        if (plugin.getLongVersionCode() != 183029100L || !"18.3.2.91.0".equals(plugin.versionName)
+            || !active(info) || !availableBase(info) || (info.flags & ApplicationInfo.FLAG_HAS_CODE) == 0
+            || info.sourceDir == null || new File(info.sourceDir).length() != 25_310_922L) return false;
+        // 硬件声明支持时仍可能被系统临时停用。无法确认当前窗口模糊可用时保留原入口。
+        if (!PropUtils.getProp("ro.surface_flinger.supports_background_blur", false)) return false;
+        var windows = app.getSystemService(WindowManager.class);
+        return windows != null && windows.isCrossWindowBlurEnabled();
     }
 
     private static boolean nativeWallpaper(PackageManager pm) throws PackageManager.NameNotFoundException {

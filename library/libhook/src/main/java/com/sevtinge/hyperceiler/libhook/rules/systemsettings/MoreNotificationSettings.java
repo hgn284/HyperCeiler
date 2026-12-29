@@ -34,7 +34,7 @@ import io.github.lingqiqi5211.ezhooktool.xposed.common.HookParam;
 
 public class MoreNotificationSettings extends BaseHook {
 
-    // HyperOS uses "setting_badge" in channel notification settings; keep "badge" for legacy builds.
+    // 澎湃系统的渠道设置使用 setting_badge，旧版保留 badge。
     private static final String[] VISIBLE_PREF_KEYS = {
         "importance", "badge", "setting_badge", "allow_keyguard"
     };
@@ -55,8 +55,7 @@ public class MoreNotificationSettings extends BaseHook {
             XposedLog.w(TAG, getPackageName(), "BaseNotificationSettings not found");
         }
 
-        // OS4 ships both fragments. The public Settings intent and the SystemUI
-        // shortcut can open different ones on the same device.
+        // OS4 在同一台设备上可能由系统设置和通知栏分别打开不同的渠道页面。
         boolean found = false;
         for (String name : new String[]{
             "com.android.settings.notification.ChannelNotificationSettings",
@@ -69,12 +68,12 @@ public class MoreNotificationSettings extends BaseHook {
                 hookAllMethods(fragment, "setupChannelDefaultPrefs", new SetupChannelDefaultPrefsHook());
                 found = true;
             } catch (NoSuchMethodException ignored) {
-                // Inherited methods are handled on the declaring class.
+                // 继承方法由实际声明该方法的类处理。
             } catch (Throwable t) {
-                XposedLog.e(TAG, getPackageName(), "Cannot hook " + name, t);
+                XposedLog.e(TAG, getPackageName(), "无法注册渠道设置回调 " + name, t);
             }
         }
-        if (!found) XposedLog.w(TAG, getPackageName(), "Channel settings callback not found");
+        if (!found) XposedLog.w(TAG, getPackageName(), "未找到渠道设置回调");
     }
 
     private void hookSetPrefVisible(Class<?> clazz) {
@@ -147,8 +146,7 @@ public class MoreNotificationSettings extends BaseHook {
         }
     }
 
-    // OS4 can inflate these rows without connecting them to updateDependents().
-    // Keep vendor listeners when present. Missing rows are normal on older ROMs.
+    // OS4 可能只创建控件而未绑定更新回调。保留原厂监听器，跳过旧版不存在的控件。
     private void bindPreference(Object settings, String key, String field) {
         try {
             Object pref = callMethod(settings, "findPreference", key);
@@ -169,7 +167,7 @@ public class MoreNotificationSettings extends BaseHook {
             Object listener = createChannelListener(settings, key);
             if (listener != null) callMethod(pref, "setOnPreferenceChangeListener", listener);
         } catch (Throwable t) {
-            XposedLog.e(TAG, getPackageName(), "Cannot bind channel preference " + key, t);
+            XposedLog.e(TAG, getPackageName(), "无法绑定通知渠道设置项 " + key, t);
         }
     }
 
@@ -190,7 +188,7 @@ public class MoreNotificationSettings extends BaseHook {
             try {
                 return applyChannelChange(settings, key, args[1]);
             } catch (Throwable t) {
-                XposedLog.e(TAG, getPackageName(), "Cannot apply channel preference " + key, t);
+                XposedLog.e(TAG, getPackageName(), "无法应用通知渠道设置项 " + key, t);
                 return false;
             }
         };
@@ -203,17 +201,24 @@ public class MoreNotificationSettings extends BaseHook {
             Boolean.TRUE.equals(callMethod(settings, "isChannelBlocked", channel)) ||
             !Boolean.TRUE.equals(callMethod(settings, "isChannelConfigurable", channel))) return false;
 
-        if ("allow_keyguard".equals(key)) {
-            if (!(value instanceof Boolean show) || !Boolean.TRUE.equals(callMethod(settings, "canShowKeyguard"))) return false;
-            Class<?> helper = findClassIfExists(
-                "com.android.settings.notification.NotificationSettingsHelper", getClassLoader());
-            Object pkg = getObjectField(settings, "mTargetPkg");
-            Object context = callMethod(settings, "getContext");
-            if (helper == null || !(pkg instanceof String target) || target.isEmpty() || context == null) return false;
-            callStaticMethod(helper, "setShowKeyguard", context, target, channel.getId(), show);
-            return show.equals(callMethod(settings, "canShowKeyguard", channel.getId()));
-        }
+        if ("allow_keyguard".equals(key)) return applyKeyguardChange(settings, channel, value);
+        return updateChannelPreference(settings, channel, key, value);
+    }
 
+    // 锁屏通知使用目标应用的独立策略，不依赖渠道后端。写入后按渠道编号回读。
+    private boolean applyKeyguardChange(Object settings, NotificationChannel channel, Object value) {
+        if (!(value instanceof Boolean show) || !Boolean.TRUE.equals(callMethod(settings, "canShowKeyguard"))) return false;
+        Class<?> helper = findClassIfExists(
+            "com.android.settings.notification.NotificationSettingsHelper", getClassLoader());
+        Object pkg = getObjectField(settings, "mTargetPkg");
+        Object context = callMethod(settings, "getContext");
+        if (helper == null || !(pkg instanceof String target) || target.isEmpty() || context == null) return false;
+        callStaticMethod(helper, "setShowKeyguard", context, target, channel.getId(), show);
+        return show.equals(callMethod(settings, "canShowKeyguard", channel.getId()));
+    }
+
+    // 重要程度和角标由同一后端保存。先核对包名与用户编号，再修改渠道对象。
+    private boolean updateChannelPreference(Object settings, NotificationChannel channel, String key, Object value) {
         Object backend = getObjectField(settings, "mBackend");
         Object pkg = getObjectField(settings, "mPkg");
         Object uid = getObjectField(settings, "mUid");
@@ -224,14 +229,14 @@ public class MoreNotificationSettings extends BaseHook {
             if (!(value instanceof String text) || !text.matches("[1-5]")) return false;
             int importance = Integer.parseInt(text);
             channel.setImportance(importance);
-            callMethod(channel, "lockFields", 4); // USER_LOCKED_IMPORTANCE
+            callMethod(channel, "lockFields", 4); // 用户已指定重要程度
             callMethod(backend, "updateChannel", name, userId, channel);
             setObjectField(settings, "mBackupImportance", importance);
             callMethod(settings, "updateDependents", false);
         } else {
             if (!(value instanceof Boolean show)) return false;
             channel.setShowBadge(show);
-            callMethod(channel, "lockFields", 128); // USER_LOCKED_SHOW_BADGE
+            callMethod(channel, "lockFields", 128); // 用户已指定角标显示状态
             callMethod(backend, "updateChannel", name, userId, channel);
             callMethod(settings, "refreshNotificationShade", false);
         }

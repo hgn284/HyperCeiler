@@ -17,6 +17,7 @@ def body(path, start, end):
 browser = body('browser/DebugMode.java', 'static Method debugGetter', '    @Override')
 power = body('powerkeeper/CustomRefreshRate.java', 'static IMethodHook switchHook',
              '    @Override\n    public void init()')
+assert 'setAccessible(' not in power and 'setStaticObjectField(' in power
 game = 'securityadd/DisableGameBoosterAds.java'
 region = body(game, 'private static final String REGION_KEY', '    private Method')
 write = body(game, 'static Object writeFlag', '    @Override\n    public void init()')
@@ -97,6 +98,14 @@ class Check {
     static class Instance { String mIsCustomFpsSwitch; void parse(String s) {} }
     static class Changed { static boolean mIsCustomFpsSwitch; void parse(String s) {} }
     static class Gone { void parse(String s) {} }
+    static int writes;
+    static boolean reject;
+    static void setStaticObjectField(Class<?> owner, String key, Object value) {
+        assert owner == Rate.class && key.equals("mIsCustomFpsSwitch");
+        if (reject) throw new IllegalStateException();
+        Rate.mIsCustomFpsSwitch = (String) value;
+        writes++;
+    }
     public static void main(String[] args) throws Throwable {
         assert debugGetter(Browser.class).equals(Browser.class.getDeclaredMethod("getDebugMode"));
         for (Class<?> c : new Class<?>[]{null, Listener.class, Other.class, Missing.class, String.class}) {
@@ -117,6 +126,10 @@ class Check {
             config.parse("false");
             assert Rate.mIsCustomFpsSwitch.equals("false");
         }
+        assert writes == 100;
+        reject = true;
+        callback.before(null);
+        assert writes == 100 && Rate.mIsCustomFpsSwitch.equals("false");
         assert !flag(REGION_KEY, false) && flag(REGION_KEY, true);
         assert withConfig(new Scope()).equals("ok");
         assert !flag(REGION_KEY, false);

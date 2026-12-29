@@ -7,7 +7,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 
-/** Camera reads camera.lab.options once, then builds its tabs from a cached flag. */
+/** 相机首次读取实验室属性后，使用缓存值构建设置标签。 */
 final class LabOptionsTarget {
     final Method property;
     final Method buildTabs;
@@ -21,9 +21,12 @@ final class LabOptionsTarget {
 
     static LabOptionsTarget resolve(int version, ClassLoader loader) {
         try {
+            // 只解析当前版本对应的固定类，延迟初始化以保留首次属性读取的时机。
             return switch (version) {
-                case 670006204 -> match(loader, "Vr.g", "Va.d", "A", "As");
-                case 660005705 -> match(loader, "ur.g", "Qa.b", "z", "yq");
+                case 670006204 -> match(loader, Class.forName("Vr.g", false, loader),
+                    Class.forName("Va.d", false, loader), "A", "As");
+                case 660005705 -> match(loader, Class.forName("ur.g", false, loader),
+                    Class.forName("Qa.b", false, loader), "z", "yq");
                 default -> null;
             };
         } catch (ReflectiveOperationException | LinkageError | SecurityException unavailable) {
@@ -31,11 +34,8 @@ final class LabOptionsTarget {
         }
     }
 
-    private static LabOptionsTarget match(ClassLoader loader, String reader, String flags,
+    private static LabOptionsTarget match(ClassLoader loader, Class<?> props, Class<?> cache,
                                            String field, String builder) throws ReflectiveOperationException {
-        // Do not initialize the flag table while looking up the property reader.
-        Class<?> props = Class.forName(reader, false, loader);
-        Class<?> cache = Class.forName(flags, false, loader);
         Class<?> ui = Class.forName("com.android.camera.CameraPreferenceActivity", false, loader);
         Method property = props.getDeclaredMethod("c", String.class, boolean.class);
         Method buildTabs = ui.getDeclaredMethod(builder, Bundle.class);

@@ -35,6 +35,7 @@ public final class Os4FeatureStatus {
     public static final int LEGACY_CAMERA = 16;
     public static final int LEGACY_RECORDER = 17;
     public static final int NATIVE_WALLPAPER = 18;
+    public static final int NATIVE_VOLUME_BLUR = 19;
     private static final String UNAVAILABLE = "（OS4不适用）";
     private static volatile boolean enabled;
     private static BooleanSupplier tablet;
@@ -64,7 +65,7 @@ public final class Os4FeatureStatus {
     private static boolean hidden(int state) {
         if (state == HIDDEN) return true;
         if (state == NATIVE_HAPTIC) return nativeHaptic.getAsBoolean();
-        if (state == NATIVE_WALLPAPER) return capabilities.test(state);
+        if (state == NATIVE_WALLPAPER || state == NATIVE_VOLUME_BLUR) return capabilities.test(state);
         if (state < NATIVE_DOUBLE_PRESS || state > NATIVE_THEME_IMPORT) return false;
         if ((state == NATIVE_TAPLUS || state == NATIVE_AOD_TIME)
             && (tablet.getAsBoolean() || foldable.getAsBoolean())) return false;
@@ -263,6 +264,10 @@ public final class Os4FeatureStatus {
             case "prefs_key_miwallpaper_unlock_super_wallpaper":
                 return NATIVE_WALLPAPER;
 
+            // 原厂插件 18.3.2.91.0 的音量条模糊判定恒为真。关闭此项后四组底图仍有模糊，重复开启无额外效果。
+            case "prefs_key_system_ui_plugin_enable_volume_blur":
+                return NATIVE_VOLUME_BLUR;
+
             // 两版原厂设置仍有旧选择器声明，但已无对应实现类，禁止弹窗规则不能在新页面生效。
             case "prefs_key_system_settings_usb_mode":
             // 新页面缺少旧模式映射，原反向充电编号已用于网络摄像头，不能照搬旧选项。
@@ -341,6 +346,9 @@ public final class Os4FeatureStatus {
             case "prefs_key_sound_recorder_disable_ai_watermark":
                 return LEGACY_RECORDER;
 
+            // 总开关开启时，窗口后景模糊半径由 0 调至 90 再还原，细纹亮差 117.6→5.3→117.6，宽纹亮差 112→80.5→112。
+            // 同一应用的局部背景模糊没有同等变化。未单独关闭系统总开关，无法区分原生能力和模块作用。
+            case "prefs_key_system_framework_background_blur_supported":
             // 已验证两类自建窗口均可全屏、小窗来回切换。其他应用和关闭对照待验，原因是系统进程沿用原配置且测试指定了窗口模式。
             case "prefs_key_system_framework_disable_freeform_blacklist":
             // 已验证贴边小窗的前台判定可切换并恢复。实际贴边和生命周期待验，原因是空白测试页没有可确认的贴边手柄。
