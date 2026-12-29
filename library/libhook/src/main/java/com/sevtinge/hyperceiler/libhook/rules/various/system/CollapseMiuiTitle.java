@@ -79,8 +79,7 @@ public class CollapseMiuiTitle extends BaseHook {
         }
     }
 
-    // MIUIX's first layout may reset changes made directly on ActionBarView.
-    // Use the bar's own setter so its layout strategy sees a user-selected state.
+    // 系统设置首次布局会重置直接写入标题视图的状态。调用操作栏自己的接口，让布局按用户选择的档位初始化。
     private boolean hookThreeStateTitle(int opt) {
         Class<?> impl = findClassIfExists("miuix.appcompat.internal.app.widget.ActionBarImpl");
         Class<?> view = findClassIfExists("miuix.appcompat.internal.app.widget.ActionBarView");
@@ -94,7 +93,7 @@ public class CollapseMiuiTitle extends BaseHook {
             if (getView.getReturnType() != View.class || setState.getReturnType() != void.class ||
                 resize.getReturnType() != void.class) return false;
 
-            // getTitleView(0) is collapsed, 1 is medium and 2 is fully expanded.
+            // 三段式标题的值依次为折叠、中等、完全展开。前两档允许滚动调节，后两档保持固定。
             int state = (opt == 1 || opt == 3) ? 0 : 2;
             boolean resizable = opt == 1 || opt == 2;
             return !hookAllConstructors(impl, new IMethodHook() {
@@ -108,7 +107,7 @@ public class CollapseMiuiTitle extends BaseHook {
                         setState.invoke(bar, state, false, true);
                         resize.invoke(bar, resizable);
                     } catch (ReflectiveOperationException | IllegalArgumentException ignored) {
-                        // A partially constructed or incompatible toolbar must leave Settings usable.
+                        // 遇到尚未完成初始化的操作栏，保留系统原有布局。
                     }
                 }
             }).isEmpty();

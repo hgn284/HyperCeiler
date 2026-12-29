@@ -42,7 +42,7 @@ public class MiuiAppNoOverScroll extends BaseHook {
         Class<?> type = findClassIfExists(name);
         if (type == null || !View.class.isAssignableFrom(type)) return;
 
-        // Newer MIUIX lists store the toggle separately from SpringBackLayout.
+        // 新版列表和外层回弹容器分别保存开关，旧版列表沿用容器的字段名。
         Field state = recycler ? findFlag(type, "mSpringEnabled") : null;
         final Field flag = state != null ? state : findFlag(type, "mSpringBackEnable");
         if (recycler || flag != null) {
@@ -69,13 +69,13 @@ public class MiuiAppNoOverScroll extends BaseHook {
             hookMethod(method, new IMethodHook() {
                 @Override
                 public void before(HookParam param) {
-                    // Keep the setter effective even when a ROM has renamed the backing field.
+                    // 字段改名时仍可通过原有方法关闭回弹。
                     param.getArgs()[0] = false;
                     disableSpringBack(param.getThisObject(), flag);
                 }
             });
         } catch (NoSuchMethodException ignored) {
-            // Some variants only expose the constructor flag.
+            // 部分版本只有构造时写入的标志位。
         } catch (RuntimeException | LinkageError e) {
             XposedLog.e(TAG, name + "." + setter, e);
         }
@@ -92,7 +92,7 @@ public class MiuiAppNoOverScroll extends BaseHook {
                 field.setAccessible(true);
                 return field;
             } catch (NoSuchFieldException ignored) {
-                // A compatible base class may own the flag.
+                // 继续检查父类中的兼容字段。
             } catch (RuntimeException | LinkageError ignored) {
                 return null;
             }
@@ -105,7 +105,7 @@ public class MiuiAppNoOverScroll extends BaseHook {
         try {
             flag.setBoolean(target, false);
         } catch (IllegalAccessException ignored) {
-            // The method argument and native overscroll mode are independent of field access.
+            // 字段不可写时，方法参数和系统越界模式仍可独立生效。
         }
     }
 }

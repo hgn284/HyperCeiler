@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Run the production MIUIX spring callbacks on a desktop JDK (17+)."""
+"""用 JDK 17 及以上版本运行实际回弹规则，支持指定独立工作树源码。"""
 from pathlib import Path
+import argparse
 import subprocess
 import tempfile
 
@@ -149,7 +150,7 @@ public class Check extends BaseHook {
         check(XposedLog.errors == 1 && ctors.size() == 1 && setters.size() == 2);
         created(new Modern());
         requested(new Layout(), true);
-        System.out.println("PASS MIUIX layout, current and legacy lists, missing members and independent callbacks");
+        System.out.println("通过回弹容器、新旧列表、成员缺失和独立回调检查");
     }
 }
 """
@@ -157,7 +158,9 @@ public class Check extends BaseHook {
 
 if __name__ == '__main__':
     root = Path(__file__).resolve().parents[2]
-    rule = root / 'library/libhook/src/main/java' / (RULE.replace('.', '/') + '.java')
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('source', type=Path, nargs='?')
+    rule = parser.parse_args().source or root / 'library/libhook/src/main/java' / (RULE.replace('.', '/') + '.java')
     with tempfile.TemporaryDirectory() as out:
         files = [rule]
         for name, body in SOURCES.items():

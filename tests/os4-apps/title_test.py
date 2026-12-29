@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Desktop JVM regression for MIUIX's three-state title and the legacy fallback."""
+"""三段式标题、旧版回退与不兼容结构的主机回归。可指定独立分支的真实 Java 源文件。"""
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import argparse,subprocess
@@ -35,19 +35,21 @@ import java.util.*;
 import test.Check;
 public abstract class BaseHook {
   public static String pkg="com.android.settings";
-  public static boolean medium=true;
+  public static boolean medium=true, reject=false;
+  public static Class<?> impl=Check.Owner.class, view=Check.Extended.class;
   public static final Map<Class<?>,IMethodHook> hooks=new HashMap<>();
   public String getPackageName(){return pkg;}
   public abstract void init();
   public static Class<?> findClassIfExists(String name) {
     return switch(name){
-      case "miuix.appcompat.internal.app.widget.ActionBarImpl" -> Check.Owner.class;
-      case "miuix.appcompat.internal.app.widget.ActionBarView" -> medium ? Check.Extended.class : Check.Old.class;
+      case "miuix.appcompat.internal.app.widget.ActionBarImpl" -> impl;
+      case "miuix.appcompat.internal.app.widget.ActionBarView" -> medium ? view : Check.Old.class;
       case "miui.app.ActionBar" -> medium ? null : Check.Old.class;
       default -> null;
     };
   }
   public static List<Object> hookAllConstructors(Class<?> c, IMethodHook callback) {
+    if(reject && c==impl)return List.of();
     if(hooks.put(c,callback)!=null)throw new AssertionError();
     return List.of(callback);
   }
@@ -81,7 +83,7 @@ public class Check {
     private boolean isMediumTitleState(){return value==1;}
     void applyLayoutStrategy(){
       if(!user){
-        // Full-screen portrait: the common strategy returns (expandState = 2, resizable = true).
+        // 竖屏全屏时，首次绘制之前会把未标记为用户选择的标题恢复为可调整的展开状态。
         if(!resizable)value=2;
         resizable=true;
       }
@@ -91,10 +93,69 @@ public class Check {
     public Extended view=new Extended();
     public View getActionBarView(){return view;}
     public void setExpandState(int state,boolean animate,boolean apply){
-      require(!animate && apply && (state==0 || state==2),"wrong state");
+      require(!animate && apply && (state==0 || state==2),"状态参数不正确");
       view.value=state;view.user=true;
     }
     public void setResizable(boolean enabled){view.resizable=enabled;}
+  }
+  // 缺失方法、返回类型不匹配、旧布局或没有注册成功时，均须继续使用原有路径。
+  public static class WrongView extends Old {
+    public View getTitleView(int index){return this;}
+    private int isMediumTitleState(){return 1;}
+  }
+  public static class WrongTitle extends Old {
+    public Object getTitleView(int index){return this;}
+    private boolean isMediumTitleState(){return true;}
+  }
+  public static class BadOwner {
+    public Object getActionBarView(){return null;}
+    public void setExpandState(int state,boolean animate,boolean apply){}
+    public void setResizable(boolean enabled){}
+  }
+  public static class BadSetter {
+    public View getActionBarView(){return null;}
+    public int setExpandState(int state,boolean animate,boolean apply){return 0;}
+    public void setResizable(boolean enabled){}
+  }
+  public static class BadResize {
+    public View getActionBarView(){return null;}
+    public void setExpandState(int state,boolean animate,boolean apply){}
+    public int setResizable(boolean enabled){return 0;}
+  }
+  static void fallback(Class<?> owner,Class<?> view,boolean reject){
+    BaseHook.impl=owner;BaseHook.view=view;BaseHook.reject=reject;
+    setup(1);
+    require(BaseHook.hooks.size()==1 && BaseHook.hooks.containsKey(view),"未回退到旧路径");
+  }
+  static void checkFailures(){
+    fallback(null,Extended.class,false);
+    fallback(Object.class,Extended.class,false);
+    fallback(BadOwner.class,Extended.class,false);
+    fallback(BadSetter.class,Extended.class,false);
+    fallback(BadResize.class,Extended.class,false);
+    fallback(Owner.class,WrongView.class,false);
+    fallback(Owner.class,WrongTitle.class,false);
+    fallback(Owner.class,Extended.class,true);
+    BaseHook.reject=false;BaseHook.view=null;setup(1);
+    require(BaseHook.hooks.isEmpty(),"找不到标题控件时不应注册");
+    BaseHook.view=Extended.class;setup(3);
+    var callback=BaseHook.hooks.get(Owner.class);
+    Object[] args={new Object()};
+    var bar=new Owner();
+    callback.after(new HookParam(null,args));
+    callback.after(new HookParam(bar,null));
+    callback.after(new HookParam(bar,new Object[0]));
+    callback.after(new HookParam(new Object(),args));
+    require(!bar.view.user && bar.view.resizable,"异常构造参数改写了标题");
+    for(Owner broken:new Owner[]{
+      new Owner(){public View getActionBarView(){return new Old();}},
+      new Owner(){public View getActionBarView(){throw new IllegalStateException();}},
+      new Owner(){public void setExpandState(int a,boolean b,boolean c){throw new IllegalStateException();}}}){
+      callback.after(new HookParam(broken,args));
+      require(!broken.view.user && broken.view.resizable,"不兼容标题被改写");
+    }
+    callback.after(new HookParam(bar,args));
+    require(bar.view.user && bar.view.value==0 && !bar.view.resizable,"异常影响了后续正常标题");
   }
   static void require(boolean ok,String why){if(!ok)throw new AssertionError(why);}
   static void setup(int opt){BaseHook.hooks.clear();PrefsBridge.value=opt;new CollapseMiuiTitle().init();}
@@ -105,28 +166,29 @@ public class Check {
       if(callback!=null)callback.after(new HookParam(b,new Object[]{new Object()}));
       else BaseHook.hooks.get(Extended.class).after(new HookParam(b.view,new Object[]{new Object()}));
       b.view.applyLayoutStrategy();
-      require(b.view.value==(opt%2==1?0:2) && b.view.resizable==(opt<=2),"initial state lost at pre-draw, option "+opt);
-      require(BaseHook.hooks.size()==1,"double registration");
+      require(b.view.value==(opt%2==1?0:2) && b.view.resizable==(opt<=2),"首次绘制前丢失状态，选项 "+opt);
+      require(BaseHook.hooks.size()==1,"重复注册");
       var dialog=new Owner();
       callback.after(new HookParam(dialog,new Object[]{new android.app.Dialog()}));
-      require(!dialog.view.user,"dialog affected");
+      require(!dialog.view.user,"错误改写对话框");
       var broken=new Owner();broken.view=null;
       callback.after(new HookParam(broken,new Object[]{new Object()}));
     }
-    for(int opt:new int[]{-1,0,5}){setup(opt);require(BaseHook.hooks.isEmpty(),"unknown option");}
+    for(int opt:new int[]{-1,0,5}){setup(opt);require(BaseHook.hooks.isEmpty(),"非法或默认值仍然注册");}
+    checkFailures();
     BaseHook.medium=false;
     for(int opt=1;opt<=4;opt++){
       setup(opt);
       Old legacy=new Old();
       BaseHook.hooks.get(Old.class).after(new HookParam(legacy,new Object[]{}));
-      require(legacy.value==(opt%2==1?0:1) && legacy.resizable==(opt<=2),"older MIUIX");
+      require(legacy.value==(opt%2==1?0:1) && legacy.resizable==(opt<=2),"旧版标题回退失败");
     }
     BaseHook.medium=true;
     Build.VERSION.SDK_INT=36;setup(1);
-    require(!BaseHook.hooks.containsKey(Owner.class),"SDK fallback");
+    require(!BaseHook.hooks.containsKey(Owner.class),"旧版系统使用了新路径");
     Build.VERSION.SDK_INT=37;BaseHook.pkg="com.android.fileexplorer";setup(1);
-    require(!BaseHook.hooks.containsKey(Owner.class),"other package");
-    System.out.println("Title state, pre-draw, fixed modes, dialog exclusion and legacy checks passed");
+    require(!BaseHook.hooks.containsKey(Owner.class),"其他应用使用了新路径");
+    System.out.println("通过三段式与旧版的四个档位、首次布局、对话框隔离、默认与越界值、旧系统及其他应用、九种注册边界和七种异常回调");
   }
 }
 """}
