@@ -150,6 +150,49 @@ public final class MediumFolderRefreshTest {
         System.out.println("PASS 168 HCL4 snapshots with exact icon percentages and legacy fallback");
     }
 
+    private static void checkTitleFrames() {
+        var changing = new java.util.AbstractSet<String>() {
+            @Override public int size() { return 1024; }
+            @Override public java.util.Iterator<String> iterator() {
+                return java.util.stream.IntStream.range(0, 1025).mapToObj(i -> "org.p" + i + "฿x฿z").iterator();
+            }
+        };
+        String key = "prefs_key_home_title_title_icontitlecustomization";
+        try (var cursor = HomeLayoutPrefsSnapshot.cursorValues(Map.of(key, changing, key + "_onoff", true))) {
+            var snapshot = HomeLayoutNativeEndpointOS4.readLocalSnapshot(null, cursor);
+            if (snapshot == null || snapshot.layout().customTitles().length != 0)
+                throw new AssertionError("Missed post-copy size check");
+        }
+        String repeated = "03:1:b01:a1:b";
+        HomeLayoutPrefsSnapshot.validateTitleRecords(repeated);
+        if (!Arrays.equals(HomeLayoutPrefsSnapshot.decodeTitleRecords(repeated).toArray(),
+                new String[]{"b", "a"})) throw new AssertionError("Changed record order or deduplication");
+        var records = new java.util.HashSet<String>();
+        for (int i = 0; i < 128; ++i)
+            records.add((char) ('A' + i) + "x".repeat(i == 0 ? 1014 : 1018));
+        String limit = HomeLayoutPrefsSnapshot.encodeTitleRecords(records);
+        if (limit.length() != 131072 || !HomeLayoutPrefsSnapshot.decodeTitleRecords(limit).equals(records))
+            throw new AssertionError("Title frame at the limit");
+        HomeLayoutPrefsSnapshot.validateTitleRecords(limit);
+        records.remove("A" + "x".repeat(1014));
+        records.add("A" + "x".repeat(1015));
+        try {
+            HomeLayoutPrefsSnapshot.encodeTitleRecords(records);
+            throw new AssertionError("Oversized frame");
+        } catch (IllegalArgumentException expected) { }
+        for (String bad : new String[]{null, "", "1:", "1:1:", "1:x:a", "1025:", "1:1025:", "0:x", limit + "x"}) {
+            try {
+                HomeLayoutPrefsSnapshot.validateTitleRecords(bad);
+                throw new AssertionError("Invalid frame passed validation");
+            } catch (IllegalArgumentException expected) { }
+            try {
+                HomeLayoutPrefsSnapshot.decodeTitleRecords(bad);
+                throw new AssertionError("Invalid frame decoded");
+            } catch (IllegalArgumentException expected) { }
+        }
+        System.out.println("PASS title frame validation, limits, encounter order and duplicates");
+    }
+
     private static void checkStoredTitles() {
         String key = "prefs_key_home_title_title_icontitlecustomization";
         String title = "文".repeat(510) + "🏠";
@@ -251,6 +294,7 @@ public final class MediumFolderRefreshTest {
     }
 
     public static void main(String[] args) throws Exception {
+        checkTitleFrames();
         checkStoredTitles();
         checkSnapshotIsolation();
         checkGridPreferences();

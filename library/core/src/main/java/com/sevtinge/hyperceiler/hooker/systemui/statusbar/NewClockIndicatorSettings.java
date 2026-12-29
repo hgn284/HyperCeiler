@@ -28,9 +28,6 @@ import com.sevtinge.hyperceiler.dashboard.DashboardFragment;
 
 public class NewClockIndicatorSettings extends DashboardFragment {
 
-    SwitchPreference mEnable;
-    PreferenceCategory mPadClock;
-
     @Override
     public int getPreferenceScreenResId() {
         return R.xml.system_ui_status_bar_new_clock_indicator;
@@ -38,18 +35,17 @@ public class NewClockIndicatorSettings extends DashboardFragment {
 
     @Override
     public void initPrefs() {
-        mEnable = findPreference("prefs_key_system_ui_statusbar_clock_all_status_enable");
-        mPadClock = findPreference("prefs_key_system_ui_statusbar_clock_pad_show");
+        PreferenceCategory padClock = findPreference("prefs_key_system_ui_statusbar_clock_pad_show");
+        if (!isPad()) {
+            padClock.setVisible(false);
+            return;
+        }
 
-        mEnable.setOnPreferenceClickListener(preference -> {
-            if (mEnable.isChecked()) {
-                mPadClock.setVisible(isPad());
-            }
+        SwitchPreference enabled = findPreference("prefs_key_system_ui_statusbar_clock_all_status_enable");
+        padClock.setVisible(enabled.isChecked());
+        enabled.setOnPreferenceChangeListener((preference, value) -> {
+            padClock.setVisible(Boolean.TRUE.equals(value));
             return true;
         });
-
-        if (mEnable.isChecked()) {
-            mPadClock.setVisible(isPad());
-        }
     }
 }

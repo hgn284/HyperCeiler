@@ -685,7 +685,7 @@ public final class HomeLayoutNativeEndpointOS4 {
                 case "text" -> frameworkText.put(key, cursor.getString(column));
                 case "stringset" -> {
                     final String packet = cursor.getString(column);
-                    HomeLayoutPrefsSnapshot.decodeTitleRecords(packet);
+                    HomeLayoutPrefsSnapshot.validateTitleRecords(packet);
                     values.put(key, packet);
                 }
                 case "long" -> frameworkVersionCode = cursor.getLong(column);

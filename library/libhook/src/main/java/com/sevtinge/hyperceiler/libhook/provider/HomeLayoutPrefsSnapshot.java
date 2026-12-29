@@ -281,13 +281,14 @@ public final class HomeLayoutPrefsSnapshot {
     // isolate an oversized optional name from unrelated launcher settings.
     private static String storedTitlePacket(java.util.Set<?> records) {
         if (records.size() > 1024) return null;
-        java.util.Set<String> bounded = new java.util.HashSet<>();
+        final java.util.TreeSet<String> bounded = new java.util.TreeSet<>();
         for (Object record : records) {
             if (!(record instanceof String text)) throw new IllegalArgumentException("invalid title record");
             if (text.length() <= 1024) bounded.add(text);
         }
+        if (bounded.size() > 1024) return null;
         try {
-            return encodeTitleRecords(bounded);
+            return encodeSortedTitleRecords(bounded);
         } catch (IllegalArgumentException tooLarge) {
             // Do not select an arbitrary subset if the complete packet exceeds the limit.
             return null;
@@ -303,21 +304,37 @@ public final class HomeLayoutPrefsSnapshot {
                 throw new IllegalArgumentException("invalid title record");
             sorted.add(text);
         }
+        return encodeSortedTitleRecords(sorted);
+    }
+
+    private static String encodeSortedTitleRecords(java.util.TreeSet<String> sorted) {
         StringBuilder result = new StringBuilder().append(sorted.size()).append(':');
-        for (String text : sorted) result.append(text.length()).append(':').append(text);
-        if (result.length() > 131072) throw new IllegalArgumentException("title packet too large");
+        for (String text : sorted) {
+            result.append(text.length()).append(':').append(text);
+            if (result.length() > 131072) throw new IllegalArgumentException("title packet too large");
+        }
         return result.toString();
     }
 
+    /** Check the entire frame even when titles are disabled, without copying its records. */
+    public static void validateTitleRecords(String packet) {
+        readTitleRecords(packet, false);
+    }
+
     public static java.util.Set<String> decodeTitleRecords(String packet) {
+        return readTitleRecords(packet, true);
+    }
+
+    private static java.util.Set<String> readTitleRecords(String packet, boolean collect) {
         if (packet == null || packet.length() > 131072) throw new IllegalArgumentException("title packet");
         int[] at = {0};
         int count = readLength(packet, at, 1024);
-        java.util.Set<String> result = new java.util.LinkedHashSet<>();
+        java.util.Set<String> result = collect ? new java.util.LinkedHashSet<>() : null;
         for (int index = 0; index < count; ++index) {
             int length = readLength(packet, at, 1024);
             if (length > packet.length() - at[0]) throw new IllegalArgumentException("short title record");
-            result.add(packet.substring(at[0], at[0] + length)); at[0] += length;
+            if (collect) result.add(packet.substring(at[0], at[0] + length));
+            at[0] += length;
         }
         if (at[0] != packet.length()) throw new IllegalArgumentException("trailing title packet");
         return result;
