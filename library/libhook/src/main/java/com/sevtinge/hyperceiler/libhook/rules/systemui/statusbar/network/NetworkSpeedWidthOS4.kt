@@ -9,7 +9,7 @@ import android.view.ViewGroup
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 
-/** IconManager supplies its own WRAP_CONTENT params after inflation. Retain that exact subtype. */
+/** 系统图标管理器在布局载入后改写宽度，保留其原有布局参数类型。 */
 internal class NetworkSpeedWidthOS4(private var requestedDp: Int) {
     private class Change(
         val params: WeakReference<ViewGroup.LayoutParams>,
@@ -22,17 +22,20 @@ internal class NetworkSpeedWidthOS4(private var requestedDp: Int) {
     @Volatile private var owner: SharedPreferences? = null
     @Volatile private var closed = false
 
-    // Remote callbacks may hold a listener lock. Read committed values on the main looper.
-    private val refresh = Runnable {
-        val source = owner ?: return@Runnable
+    // 远端回调可能持有监听器锁，切换到主线程后再读已提交的值。
+    private val refresh = Runnable(::refreshWidth)
+
+    private fun refreshWidth() {
+        val source = owner ?: return
         val value = runCatching {
             if (source.getBoolean("prefs_key_$ENABLED", false)) source.getInt("prefs_key_$WIDTH", 10)
             else 10
-        }.getOrNull() ?: return@Runnable
-        if (closed || source !== owner) return@Runnable
+        }.getOrNull() ?: return
+        if (closed || source !== owner) return
         requestedDp = value
         tracked.keys.toList().forEach(::apply)
     }
+
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key?.removePrefix("prefs_key_")) {
             null, WIDTH, ENABLED -> {
