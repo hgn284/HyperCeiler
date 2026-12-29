@@ -762,9 +762,9 @@ public final class Os4FeatureStatus {
             case "prefs_key_personal_assistant_unlock_widget_count_limit":
             // 已验证独立控件可以按昼夜切换三组混色参数。未确认实际模糊效果，原因是未在负一屏绘制小部件。
             case "prefs_key_personal_assistant_widget_widget_blur_opt":
-            // 已验证点击作者入口会生成一次指向正确作者主页的请求。未确认网页能否正常打开，原因是测试在请求交给浏览器前停止。
+            // 点击作者入口已验证能请求正确主页，实机点击后已切换到外部界面。尚需确认网页内容加载。
             case "prefs_key_about_author":
-            // 已验证点击贡献者入口能启动模块内的子页面。未确认名单与个人链接能否显示，原因是测试在列表加载阶段未取得完成结果。
+            // 实机点击贡献者进入子页面，确认列表加载出多项图像和可点击条目，未逐个访问个人链接。
             case "prefs_key_about_contributer":
             // 已验证调试入口能打开子页，程序切换主开关后，三个版本选项同步隐藏或恢复。未确认手动开启时的确认流程，原因是测试未触发确认对话框。
             case "prefs_key_development_debug_mode":
@@ -792,7 +792,7 @@ public final class Os4FeatureStatus {
             case "prefs_key_textview_full_support_version":
             // 已验证模拟未适配状态时，页面单独显示相应说明，版本信息保持不变。未确认系统能否自动判定未适配，原因是只模拟了状态，未更换系统。
             case "prefs_key_textview_not_support_version":
-            // 已验证导出时发出创建文档请求，临时报告的标题和正文长度符合预期。未确认能否保存到指定目录，原因是未通过系统文件选择器选取路径。
+            // 实机选择系统下载目录，已成功导出 924 字节的非空诊断文件，返回诊断页。
             case "diagnostics_export":
             // 已验证备份入口只发出一次创建配置文档的请求，取消后返回原页面。未确认备份文件能否写入，原因是测试未打开文件选择器或选择保存位置。
             case "prefs_key_back":
