@@ -124,6 +124,17 @@ public final class HomeLayoutPrefsSnapshot {
         {"string", "home_dock_add_blur"},
         {"boolean", "home_title_hide_report_text"},
     };
+    // Cache schema names only. Every cursor must still own its column array.
+    private static final String[] COLUMNS = new String[KEYS.length + 1];
+    private static final String[] PREF_KEYS = new String[KEYS.length];
+    static {
+        COLUMNS[0] = "schema";
+        for (int i = 0; i < KEYS.length; ++i) {
+            COLUMNS[i + 1] = KEYS[i][1];
+            PREF_KEYS[i] = "prefs_key_" + KEYS[i][1];
+        }
+    }
+
     private HomeLayoutPrefsSnapshot() {}
     public static String[][] specs() {
         String[][] result = new String[KEYS.length][];
@@ -147,13 +158,11 @@ public final class HomeLayoutPrefsSnapshot {
         if (snapshot == null) return null;
         try {
             Map<String, ?> values = new HashMap<>(snapshot);
-            String[] columns = new String[KEYS.length + 1];
-            columns[0] = "schema";
-            for (int i = 0; i < KEYS.length; i++) columns[i + 1] = KEYS[i][1];
-            MatrixCursor result = new MatrixCursor(columns);
+            MatrixCursor result = new MatrixCursor(COLUMNS.clone());
             MatrixCursor.RowBuilder row = result.newRow().add(SCHEMA);
-            for (String[] spec : KEYS) {
-                Object value = values.get("prefs_key_" + spec[1]);
+            for (int i = 0; i < KEYS.length; ++i) {
+                String[] spec = KEYS[i];
+                Object value = values.get(PREF_KEYS[i]);
                 if (value == null) { row.add(null); continue; }
                 switch (spec[0]) {
                     case "boolean" -> {
@@ -337,6 +346,11 @@ public final class HomeLayoutPrefsSnapshot {
         return true;
     }
 
+    private static final class TitlePackage {
+        static final java.util.regex.Pattern NAME =
+            java.util.regex.Pattern.compile("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+");
+    }
+
     /** Existing AppEditManager records are package + ฿ + title + ฿ + random suffix. */
     public static String[][] customTitles(String packet) {
         if (packet == null) return new String[0][];
@@ -346,13 +360,13 @@ public final class HomeLayoutPrefsSnapshot {
             int first = record.indexOf('฿'), last = record.lastIndexOf('฿');
             if (first < 1 || last <= first) continue;
             String pkg = record.substring(0, first), label = record.substring(first + 1, last);
-            if (pkg.length() > 255 || !pkg.matches("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+")
+            if (pkg.length() > 255 || !TitlePackage.NAME.matcher(pkg).matches()
                 || label.isEmpty() || label.length() > 512 || !validTitle(label)) continue;
             if (names.containsKey(pkg)) continue;
             if (units + pkg.length() + label.length() > 32768) break;
             units += pkg.length() + label.length(); names.put(pkg, label);
         }
-        String[][] result = new String[names.size()][2]; int index = 0;
+        String[][] result = new String[names.size()][]; int index = 0;
         for (var entry : names.entrySet()) result[index++] = new String[]{entry.getKey(), entry.getValue()};
         return result;
     }

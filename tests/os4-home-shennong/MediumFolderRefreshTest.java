@@ -186,6 +186,44 @@ public final class MediumFolderRefreshTest {
         System.out.println("PASS title limits, valid sibling, disabled, strict encoder and malformed types");
     }
 
+    private static void checkSnapshotIsolation() {
+        var specs = HomeLayoutPrefsSnapshot.specs();
+        for (int target = 0; target < specs.length; ++target) {
+            String[] field = specs[target];
+            Object value = switch (field[0]) {
+                case "boolean" -> true;
+                case "integer" -> 17;
+                case "string" -> "23";
+                case "stringset" -> java.util.Set.of("demo.one฿x฿a");
+                case "text" -> "test";
+                case "long" -> 7L;
+                default -> throw new AssertionError("Unknown type " + field[0]);
+            };
+            String key = "prefs_key_" + field[1];
+            try (var cursor = HomeLayoutPrefsSnapshot.cursorValues(Map.of(key, value))) {
+                if (cursor == null || !cursor.moveToFirst() || cursor.getColumnCount() != specs.length + 1
+                        || !"schema".equals(cursor.getColumnName(0)) || cursor.getInt(0) != HomeLayoutPrefsSnapshot.SCHEMA)
+                    throw new AssertionError("Schema changed");
+                for (int i = 0; i < specs.length; ++i) {
+                    if (!specs[i][1].equals(cursor.getColumnName(i + 1)) || cursor.isNull(i + 1) == (i == target))
+                        throw new AssertionError("Unexpected field " + i + " for " + key);
+                }
+            }
+            try (var cursor = HomeLayoutPrefsSnapshot.cursorValues(Map.of(key, new Object()))) {
+                if (cursor != null) throw new AssertionError("Accepted malformed field " + key);
+            }
+        }
+        String packet = HomeLayoutPrefsSnapshot.encodeTitleRecords(java.util.Set.of(
+            "demo.one฿B฿a", "demo.one฿A฿b", "demo.two_3฿名฿字฿a",
+            "demo..bad฿x฿a", "demo.bad-1฿x฿a", "nodot฿x฿a", "demo.empty฿฿a"));
+        String[][] expected = {{"demo.one", "A"}, {"demo.two_3", "名฿字"}};
+        String[][] first = HomeLayoutPrefsSnapshot.customTitles(packet);
+        if (!Arrays.deepEquals(first, expected)) throw new AssertionError("Title selection");
+        first[0][0] = "changed";
+        if (!Arrays.deepEquals(HomeLayoutPrefsSnapshot.customTitles(packet), expected))
+            throw new AssertionError("Shared title state");
+    }
+
     private static void checkGridPreferences() {
         String prefix = "prefs_key_home_layout_unlock_grids_";
         for (boolean enabled : new boolean[]{false, true}) {
@@ -214,6 +252,7 @@ public final class MediumFolderRefreshTest {
 
     public static void main(String[] args) throws Exception {
         checkStoredTitles();
+        checkSnapshotIsolation();
         checkGridPreferences();
         checkCompanionRoutes();
         checkIconScale();
