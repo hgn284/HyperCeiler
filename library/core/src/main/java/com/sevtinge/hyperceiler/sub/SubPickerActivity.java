@@ -102,7 +102,6 @@ public class SubPickerActivity extends AppCompatActivity
 
     private final AppDataManager mAppDataManager = new AppDataManager();
     private final List<AppData> mOriginalAppDataList = new ArrayList<>(); // 原始数据备份
-    private final List<AppData> mCurrentAppDataList = new ArrayList<>();  // 当前显示数据
     private final Set<String> mAvailableImePackages = new LinkedHashSet<>();
     private boolean mImeSelectionApplying = false;
 
@@ -347,21 +346,23 @@ public class SubPickerActivity extends AppCompatActivity
 
         // 3. 移动多选模式已选应用到顶部
         if (mKey != null) {
-            Set<String> selectedApps = getPersistedSelectedPackages();
+            Set<String> selectedApps = PrefsBridge.getStringSet(mKey);
 
-            List<AppData> selectedAppList = new ArrayList<>();
-            iterator = data.iterator();
-
-            while (iterator.hasNext()) {
-                AppData appData = iterator.next();
-                if (selectedApps.contains(appData.packageName)) {
-                    appData.isSelected = true;
-                    selectedAppList.add(appData);
-                    iterator.remove();
+            if (!selectedApps.isEmpty()) {
+                // Stable partition without shifting the tail for every selected row.
+                List<AppData> selected = new ArrayList<>();
+                int remaining = 0;
+                for (AppData app : data) {
+                    if (selectedApps.contains(app.packageName)) {
+                        app.isSelected = true;
+                        selected.add(app);
+                    } else {
+                        data.set(remaining++, app);
+                    }
                 }
+                data.subList(remaining, data.size()).clear();
+                data.addAll(0, selected);
             }
-
-            data.addAll(0, selectedAppList);
         }
 
         // 4. 手势应用选择保留 launcher 列表样式，但当前已选项需要置顶
@@ -431,8 +432,6 @@ public class SubPickerActivity extends AppCompatActivity
 
         // 更新当前显示数据
         updateCurrentAppData(filteredList);
-
-        AndroidLog.d(TAG, "filterAppList: filtered " + filteredList.size() + " items for: " + searchTerm);
     }
 
     @Override
@@ -587,11 +586,7 @@ public class SubPickerActivity extends AppCompatActivity
     }
 
     private void updateCurrentAppData(List<AppData> appDataList) {
-        mCurrentAppDataList.clear();
-        if (appDataList != null) {
-            mCurrentAppDataList.addAll(appDataList);
-        }
-        mAppListAdapter.setData(mCurrentAppDataList);
+        mAppListAdapter.setData(appDataList);
         refreshDeferredSelections();
         updateSearchHint();
     }
@@ -603,7 +598,7 @@ public class SubPickerActivity extends AppCompatActivity
     }
 
     private void updateSearchHint() {
-        mSearchInputView.setHint(String.format(getString(R.string.search_apps_hint), mAppListAdapter.getData().size()));
+        mSearchInputView.setHint(String.format(getString(R.string.search_apps_hint), mAppListAdapter.getItemCount()));
     }
 
     private boolean isImePickerMode() {
