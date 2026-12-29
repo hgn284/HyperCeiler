@@ -103,8 +103,9 @@ public class HomeLayoutSettings extends DashboardFragment {
                 mPhone.setVisible(false);
             } else {
                 mPhone.setVisible(widthEnabled && paddingEnabled && !Os4FeatureStatus.isHidden(mPhone.getKey()));
-                mPadH.setVisible(false);
-                mPadV.setVisible(false);
+                // 保留不可调的平板说明行，切换手机的上级选项时也不把它们移除。
+                mPadH.setVisible(Os4FeatureStatus.isUnavailable(mPadH.getKey()));
+                mPadV.setVisible(Os4FeatureStatus.isUnavailable(mPadV.getKey()));
             }
         };
 

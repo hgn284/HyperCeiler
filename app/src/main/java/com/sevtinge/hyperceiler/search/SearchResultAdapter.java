@@ -212,7 +212,13 @@ public class SearchResultAdapter extends CardGroupAdapter<SearchResultAdapter.Mo
                 mIcon.setVisibility(View.INVISIBLE);
             }
 
-            itemView.setOnClickListener(listener);
+            // 复用列表行时同步恢复正常项的颜色、点击和焦点状态。
+            boolean available = !Os4FeatureStatus.isUnavailable(ad.key);
+            itemView.setEnabled(available);
+            mName.setEnabled(available);
+            itemView.setAlpha(available ? 1f : 0.5f);
+            itemView.setOnClickListener(available ? listener : null);
+            itemView.setClickable(available && listener != null);
         }
 
         private Drawable loadCustomIcon(String groupName) {

@@ -23,9 +23,9 @@ for case in cases:
     previous = text[:case.start()].splitlines()[-1].strip()
     assert re.match(r'//.*[\u3400-\u9fff]', previous), '缺少紧邻的中文注释 ' + key
     result = re.search(r'(?m)^[ \t]*return\s+(\w+)\s*;', text[case.end():])
-    assert result and result[1] in ('HIDDEN', 'PARTIAL'), '分组不明确 ' + key
+    assert result and result[1] in ('HIDDEN', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC'), '分组不明确 ' + key
     groups[key] = result[1]
-assert set(groups.values()) == {'HIDDEN', 'PARTIAL'}
+assert set(groups.values()) == {'HIDDEN', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC'}
 xml_keys = {e.get('{http://schemas.android.com/apk/res/android}key')
             for module in ('app', 'library/core', 'library/common', 'library/libhook')
             for f in (root/module/'src/main/res/xml').glob('*.xml') for e in ElementTree.parse(f).iter()}
@@ -40,7 +40,14 @@ assert 'Os4FeatureStatus.isHidden(' in adapter and 'Os4FeatureStatus.label(ad.ke
 recommend = (root/'library/core/src/main'/package/'prefs/RecommendPreference.java').read_text('utf-8')
 assert 'Os4FeatureStatus.isHidden(' in recommend and 'Os4FeatureStatus.label(' in recommend
 app = (search.parent/'Application.java').read_text('utf-8')
-assert 'Os4FeatureStatus.initialize((int) getHyperOSVersion() == 4)' in app
+assert 'Os4FeatureStatus.initialize((int) getHyperOSVersion() == 4,' in app
+assert 'DeviceTypeUtils::isFoldable' in app and 'DeviceHelper.Miui.isPad()' in app
+assert 'settings_is_support_haptic_new_feature' in app and 'sys.haptic.slide_version' in app
+assert 'isUnavailable(ad.key)' in adapter and 'isUnavailable(key)' in recommend
+assert 'prefs_key_secutity_center_battery_show_more_info' not in groups
+assert 'NATIVE_HAPTIC' == groups['prefs_key_system_settings_novelty_haptic']
+assert sum(v=='TABLET_ONLY' for v in groups.values())==17
+assert sum(v=='FOLD_ONLY' for v in groups.values())==3
 base = (common.parent/'base/BasePreferenceFragment.java').read_text('utf-8')
 assert base.index('Os4FeatureStatus.apply(getPreferenceScreen())') < base.index('super.onViewCreated(')
 reset = (common/'PrefsConfigurator.java').read_text('utf-8')
@@ -57,6 +64,9 @@ public class TextUtils {
 }''',
 'androidx/preference/Preference.java': '''package androidx.preference;
 public class Preference {
+ public boolean enabled=true, selectable=true;
+ public void setEnabled(boolean value){if(enabled!=value){enabled=value;changes++;}}
+ public void setSelectable(boolean value){if(selectable!=value){selectable=value;changes++;}}
  public int changes; public String key; public CharSequence title; public boolean visible=true, single=true;
  public String getKey(){return key;}
  public CharSequence getTitle(){return title;}
@@ -76,29 +86,38 @@ import com.sevtinge.hyperceiler.common.utils.Os4FeatureStatus;
 import static com.sevtinge.hyperceiler.common.utils.Os4FeatureStatus.*;
 class Check {
  static final String MARK="部分功能可用";
- static void check(String key,boolean hidden,boolean partial){
+ static void check(String key,boolean hidden,boolean partial,boolean blocked){
+  assert isUnavailable(key)==blocked:key;
   assert isHidden(key)==hidden && isPartial(key)==partial:key;
   assert label(key,null)==null && label(key,"").length()==0:key;
   var title=label(key,"示例").toString();
   assert title.contains("示例") && title.contains(MARK)==partial:key;
   assert title.equals(label(key,title).toString()):key;
-  if(!partial) assert title.equals("示例"):key;
+  assert title.contains("OS4不适用")==blocked:key;
+  if(!partial&&!blocked) assert title.equals("示例"):key;
   var root=new PreferenceGroup(); var inner=new PreferenceGroup(); root.rows.add(inner);
   var p=new Preference(); p.key=key; p.title="示例"; inner.rows.add(p);
   var old=new Preference(); old.key=key; old.visible=false; old.title="已隐藏"; root.rows.add(old);
   var empty=new Preference(); empty.key=key; inner.rows.add(empty);
   apply(root); int changes=p.changes; apply(root);
-  assert changes==p.changes && empty.single && empty.changes==(hidden?1:0):key;
-  assert !old.visible && p.visible==!hidden && empty.visible==!hidden : key;
-  assert empty.title==null && title.contentEquals(p.title) && p.single==!partial:key;
+  assert changes==p.changes && empty.single && empty.changes==(blocked?2:hidden?1:0):key;
+  assert old.visible==blocked && p.visible==!hidden && empty.visible==!hidden : key;
+  assert empty.title==null && title.contentEquals(p.title) && p.single==!(partial||blocked):key;
+  assert p.enabled==!blocked && p.selectable==!blocked && old.enabled==!blocked:key;
   assert root.rows.size()==2 && inner.rows.size()==2:key;
  }
  public static void main(String[] args){
-  boolean on=Boolean.parseBoolean(args[0]); Os4FeatureStatus.initialize(on);
-  apply(null); check(null,false,false); check("",false,false); check("prefs_key_unknown_test",false,false);
-  for(int i=1;i<args.length;i++){
-   var entry=args[i].split("=",2);
-   check(entry[0],on&&entry[1].equals("HIDDEN"),on&&entry[1].equals("PARTIAL"));
+  // 同一键覆盖旧系统、直板机、平板、折叠屏，以及原生触感可用与不可用的组合。
+  for(int flags=0;flags<16;flags++){
+   boolean on=(flags&1)!=0, tablet=(flags&2)!=0, fold=(flags&4)!=0, haptic=(flags&8)!=0;
+   Os4FeatureStatus.initialize(on,()->tablet,()->fold,()->haptic);
+   apply(null);check(null,false,false,false);check("",false,false,false);check("prefs_key_unknown_test",false,false,false);
+   for(String arg:args){
+    var entry=arg.split("=",2);
+    String state=entry[1];
+    check(entry[0],on&&(state.equals("HIDDEN")||(state.equals("NATIVE_HAPTIC")&&haptic)),
+      on&&state.equals("PARTIAL"),on&&((state.equals("TABLET_ONLY")&&!tablet)||(state.equals("FOLD_ONLY")&&!fold)));
+   }
   }
  }
 }'''}
@@ -108,6 +127,5 @@ with tempfile.TemporaryDirectory() as tmp:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(body, encoding='utf-8')
     subprocess.run(['javac','--release','17','-encoding','UTF-8','-d',tmp,source.resolve(),*files],cwd=tmp,check=True)
-    for enabled in ('false','true'):
-        subprocess.run(['java','-ea','-cp',tmp,'Check',enabled,*(k+'='+v for k,v in groups.items())],cwd=tmp,check=True)
-print('通过，隐藏',list(groups.values()).count('HIDDEN'),'项，部分功能可用',list(groups.values()).count('PARTIAL'),'项。')
+    subprocess.run(['java','-ea','-cp',tmp,'Check',*(k+'='+v for k,v in groups.items())],cwd=tmp,check=True)
+print('通过十六组系统及硬件条件，核对设置、搜索、推荐和重建。规则数',len(groups))

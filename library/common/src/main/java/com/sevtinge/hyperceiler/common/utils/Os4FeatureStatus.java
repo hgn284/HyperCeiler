@@ -6,9 +6,11 @@ import android.text.TextUtils;
 import androidx.preference.Preference;
 import androidx.preference.PreferenceGroup;
 
+import java.util.function.BooleanSupplier;
+
 /**
  * 澎湃系统 4 的实测显示规则。仅影响入口，不清空配置，也不改动功能执行逻辑。
- * 未测、受阻、本机不适用的项目沿用原规则。修复后须在原场景复测通过再移出清单。
+ * 硬件不适用时仅展示，系统已提供相同功能时隐藏入口。未测和受阻沿用原规则。修复后须在原场景复测通过再移出清单。
  * 部分验证可能只覆盖设置操作，具体范围见每个设置键上方的说明。
  */
 public final class Os4FeatureStatus {
@@ -16,17 +18,41 @@ public final class Os4FeatureStatus {
     private static final int HIDDEN = 1;
     private static final int PARTIAL = 2;
     private static final String SUFFIX = "（部分功能可用）";
+    private static final int TABLET_ONLY = 3;
+    private static final int FOLD_ONLY = 4;
+    private static final int NATIVE_HAPTIC = 5;
+    private static final String UNAVAILABLE = "（OS4不适用）";
     private static volatile boolean enabled;
+    private static BooleanSupplier tablet;
+    private static BooleanSupplier foldable;
+    private static BooleanSupplier nativeHaptic;
 
     private Os4FeatureStatus() {}
 
     /** 在应用启动时确定系统版本，列表绑定和搜索时无需重复读取系统属性。 */
-    public static void initialize(boolean os4) {
+    public static void initialize(boolean os4, BooleanSupplier isTablet,
+                                  BooleanSupplier isFoldable, BooleanSupplier hasHaptic) {
+        tablet = isTablet;
+        foldable = isFoldable;
+        nativeHaptic = hasHaptic;
         enabled = os4;
     }
 
+    private static boolean hidden(int state) {
+        return state == HIDDEN || (state == NATIVE_HAPTIC && nativeHaptic.getAsBoolean());
+    }
+
+    private static boolean unavailable(int state) {
+        return (state == TABLET_ONLY && !tablet.getAsBoolean())
+            || (state == FOLD_ONLY && !foldable.getAsBoolean());
+    }
+
+    public static boolean isUnavailable(String key) {
+        return enabled && unavailable(status(key));
+    }
+
     public static boolean isHidden(String key) {
-        return enabled && status(key) == HIDDEN;
+        return enabled && hidden(status(key));
     }
 
     public static boolean isPartial(String key) {
@@ -35,12 +61,15 @@ public final class Os4FeatureStatus {
 
     /** 保留原有标题样式以及系统框架标记，重复绑定时只显示一次。 */
     public static CharSequence label(String key, CharSequence title) {
-        return isPartial(key) ? appendLabel(title) : title;
+        if (!enabled) return title;
+        int state = status(key);
+        if (unavailable(state)) return appendLabel(title, UNAVAILABLE);
+        return state == PARTIAL ? appendLabel(title, SUFFIX) : title;
     }
 
-    private static CharSequence appendLabel(CharSequence title) {
-        if (TextUtils.isEmpty(title) || title.toString().contains(SUFFIX)) return title;
-        return TextUtils.concat(title, SUFFIX);
+    private static CharSequence appendLabel(CharSequence title, String suffix) {
+        if (TextUtils.isEmpty(title) || title.toString().contains(suffix)) return title;
+        return TextUtils.concat(title, suffix);
     }
 
     public static void apply(PreferenceGroup screen) {
@@ -51,14 +80,21 @@ public final class Os4FeatureStatus {
         for (int i = 0, count = group.getPreferenceCount(); i < count; i++) {
             Preference item = group.getPreference(i);
             int state = status(item.getKey());
-            if (state == HIDDEN) {
+            if (hidden(state)) {
                 if (item.isVisible()) item.setVisible(false);
                 continue;
             }
-            if (state == PARTIAL) {
+            boolean blocked = unavailable(state);
+            if (blocked) {
+                // 依赖项可能暂时让 isEnabled 返回假，仍须单独禁用，防止上级开关变化后恢复可调。
+                item.setEnabled(false);
+                item.setSelectable(false);
+                if (!item.isVisible()) item.setVisible(true);
+            }
+            if (state == PARTIAL || blocked) {
                 // 无标题滑杆由同组的开关标注，避免插入空标题或改变滑杆布局。
                 CharSequence title = item.getTitle();
-                CharSequence marked = appendLabel(title);
+                CharSequence marked = appendLabel(title, blocked ? UNAVAILABLE : SUFFIX);
                 if (marked != title) {
                     item.setSingleLineTitle(false);
                     item.setTitle(marked);
@@ -71,6 +107,54 @@ public final class Os4FeatureStatus {
     private static int status(String key) {
         if (key == null) return NORMAL;
         switch (key) {
+            // 折叠屏网格需要折叠屏桌面，直板机没有折叠布局。
+            case "prefs_key_home_layout_fold_grid_enable":
+            // 折叠屏长边格数只作用于折叠布局，不能用直板机长边代替。
+            case "prefs_key_home_layout_fold_major":
+            // 折叠屏短边格数只作用于折叠布局，不能用直板机短边代替。
+            case "prefs_key_home_layout_fold_minor":
+                return FOLD_ONLY;
+
+            // 平板网格需要平板桌面，手机使用独立的网格配置。
+            case "prefs_key_home_layout_pad_grid_enable":
+            // 长边格数只被平板布局读取，手机端保留原配置。
+            case "prefs_key_home_layout_pad_major":
+            // 短边格数只被平板布局读取，手机端保留原配置。
+            case "prefs_key_home_layout_pad_minor":
+            // 横屏内边距仅在平板文件夹布局中读取，手机横屏不使用该值。
+            case "prefs_key_home_folder_horizontal_padding_pad_h":
+            // 竖屏内边距仅在平板文件夹布局中读取，手机竖屏不使用该值。
+            case "prefs_key_home_folder_horizontal_padding_pad_v":
+            // 驱动版本由平板触控笔驱动使用，手机没有对应的平板输入路径。
+            case "prefs_key_mipad_input_bluetooth_version":
+            // 解除蓝牙限制仅针对平板触控笔，普通手机蓝牙不适用。
+            case "prefs_key_mipad_input_disable_bluetooth_new":
+            // 忽略手势仅针对平板触控笔按键，手机没有对应按键处理路径。
+            case "prefs_key_mipad_input_ingore_gesture":
+            // 切换手指数依赖平板多指手势，手机使用不同的手势处理。
+            case "prefs_key_mipad_input_need_finger_num":
+            // 恢复退出键针对平板键盘映射，普通手机不使用该映射。
+            case "prefs_key_mipad_input_restore_esc":
+            // 日期格式只应用于平板独立日期时钟，手机时钟格式另设。
+            case "prefs_key_system_ui_statusbar_clock_editor_p":
+            // 手机状态栏没有平板独立日期时钟，隐藏选项仅针对平板。
+            case "prefs_key_system_ui_statusbar_clock_pad_hide":
+            // 加粗作用于平板独立日期时钟，手机没有该视图。
+            case "prefs_key_system_ui_statusbar_clock_pad_bold":
+            // 字号作用于平板独立日期时钟，手机没有该视图。
+            case "prefs_key_system_ui_statusbar_clock_size_4":
+            // 左边距作用于平板独立日期时钟，手机没有该视图。
+            case "prefs_key_system_ui_statusbar_clock_left_margin_4":
+            // 右边距作用于平板独立日期时钟，手机没有该视图。
+            case "prefs_key_system_ui_statusbar_clock_right_margin_4":
+            // 纵向偏移作用于平板独立日期时钟，手机没有该视图。
+            case "prefs_key_system_ui_statusbar_clock_vertical_offset_4":
+                return TABLET_ONLY;
+
+            // 系统设置已原生提供清脆和坚实两种触感时，无需重复解锁。旧触感页面仍保留入口。
+            case "prefs_key_system_settings_novelty_haptic":
+                return NATIVE_HAPTIC;
+
             // 已确认适配失败，隐藏对应入口。
             // 调低返回手势区域后，两侧中上方仍触发返回，触控边界未随高度变化。
             case "prefs_key_home_navigation_back_area_height":
@@ -303,7 +387,7 @@ public final class Os4FeatureStatus {
             case "prefs_key_settings_app_language":
             // 已验证切换开关后导航栏样式随配置变化，恢复后贴边显示三个标签。未确认主页实际底栏效果，原因是测试在独立页面中加载了导航组件。
             case "prefs_key_settings_float_nav":
-            // 已验证进程选择框标题、说明、列表与按钮均可见。框架报告手机管家重载失败，未提供具体错误。未确认手动批量重载效果，原因是当前系统会阻止直接替换进程中的模块资源，需重新启动目标进程。
+            // 已验证选择框及进程列表可见，正常重启后手机管家和系统界面均加载新版。未确认手动批量重载，原因是此前覆盖安装时两进程热重载均失败，正常重启不能证明热重载有效。
             case "prefs_key_settings_hot_reload":
             // 已验证点击后仅发出一次打开作用域选择页的请求。未确认选项显示和保存结果，原因是请求在启动选择页前取消，未改动作用域。
             case "prefs_key_settings_scope":
@@ -347,8 +431,6 @@ public final class Os4FeatureStatus {
             case "prefs_key_screenshot_unlock_privacy_marking":
             // 已验证自然放电时排行五行都有毫安时和百分比，屏幕行保留三段信息。未确认处理器用时，原因是三帧均未检出该字段，无法确认原始用时是否可用。
             case "prefs_key_security_center_unlock_screen_time":
-            // 已验证放电时温度、电池技术、状态和循环次数。电压首次吻合，随后与系统值不符，实时电流停在初值。未确认新版刷新效果，原因是手机管家重载失败，框架仍报告加载第5032版。
-            case "prefs_key_secutity_center_battery_show_more_info":
             // 已验证手机管家旧管理页由八行增至十二行，新增应用可选且默认未勾选。未确认系统实际显示气泡，原因是新版系统入口不同，未触发气泡通知。
             case "prefs_key_security_center_remove_conversation_bubble_settings_restriction":
             // 已验证在普通模式下，背景自定义开关能同时控制三项设置。未确认侧边栏实际背景，原因是仅操作了模块页面，配置未传给手机管家。
@@ -461,15 +543,15 @@ public final class Os4FeatureStatus {
             case "prefs_key_system_ui_lock_screen_linkage_anim_off":
             // 已验证动画开关开启后，亮屏滑块从300改至414毫秒，重建后独立保留并还原。未确认实际亮屏速度，原因是没有切换屏幕状态。
             case "prefs_key_system_ui_lock_screen_linkage_anim_on":
-            // 已验证旧版在接电并模拟97%电量时能显示充电详情，满电时保留系统提示。未确认真实充放电过程中的显示，原因是未实际放电到相同电量再充电。
+            // 已验证真实充电时锁屏详情连续显示八十五帧，七十五帧全部电气字段与近期样本吻合。未确认关闭后的显示和十帧偏差，原因是沿用原有开关且页面与系统采样时点不同。
             case "prefs_key_system_ui_lock_screen_show_charging_cv":
-            // 已验证启用两个上级开关后，无标题滑块的存储值可从6调到9，重建后保留并还原。未确认实际刷新间隔，原因是未改动真实充电显示配置。
+            // 已验证真实充电时默认三秒间隔，三次变化间隔均在三秒左右。未确认其他间隔，原因是本轮只观察默认配置。
             case "prefs_key_system_ui_lock_screen_show_spacing":
-            // 已验证启用显示充电信息后可以开关刷新间隔，并控制下方滑块。未确认实机充电信息的刷新频率，原因是测试仅使用隔离设置页。
+            // 已验证开启定时后锁屏四次读数变化，三次间隔符合默认三秒。未确认关闭定时后的行为，原因是保留原有开关。
             case "prefs_key_system_ui_lock_screen_show_spacing_value":
-            // 已验证旧版模拟97%电量时，锁屏两次显示38.6摄氏度，均与同期系统温度一致。未确认关闭后温度是否消失，原因是未单独测试关闭选项。
+            // 已验证接电时锁屏温度八十五帧均与近期系统采样吻合。未确认关闭温度后是否隐藏，原因是保留原有开关。
             case "prefs_key_system_ui_show_battery_temperature":
-            // 已验证旧版锁屏显示的166毫安与同步采样相符，并显示4.4伏和0.73瓦。未确认切换到安培后的显示与换算，原因是只实测了毫安模式。
+            // 已验证锁屏毫安模式下七十五帧电流和功率与近期同组样本吻合。另十帧未完全吻合，未确认安培显示，原因是页面定时刷新且未切换单位。
             case "prefs_key_system_ui_show_charging_c_more":
             // 已验证独立窗口四个方向的读数与屏幕实际角度一致，显示与隐藏建议每次只读取一次。未确认导航栏按钮是否出现及点击能否旋转，原因是只旋转了自建窗口，未改变全局方向锁定或触发实体转动。
             case "prefs_key_system_framework_other_rotation_button_int":

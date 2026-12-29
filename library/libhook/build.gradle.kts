@@ -82,7 +82,8 @@ dependencies {
     api(libs.superlyricapi)
     api(libs.lunarcalendar)
 
-    api(projects.library.processor)
+    // HookBase 仅保留到源码阶段。编译时生成的 DataBase 随模块打包。
+    compileOnlyApi(projects.library.processor)
     api(projects.library.common)
     annotationProcessor(projects.library.processor)
 }

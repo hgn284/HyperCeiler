@@ -122,7 +122,10 @@ public class RecommendPreference extends Preference
         RelativeLayout parent = (RelativeLayout) LayoutInflater.from(mContext).inflate(R.layout.preference_recommend_item, null);
         TextView textView = parent.findViewById(R.id.recommend_item);
         textView.setText(Os4FeatureStatus.label(key, title));
-        textView.setOnClickListener(view -> {
+        boolean available = !Os4FeatureStatus.isUnavailable(key);
+        textView.setEnabled(available);
+        if (!available) textView.setAlpha(0.5f);
+        if (available) textView.setOnClickListener(view -> {
             String fname = fclazz.getName();
             if (intent == null) {
                 startWithFragment(fname, args, titleResId);

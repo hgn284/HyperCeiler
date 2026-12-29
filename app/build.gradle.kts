@@ -91,7 +91,11 @@ android {
     }
 
     androidResources {
-        additionalParameters += listOf("--allow-reserved-package-id", "--package-id", "0x36")
+        // 最低系统版本为 Android 15，可使用稀疏索引与紧凑条目。保留动态查找所需的名称和资源编号。
+        additionalParameters += listOf(
+            "--allow-reserved-package-id", "--package-id", "0x36",
+            "--enable-sparse-encoding", "--enable-compact-entries"
+        )
     }
 
     packaging {

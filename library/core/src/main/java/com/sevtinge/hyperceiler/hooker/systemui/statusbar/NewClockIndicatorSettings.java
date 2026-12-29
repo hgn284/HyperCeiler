@@ -23,6 +23,7 @@ import static com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.Miui.isPad
 import androidx.preference.PreferenceCategory;
 import androidx.preference.SwitchPreference;
 
+import com.sevtinge.hyperceiler.common.utils.Os4FeatureStatus;
 import com.sevtinge.hyperceiler.core.R;
 import com.sevtinge.hyperceiler.dashboard.DashboardFragment;
 
@@ -37,7 +38,8 @@ public class NewClockIndicatorSettings extends DashboardFragment {
     public void initPrefs() {
         PreferenceCategory padClock = findPreference("prefs_key_system_ui_statusbar_clock_pad_show");
         if (!isPad()) {
-            padClock.setVisible(false);
+            // 在手机上保留只读分组，便于查看不适用的日期时钟选项。
+            padClock.setVisible(Os4FeatureStatus.isUnavailable("prefs_key_system_ui_statusbar_clock_pad_hide"));
             return;
         }
 

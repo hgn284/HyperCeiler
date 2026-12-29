@@ -34,6 +34,9 @@ import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
 import com.sevtinge.hyperceiler.home.banner.HomePageBannerManager;
 import com.sevtinge.hyperceiler.home.safemode.AppCrashStore;
 import com.sevtinge.hyperceiler.home.task.AppInitializer;
+import com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper;
+import com.sevtinge.hyperceiler.libhook.utils.api.DeviceTypeUtils;
+import com.sevtinge.hyperceiler.libhook.utils.api.PropUtils;
 import com.sevtinge.hyperceiler.log.LogManager;
 import com.sevtinge.hyperceiler.provision.fragment.PermissionSettingsFragment;
 import com.sevtinge.hyperceiler.utils.DeviceInfoBuilder;
@@ -52,6 +55,28 @@ public class Application extends fan.app.Application
         java.util.concurrent.Executors.newSingleThreadExecutor();
 
     private static final String TAG = "Application";
+
+    // 按需读取，不在应用冷启动时为尚未访问的设置加载系统特性。
+    private static final class Hardware {
+        static final boolean TABLET = DeviceHelper.Miui.isPad();
+    }
+
+    private static final class Haptics {
+        static final boolean NATIVE = hasNewPage();
+
+        // 与系统设置的新版触感判断一致。系统接口缺失时保留原入口。
+        private static boolean hasNewPage() {
+            if ("2.0".equals(PropUtils.getProp("sys.haptic.slide_version", "1.0"))) return true;
+            try {
+                return Boolean.TRUE.equals(Class.forName("miui.os.HyperOSCustFeatureResolve")
+                    .getMethod("getBoolean", String.class, boolean.class)
+                    .invoke(null, "settings_is_support_haptic_new_feature", false));
+            } catch (ReflectiveOperationException | LinkageError | RuntimeException ignored) {
+                return false;
+            }
+        }
+    }
+
     public static volatile boolean isModuleActivated = false;
 
     @Override
@@ -68,7 +93,8 @@ public class Application extends fan.app.Application
     public void onCreate() {
         super.onCreate();
         if (com.sevtinge.hyperceiler.libhook.provider.HomeDockGlassProvider.isProcess(this)) return;
-        Os4FeatureStatus.initialize((int) getHyperOSVersion() == 4);
+        Os4FeatureStatus.initialize((int) getHyperOSVersion() == 4,
+            () -> Hardware.TABLET, DeviceTypeUtils::isFoldable, () -> Haptics.NATIVE);
         // 应用启动阶段，预热非 UI 任务（如 Shell、语言包、权限检查）
         AppInitializer.initOnAppCreate(this);
         syncHookAvailabilityIfUnlocked();
