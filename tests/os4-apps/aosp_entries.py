@@ -171,6 +171,13 @@ fun main(args:Array<String>) {
         val fixture="test.fixture"
         val name="ApplicationsDetailsActivity"
         val source=Intent().putExtra("package_name",fixture)
+        // 系统回调参数不完整时保留原菜单。
+        val invoke=callbacks.getValue("com.miui.appmanager."+name)
+        val untouched=Menu()
+        invoke(Param(Any(),arrayOf(untouched)))
+        invoke(Param(Activity(source),emptyArray()))
+        invoke(Param(Activity(source),arrayOf(Any())))
+        check(untouched.items.isEmpty())
         val items=run(name,source).items
         if(mode=="missing") {
             val item = items.single()
