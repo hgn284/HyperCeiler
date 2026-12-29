@@ -14,7 +14,11 @@ REMOVED = {
     "home_layout": ["layout_searchbar_title", "layout_searchbar_width_enable",
                     "layout_searchbar_width", "layout_searchbar_margin_bottom_enable",
                     "layout_searchbar_margin_bottom"],
-    "home_dock": ["dock_bg_all_app", "dock_bg_custom"],
+    "home_dock": ["dock_bg_custom"],
+}
+# 只读说明要能进入索引，查询结果再根据当前能力过滤。
+READ_ONLY = {
+    "home_dock": ["dock_bg_all_app", "dock_hide_dock", "dock_slide_up_only_show_dock"],
     "home_drawer": ["drawer_blur"],
     "home_recent": ["recent_unlock_pin"],
 }
@@ -37,7 +41,7 @@ with tempfile.TemporaryDirectory() as temp:
     for index, xml in enumerate(OS4_ONLY, 1):
         xml_ids.append(f"public static final int {xml} = {index};")
         root = ElementTree.parse(CORE / "res/xml" / (xml + ".xml"))
-        for group in (REMOVED, OS4_ONLY, COMMON):
+        for group in (REMOVED, OS4_ONLY, COMMON, READ_ONLY):
             for suffix in group.get(xml, []):
                 key = suffix if suffix.startswith("home_") else "prefs_key_home_" + suffix
                 matches = [node for node in root.iter() if node.get(KEY) == key]
@@ -45,6 +49,9 @@ with tempfile.TemporaryDirectory() as temp:
                 hidden = matches[0].get(VISIBLE) == "false"
                 for os4 in (False, True):
                     expected = (group is REMOVED if os4 else group is OS4_ONLY) or hidden
+                    if group is READ_ONLY and os4:
+                        expected = False
+                        tests.append(f'if (HomeOS4EntryVisibility.readOnlyPage("{key}") != R.xml.{xml}) throw new AssertionError("{key}");')
                     tests.append(f'check(R.xml.{xml}, "{key}", {str(hidden).lower()}, '
                                  f'{str(os4).lower()}, {str(expected).lower()});')
     res = scratch / "R.java"

@@ -6,6 +6,18 @@ import com.sevtinge.hyperceiler.core.R;
 public final class HomeOS4EntryVisibility {
     private HomeOS4EntryVisibility() {}
 
+    /** 这五项原来在四代桌面移除。已确认不适用时，页面会恢复只读说明，搜索也要能找到。 */
+    public static int readOnlyPage(String key) {
+        if (key == null) return 0;
+        return switch (key) {
+            case "prefs_key_home_dock_bg_all_app", "prefs_key_home_dock_hide_dock",
+                "prefs_key_home_dock_slide_up_only_show_dock" -> R.xml.home_dock;
+            case "prefs_key_home_drawer_blur" -> R.xml.home_drawer;
+            case "prefs_key_home_recent_unlock_pin" -> R.xml.home_recent;
+            default -> 0;
+        };
+    }
+
     public static boolean isHidden(int xml, String key, boolean xmlHidden, boolean os4) {
         if (key == null) return xmlHidden;
         if (!os4) {
@@ -21,6 +33,8 @@ public final class HomeOS4EntryVisibility {
                 || "home_recent_haptic_effects".equals(key))) return true;
             return xmlHidden;
         }
+        // 索引只保留来源正确的条目，搜索时再按当前组件决定是否展示只读说明。
+        if (xml != 0 && readOnlyPage(key) == xml) return false;
         if (xml == R.xml.home_title_new) {
             if ("prefs_key_home_title_icon_size_enable".equals(key)
                 || "prefs_key_home_title_icon_size".equals(key)) return true;
@@ -49,13 +63,9 @@ public final class HomeOS4EntryVisibility {
                 || "prefs_key_home_layout_recents_hide_clear".equals(key)
                 || "prefs_key_home_layout_recents_no_clear".equals(key)) return true;
         } else if (xml == R.xml.home_dock) {
-            if ("prefs_key_home_dock_bg_all_app".equals(key)
-                || "prefs_key_home_dock_bg_custom".equals(key)) return true;
-        } else if (xml == R.xml.home_drawer) {
-            if ("prefs_key_home_drawer_blur".equals(key)) return true;
+            if ("prefs_key_home_dock_bg_custom".equals(key)) return true;
         } else if (xml == R.xml.home_recent) {
-            if ("prefs_key_home_recent_unlock_pin".equals(key)
-                || "prefs_key_home_recent_hide_clean_up".equals(key)
+            if ("prefs_key_home_recent_hide_clean_up".equals(key)
                 || "prefs_key_always_show_clean_up".equals(key)) return true;
             if ("prefs_key_home_recent_clear_action_os4".equals(key)) return false;
         }

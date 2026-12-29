@@ -275,7 +275,10 @@ public class SearchHelper {
         String prefix = prefixQuery(trimmed);
         List<ModEntity> results = prefix == null ? dao.searchTitle(trimmed) : dao.search(prefix);
         // 在搜索线程解析设备能力。列表仍会检查旧索引及从其他入口传入的结果。
-        results.removeIf(item -> Os4FeatureStatus.isHidden(item.key));
+        // 旧版系统仍按原有索引显示。四代的这五项只有在页面恢复只读说明时才可检索。
+        results.removeIf(item -> Os4FeatureStatus.isHidden(item.key)
+            || (HomeOS4EntryVisibility.readOnlyPage(item.key) != 0
+                && Os4FeatureStatus.hideReadOnlyEntry(item.key)));
         return results;
     }
 

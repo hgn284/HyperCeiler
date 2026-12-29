@@ -81,6 +81,11 @@ public final class Os4FeatureStatus {
         return enabled && unavailable(status(key));
     }
 
+    /** 仅供四代已移除、按设备能力恢复为只读说明的入口使用，旧系统沿用原有搜索结果。 */
+    public static boolean hideReadOnlyEntry(String key) {
+        return enabled && !unavailable(status(key));
+    }
+
     /** 动态能力只影响当前显示。系统组件更新后，原本隐藏的条目仍可从本地索引找回。 */
     public static boolean isExcludedFromIndex(String key) {
         return enabled && status(key) == HIDDEN;
@@ -330,23 +335,23 @@ public final class Os4FeatureStatus {
             case "prefs_key_sound_recorder_disable_ai_watermark":
                 return LEGACY_RECORDER;
 
-            // 固定投屏事件在原厂空白接收器中可被阻止并还原。未连接投屏设备，挂机后的真实省电状态待验。
+            // 已验证固定投屏事件在空白接收器中可被阻止并还原。挂机后的真实省电状态待验，原因是没有连接投屏设备。
             case "prefs_key_security_center_power_saver":
-            // 独立回调可区分手动页和无关调用。真实应用预览含私人内容，未切换原厂隐私设置，自动开启与实际缩略图待验。
+            // 已验证三种原厂手动入口及内部类在空白对照中保留手动选择。实际自动开启和缩略图待验，原因是未切换含私人内容的预览设置。
             case "prefs_key_security_center_privacy_thumbnail_blur":
-            // 原厂空素材可按内存设置替换机型文字并还原，未读取用户照片，实际保存与分享待验。
+            // 已验证原厂空素材可按设置替换机型文字并还原。实际保存和分享待验，原因是未打开用户照片。
             case "prefs_key_mediaeditor_custom_watermark":
-            // 一个原厂机型判断可由关闭切换至开启，另一判断原本允许。未访问在线服务或更换壁纸，实际生成与应用待验。
+            // 已验证一项原厂机型判断可切换并恢复，另一项本就允许。实际生成与应用待验，原因是未联网或更换壁纸。
             case "prefs_key_theme_manager_unlock_ai_wallpaper":
-            // 原厂文字画笔在空白画布上的黑字可切换为白字并恢复，白色和红色不变。未启用相机，成片水印待验。
+            // 已验证原厂画笔的黑字可变白并还原，白色和红色保持不变。成片水印待验，原因是只绘制了空白画布。
             case "prefs_key_camera_black_leica":
-            // 原厂数值对象支持逐百分比精度，旧格式会合并相邻档位。未录入语音，实际唤醒效果待验。
+            // 已验证从零至百分之一百的全部一百零一档都能保留原值。实际唤醒效果待验，原因是未使用麦克风或录入语音。
             case "prefs_key_voicetrigger_accuracy_percent":
-            // 原厂四参数构造中普通白名单可增加本机，排除项与已有条目不变。未使用照片或联网，生成服务和旧构造待验。
+            // 已验证四参数构造的普通名单能增加本机，排除项与已有条目保持不变。生成服务和旧构造待验，原因是只用了本机空白参数。
             case "prefs_key_mediaeditor_unlock_aigc":
-            // 原厂缩略图任务的循环标志可切换并还原。未替换当前壁纸，播放控制器及实际循环待验。
+            // 已验证原厂缩略图任务的循环标志可切换并还原。播放控制器和实际循环待验，原因是没有替换当前壁纸。
             case "prefs_key_theme_manager_force_video_wallpaper_loop":
-            // 普通水印视图在空白画布上可隐藏并恢复。另一视图会读取账号标识，未验证其绘制及实际导出效果。
+            // 已验证普通水印视图在空白画布上可隐藏并恢复。另一视图及实际导出待验，原因是该视图会读取账号标识。
             case "prefs_key_notes_disable_ai_watermark":
             // 已验证原厂空白控件在模块回调下不再填入勿扰文字和朗读描述，关闭后恢复。已有文字清除、锁屏动画与翻转屏待验，原因是仅在隔离环境执行了绑定回调。
             case "prefs_key_system_ui_lock_screen_not_disturb_mode":
