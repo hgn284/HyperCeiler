@@ -63,7 +63,10 @@ public final class Os4FeatureStatus {
     public static CharSequence label(String key, CharSequence title) {
         if (!enabled) return title;
         int state = status(key);
-        if (unavailable(state)) return appendLabel(title, UNAVAILABLE);
+        // 平板设置是查看只读详情的导航入口。搜索和推荐也标明适用范围，仍允许进入。
+        if (unavailable(state) || ("prefs_key_system_framework_mipad".equals(key) && !tablet.getAsBoolean())) {
+            return appendLabel(title, UNAVAILABLE);
+        }
         return state == PARTIAL ? appendLabel(title, SUFFIX) : title;
     }
 
@@ -190,6 +193,10 @@ public final class Os4FeatureStatus {
                 return HIDDEN;
 
             // 仅以下范围通过验证，保留原来的可见性和可用条件。
+            // 已验证手机管家独立样本中推荐行消失并恢复，普通与快捷分组保留。未确认实际侧栏显示，原因是测试未加载用户的推荐列表。
+            case "prefs_key_disable_security_center_sidebar_show_suggest":
+            // 已验证高级阳光模式的三档选择、普通档回退和自定义滑杆联动。未确认磁贴实际提亮及恢复，原因是仅在独立页面切换样本，未调节屏幕亮度。
+            case "prefs_key_system_control_center_sunshine_new_mode_high":
             // 已验证同名浏览器可分别选择，空列表回退为跟随系统。未确认复制后能否打开所选浏览器，原因是只用自建应用检查了链接匹配。
             case "prefs_key_aicr_browser":
             // 已验证开关联动，关闭后再开启或重建页面均保留所选浏览器。未确认复制直达能否按选择跳转，原因是测试使用了隔离列表，未触发实际跳转。

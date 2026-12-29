@@ -42,6 +42,6 @@ public class SystemFrameworkFragment extends DashboardFragment {
         String key = "prefs_key_mipad_input_restore_esc";
         boolean readOnly = Os4FeatureStatus.isUnavailable(key);
         mMipad.setVisible(readOnly || isPad());
-        if (readOnly) mMipad.setTitle(Os4FeatureStatus.label(key, mMipad.getTitle()));
+        if (readOnly) mMipad.setTitle(Os4FeatureStatus.label(mMipad.getKey(), mMipad.getTitle()));
     }
 }

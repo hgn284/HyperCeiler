@@ -48,8 +48,6 @@ public class TileSettings extends DashboardFragment implements Preference.OnPref
     DropDownPreference mSunshineModeHigh;
     Handler handler;
 
-    int mMaxBrightness = 0;
-
     @Override
     public int getPreferenceScreenResId() {
         return R.xml.system_ui_control_center_tiles;
@@ -66,8 +64,9 @@ public class TileSettings extends DashboardFragment implements Preference.OnPref
         mSunshineModeHighBrightness = findPreference("prefs_key_system_control_center_sunshine_mode_brightness");
         handler = new Handler(Looper.getMainLooper());
 
+        int maxBrightness = 0;
         try {
-            mMaxBrightness = Integer.parseInt(rootExecCmd("cat /sys/class/backlight/panel0-backlight/max_brightness"));
+            maxBrightness = Integer.parseInt(rootExecCmd("cat /sys/class/backlight/panel0-backlight/max_brightness"));
         } catch (Exception ignore) {}
 
         if (!isMoreHyperOSVersion(3f) || (com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isHyperOSVersion(4f)
@@ -82,11 +81,12 @@ public class TileSettings extends DashboardFragment implements Preference.OnPref
             setFuncHint(mTaplus, 1);
         }
 
-        if (getWhoAmI().equals("root") && mMaxBrightness > 2048) {
+        if ("root".equals(getWhoAmI()) && maxBrightness > 2048) {
             mSunshineModeHigh.setVisible(true);
             mSunshineMode.setVisible(false);
             mSunshineModeHigh.setOnPreferenceChangeListener(this);
-            mSunshineModeHighBrightness.setMaxValue(mMaxBrightness);
+            mSunshineModeHighBrightness.setMaxValue(maxBrightness);
+            setSunshineBrightnessVisible(mSunshineModeHigh.getValue());
         } else {
             mSunshineMode.setVisible(true);
             mSunshineModeHigh.setVisible(false);
@@ -95,7 +95,6 @@ public class TileSettings extends DashboardFragment implements Preference.OnPref
 
         mRoundedRectRadius.setVisible(getSharedPreferences().getBoolean("prefs_key_system_ui_control_center_rounded_rect", false));
         mFiveG.setVisible(TelephonyManager.getDefault().isFiveGCapable());
-        mSunshineModeHighBrightness.setVisible(Integer.parseInt(getSharedPreferences().getString("prefs_key_system_control_center_sunshine_new_mode_high", "0")) == 3);
 
         mRoundedRect.setOnPreferenceChangeListener(this);
 
@@ -106,7 +105,7 @@ public class TileSettings extends DashboardFragment implements Preference.OnPref
         if (preference == mRoundedRect) {
             setCanBeVisibleRoundedRect((Boolean) o);
         } else if (preference == mSunshineModeHigh) {
-            setCanBeVisibleSunshineBrightness(Integer.parseInt((String) o));
+            setSunshineBrightnessVisible(o);
         }
         return true;
     }
@@ -120,8 +119,9 @@ public class TileSettings extends DashboardFragment implements Preference.OnPref
         mRoundedRectRadius.setVisible(mode);
     }
 
-    private void setCanBeVisibleSunshineBrightness(int mode) {
-        mSunshineModeHighBrightness.setVisible(mode == 3);
+    private void setSunshineBrightnessVisible(Object mode) {
+        // 换机后旧的自定义档可能仍在。高级入口不可用时不能单独显示滑杆。
+        mSunshineModeHighBrightness.setVisible(mSunshineModeHigh.isVisible() && "3".equals(mode));
     }
 
 }

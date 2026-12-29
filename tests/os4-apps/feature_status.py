@@ -129,6 +129,9 @@ class Check {
   for(int flags=0;flags<16;flags++){
    boolean on=(flags&1)!=0, tablet=(flags&2)!=0, fold=(flags&4)!=0, haptic=(flags&8)!=0;
    Os4FeatureStatus.initialize(on,()->tablet,()->fold,()->haptic);
+   String nav="prefs_key_system_framework_mipad";
+   assert !isHidden(nav) && !isUnavailable(nav) && !isPartial(nav);
+   assert label(nav,label(nav,"平板设置")).toString().equals(on&&!tablet?"平板设置（OS4不适用）":"平板设置");
    apply(null);check(null,false,false,false);check("",false,false,false);check("prefs_key_unknown_test",false,false,false);
    for(String arg:args){
     var entry=arg.split("=",2);
