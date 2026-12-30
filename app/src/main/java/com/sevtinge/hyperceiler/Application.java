@@ -20,7 +20,7 @@ package com.sevtinge.hyperceiler;
 
 import static android.os.Process.killProcess;
 
-import static com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.getHyperOSVersion;
+import static com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.getHyperOSVersionCode;
 
 import android.content.Context;
 import android.os.Process;
@@ -93,10 +93,15 @@ public class Application extends fan.app.Application
     public void onCreate() {
         super.onCreate();
         if (com.sevtinge.hyperceiler.libhook.provider.HomeDockGlassProvider.isProcess(this)) return;
-        Os4FeatureStatus.initialize((int) getHyperOSVersion() == 4,
+        boolean os4 = Os4FeatureStatus.isOs4Version(getHyperOSVersionCode());
+        Os4FeatureStatus.initialize(os4,
             () -> Hardware.TABLET, DeviceTypeUtils::isFoldable, () -> Haptics.NATIVE, new Os4AppCapabilities(this));
         // 应用启动阶段，预热非 UI 任务（如 Shell、语言包、权限检查）
         AppInitializer.initOnAppCreate(this);
+        if (os4) {
+            PrefsBridge.setUnavailableSwitchRule(Os4FeatureStatus::isUnavailable);
+            frameworkCallbacks.execute(PrefsBridge::turnOffUnavailableSwitches);
+        }
         syncHookAvailabilityIfUnlocked();
         FrameworkStatusManager.init();
 

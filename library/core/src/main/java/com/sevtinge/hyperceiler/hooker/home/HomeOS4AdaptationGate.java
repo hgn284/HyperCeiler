@@ -1,6 +1,6 @@
 package com.sevtinge.hyperceiler.hooker.home;
 
-import static com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isHyperOSVersion;
+import static com.sevtinge.hyperceiler.common.utils.Os4FeatureStatus.isOs4;
 
 import android.content.ComponentName;
 import android.content.Context;
@@ -45,7 +45,9 @@ public final class HomeOS4AdaptationGate {
         "prefs_key_home_recent_vertical_task_view_card_size", "prefs_key_home_recent_text_size",
         "prefs_key_home_recent_text_color", "prefs_key_home_recent_freeform_background_color");
     private static final Set<String> ADAPTED_OTHER_KEYS = Set.of(
-        "prefs_key_home_other_portrait_reverse",
+        "prefs_key_home_other_portrait_reverse", "prefs_key_home_other_high_models",
+        // 平板专属入口由设备状态规则处理，手机上的只读限制不能套在平板上。
+        "prefs_key_home_other_mi_pad_enable_more_setting",
         "prefs_key_home_folder_auto_close", "prefs_key_home_other_home_mode", "prefs_key_home_widget_allow_moved_to_minus_one_screen",
         "prefs_key_home_other_all_hide_app_activity",
         "prefs_key_home_other_shortcut_remove_restrictions", "prefs_key_home_other_allow_share_apk", "prefs_key_home_other_tasks_shortcut_menu", "prefs_key_home_other_freeform_shortcut_menu",
@@ -80,7 +82,7 @@ public final class HomeOS4AdaptationGate {
     }
 
     public static void apply(PreferenceGroup screen, int xml) {
-        if (!isHyperOSVersion(4f)) return;
+        if (!isOs4()) return;
         HomeOS4FrameworkLabel.apply(screen);
         if (xml == R.xml.home_title_new) {
             disableLeaves(screen, ADAPTED_TITLE_KEYS);

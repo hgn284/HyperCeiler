@@ -1,7 +1,5 @@
 package com.sevtinge.hyperceiler.search;
 
-import static com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isHyperOSVersion;
-
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -95,7 +93,7 @@ public class SearchHelper {
         return BuildConfig.VERSION_CODE + "|" + BuildConfig.GIT_HASH + "|"
             + installation + "|"
             + LanguageHelper.getCurrentLocale(context).toLanguageTag() + "|"
-            + isHyperOSVersion(4f);
+            + Os4FeatureStatus.isOs4() + "|" + Os4FeatureStatus.isOs4Tablet();
     }
 
     private static void populateGroupMapsOnly(Context context) {
@@ -204,7 +202,7 @@ public class SearchHelper {
                                      String topLevelGroup, String parentBreadcrumb,
                                      List<ModEntity> entities) {
         if (!REGISTERED.add(xmlResId)) return;
-        boolean os4 = isHyperOSVersion(4f);
+        boolean os4 = Os4FeatureStatus.isOs4();
 
         try (XmlResourceParser xml = res.getXml(xmlResId)) {
             int eventType = xml.getEventType();
@@ -280,7 +278,7 @@ public class SearchHelper {
         results.removeIf(item -> Os4FeatureStatus.isHidden(item.key)
             // 桌面组件可以单独更新。只对四代新页的反向竖屏复查当前活动，避免保留失效链接。
             || (HomeOS4EntryVisibility.isNewPortraitReverse(item.xmlResId, item.key)
-                && (!isHyperOSVersion(4f) || !HomeOS4AdaptationGate.hasPortraitReverseTarget(context)))
+                && (!Os4FeatureStatus.isOs4() || !HomeOS4AdaptationGate.hasPortraitReverseTarget(context)))
             || (HomeOS4EntryVisibility.readOnlyPage(item.key) != 0
                 && Os4FeatureStatus.hideReadOnlyEntry(item.key)));
         return results;

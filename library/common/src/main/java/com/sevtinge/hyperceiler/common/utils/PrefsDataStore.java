@@ -39,9 +39,11 @@ public class PrefsDataStore extends PreferenceDataStore {
 
     @Override
     public void putBoolean(@NonNull String key, boolean value) {
-        // 平板侧边栏开关在手机上只读。控件初始化时会尝试写入默认值，不能因此创建配置或触发远端同步。
-        if ("prefs_key_security_center_unlock_pad_sidebar".equals(key)
-            && Os4FeatureStatus.isUnavailable(key)) return;
+        // 不适用项只清掉已有的开启值，避免控件初始化时写入缺省值或重复通知。
+        if (Os4FeatureStatus.isUnavailable(key)) {
+            if (PrefsBridge.getBoolean(key, false)) PrefsBridge.putByApp(key, false);
+            return;
+        }
         PrefsBridge.putByApp(key, value);
     }
 
@@ -53,7 +55,7 @@ public class PrefsDataStore extends PreferenceDataStore {
 
     @Override
     public boolean getBoolean(@NonNull String key, boolean defValue) {
-        return PrefsBridge.getBoolean(key, defValue);
+        return !Os4FeatureStatus.isUnavailable(key) && PrefsBridge.getBoolean(key, defValue);
     }
 
     @Override

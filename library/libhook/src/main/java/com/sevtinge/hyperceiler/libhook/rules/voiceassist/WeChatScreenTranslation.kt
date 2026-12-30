@@ -5,7 +5,6 @@ import android.app.Service
 import android.content.Intent
 import com.sevtinge.hyperceiler.libhook.base.BaseHook
 import io.github.lingqiqi5211.ezhooktool.xposed.dsl.interceptHookMethod
-import java.lang.reflect.Modifier
 
 object WeChatScreenTranslation : BaseHook() {
     private const val SERVICE = "com.xiaomi.voiceassist.ScreenTranslationService"
@@ -14,17 +13,12 @@ object WeChatScreenTranslation : BaseHook() {
         val service = findClassIfExists(SERVICE) ?: return
         val bottom = findClassIfExists("$SERVICE\$d") ?: return
         val side = findClassIfExists("$SERVICE\$j") ?: return
-        val language = findClassIfExists("zq1.h") ?: return
-        val field = runCatching {
-            val method = service.getDeclaredMethod("B0")
-            require(method.returnType == Boolean::class.javaPrimitiveType && !Modifier.isStatic(method.modifiers))
-            val menu = service.getDeclaredMethod("n0", service, language)
-            require(menu.returnType == Void.TYPE && Modifier.isStatic(menu.modifiers))
-            service.getDeclaredField("O1").also {
-                require(it.type == Set::class.java && Modifier.isPublic(it.modifiers) &&
-                    Modifier.isStatic(it.modifiers) && Modifier.isFinal(it.modifiers))
-            }
-        }.getOrNull() ?: return
+        // 先核实本机整组方法。启动时不查询包管理器，首次手动请求再核对完整版本。
+        val (api, language, field) = WeChatTranslationApi.entries.mapNotNull { candidate ->
+            val type = findClassIfExists(candidate.language) ?: return@mapNotNull null
+            val packages = candidate.verify(service, bottom, side, type) ?: return@mapNotNull null
+            Triple(candidate, type, packages)
+        }.singleOrNull() ?: return
         val policy = WeChatTranslationPolicy()
         registerHotReloadCleanup { policy.retire() }
 
@@ -38,26 +32,26 @@ object WeChatScreenTranslation : BaseHook() {
             policy.duringAction(menu) { chain.proceed() }
         }
         // 服务已运行时，菜单请求会投递到这个界面回调。
-        service.interceptHookMethod("n0", service, language) { chain ->
+        service.interceptHookMethod(api.menu, service, language) { chain ->
             policy.duringAction(true) { chain.proceed() }
         }
-        bottom.interceptHookMethod("onTransBtnClick", Boolean::class.javaPrimitiveType!!) { chain ->
+        bottom.interceptHookMethod(api.bottomClick, Boolean::class.javaPrimitiveType!!) { chain ->
             policy.duringAction(chain.getArg(0) == true) { chain.proceed() }
         }
-        side.interceptHookMethod("onSideTransBtnClick", Boolean::class.javaPrimitiveType!!) { chain ->
+        side.interceptHookMethod(api.sideClick, Boolean::class.javaPrimitiveType!!) { chain ->
             policy.duringAction(chain.getArg(0) == true) { chain.proceed() }
         }
-        bottom.interceptHookMethod("onRetryBtnClick") { chain ->
+        bottom.interceptHookMethod(api.retry) { chain ->
             policy.duringAction(true) { chain.proceed() }
         }
-        service.interceptHookMethod("B0") { chain ->
+        service.interceptHookMethod(api.packageCheck) { chain ->
             if (!policy.isManual()) return@interceptHookMethod chain.proceed()
             val target = chain.thisObject as? Service
             val packages = runCatching {
                 if (target == null || target.packageName != "com.miui.voiceassist") return@runCatching null
                 val supported = policy.verifiedFor(target) {
                     val info = target.packageManager.getPackageInfo(target.packageName, 0)
-                    info.longVersionCode == 508002100L && info.versionName == "8.2.100.12415"
+                    api.accepts(info.longVersionCode, info.versionName)
                 }
                 if (!supported) return@runCatching null
                 field.get(null) as? Set<*>

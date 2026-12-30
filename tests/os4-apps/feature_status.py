@@ -108,7 +108,16 @@ assert 'Os4FeatureStatus.isHidden(' in adapter and 'Os4FeatureStatus.display(ad.
 recommend = (root/'library/core/src/main'/package/'prefs/RecommendPreference.java').read_text('utf-8')
 assert 'Os4FeatureStatus.isHidden(' in recommend and 'Os4FeatureStatus.display(' in recommend
 app = (search.parent/'Application.java').read_text('utf-8')
-assert 'Os4FeatureStatus.initialize((int) getHyperOSVersion() == 4,' in app
+assert 'boolean os4 = Os4FeatureStatus.isOs4Version(getHyperOSVersionCode());' in app
+assert 'Os4FeatureStatus.initialize(os4,' in app
+assert 'PrefsBridge.setUnavailableSwitchRule(Os4FeatureStatus::isUnavailable)' in app
+assert 'frameworkCallbacks.execute(PrefsBridge::turnOffUnavailableSwitches)' in app
+assert 'Os4FeatureStatus.isOs4()' in helper and 'isHyperOSVersion(4f)' not in helper
+assert 'Os4FeatureStatus.isOs4Tablet()' in helper
+home = root/'library/core/src/main'/package/'hooker/home'
+for name in ('HomeOtherSettings.java', 'HomeOS4AdaptationGate.java'):
+    entry = (home/name).read_text('utf-8')
+    assert 'isOs4()' in entry and 'isHyperOSVersion(4f)' not in entry
 assert 'DeviceTypeUtils::isFoldable' in app and 'DeviceHelper.Miui.isPad()' in app
 assert 'settings_is_support_haptic_new_feature' in app and 'sys.haptic.slide_version' in app
 for binding in (adapter, recommend):
@@ -261,6 +270,12 @@ public class Preference {
  public void setVisible(boolean value){visible=value;changes++;}
  public void setSingleLineTitle(boolean value){single=value;changes++;}
 }''',
+'androidx/preference/TwoStatePreference.java': '''package androidx.preference;
+public class TwoStatePreference extends Preference {
+ public boolean checked=true;
+ public boolean isChecked(){return checked;}
+ public void setChecked(boolean value){checked=value;changes++;}
+}''',
 'androidx/preference/PreferenceGroup.java': '''package androidx.preference;
 public class PreferenceGroup extends Preference {
  public final java.util.List<Preference> rows=new java.util.ArrayList<>();
@@ -274,9 +289,6 @@ class Check {
  static final String MARK="功能部分不可用";
  static final String READY="功能可用";
  static void check(String key,boolean hidden,boolean partial,boolean blocked){
-  check(key,hidden,partial,blocked,false);
- }
- static void check(String key,boolean hidden,boolean partial,boolean blocked,boolean verified){
   var row=display(key);
   assert row.selectable==!blocked && isUnavailable(key)==blocked:key;
   assert row.label("示例").toString().contentEquals(label(key,"示例")):key;
@@ -286,10 +298,10 @@ class Check {
   assert title.contains("示例") && title.contains(MARK)==partial:key;
   assert title.equals(label(key,title).toString()):key;
   assert title.contains("OS4不适用")==blocked:key;
-  assert title.contains(READY)==verified:key;
-  if(!partial&&!blocked&&!verified) assert title.equals("示例"):key;
+  assert !title.contains(READY):key;
+  if(!partial&&!blocked) assert title.equals("示例"):key;
   var root=new PreferenceGroup(); var inner=new PreferenceGroup(); root.rows.add(inner);
-  var p=new Preference(); p.key=key; p.title="示例"; inner.rows.add(p);
+  var p=new TwoStatePreference(); p.key=key; p.title="示例"; inner.rows.add(p);
   var old=new Preference(); old.key=key; old.visible=false; old.title="已隐藏"; root.rows.add(old);
   var empty=new Preference(); empty.key=key; inner.rows.add(empty);
   apply(root); int changes=p.changes;
@@ -300,7 +312,8 @@ class Check {
   apply(root);
   assert changes==p.changes && empty.single && empty.changes==(blocked?2:hidden?1:0):key;
   assert old.visible==blocked && p.visible==!hidden && empty.visible==!hidden : key;
-  assert empty.title==null && title.contentEquals(p.title) && p.single==!(partial||verified||blocked):key;
+  assert empty.title==null && title.contentEquals(p.title) && p.single==!(partial||blocked):key;
+  assert p.isChecked()==!blocked:key;
   assert p.enabled==!blocked && p.selectable==!blocked && old.enabled==!blocked:key;
   assert root.rows.size()==2 && inner.rows.size()==2:key;
  }
@@ -327,6 +340,22 @@ class Check {
   assert !waiting.visible && !dynamic.enabled;
  }
  public static void main(String[] args){
+  for (String code : new String[]{"4","4.0","4.1","4.15"}) assert isOs4Version(code):code;
+  for (String code : new String[]{null,"","3","3.9","3.99999999","4.","4f","4e0","40","5","未知","OS4"})
+   assert !isOs4Version(code):code;
+  // 所有四代小版本共用同一条已缓存的设置与检索路由，其他版本不读取硬件能力。
+  for (String code : new String[]{null,"3","4","4.1","5","4f","未知"}) {
+   boolean expected="4".equals(code)||"4.1".equals(code);
+   Os4FeatureStatus.initialize(isOs4Version(code),()->false,()->false,()->false);
+   assert isOs4()==expected && !isOs4Tablet();
+   assert isUnavailable("prefs_key_home_other_mi_pad_enable_more_setting")==expected;
+   assert isHidden("prefs_key_home_folder_width")==expected;
+   assert isExcludedFromIndex("prefs_key_home_folder_width")==expected;
+   Os4FeatureStatus.initialize(isOs4Version(code),()->true,()->false,()->false);
+   assert isOs4Tablet()==expected;
+   assert !isUnavailable("prefs_key_home_other_mi_pad_enable_more_setting");
+   assert !isHidden("prefs_key_home_folder_width") && !isExcludedFromIndex("prefs_key_home_folder_width");
+  }
   checkFolderSection();
   // 首次查询通过后立即改变能力，验证同一行的标题与点击状态不会取到两次不同的结果。
   int[] calls={0};
@@ -376,8 +405,8 @@ class Check {
    }
    for(String[] entry:entries){
     String state=entry[1];
-    assert isExcludedFromIndex(entry[0])==(on&&state.equals("HIDDEN"));
-    check(entry[0],on&&(state.equals("HIDDEN")||(state.equals("HIDDEN_PHONE")&&!tablet&&!fold)
+    assert isExcludedFromIndex(entry[0])==(on&&!tablet&&state.equals("HIDDEN"));
+    check(entry[0],on&&((state.equals("HIDDEN")&&!tablet)||(state.equals("HIDDEN_PHONE")&&!tablet&&!fold)
       ||(state.equals("NATIVE_HAPTIC")&&haptic)
       ||(state.equals("NATIVE_DOUBLE_PRESS")&&(bits&2)!=0)
       ||(state.equals("NATIVE_AOD_TIME")&&!tablet&&!fold&&(bits&4)!=0)
@@ -390,14 +419,14 @@ class Check {
       ||(state.equals("NATIVE_POWER_RANK")&&!tablet&&!fold&&(bits&16384)!=0)
       ||(state.equals("NATIVE_SETTINGS_ENTRIES")&&!tablet&&!fold&&(bits&32768)!=0)
       ||(state.equals("NATIVE_HOME_BLUR")&&!tablet&&!fold&&(bits&65536)!=0)),
-      on&&state.equals("PARTIAL"),on&&(state.equals("LEGACY_STRONG_TOAST")
+      on&&!tablet&&state.equals("PARTIAL"),on&&((state.equals("LEGACY_STRONG_TOAST")&&!tablet)
       ||(state.equals("TABLET_ONLY")&&!tablet)||(state.equals("FOLD_ONLY")&&!fold)
       ||(state.equals("GALLERY_NATIVE")&&(bits&1)!=0)
       ||(state.equals("LEGACY_USB")&&(bits&128)!=0)
       ||(state.equals("LEGACY_RESIZE")&&(bits&256)!=0)
       ||(state.equals("LEGACY_CAMERA")&&(bits&1024)!=0)
       ||(state.equals("LEGACY_RECORDER")&&(bits&2048)!=0)
-      ||(state.equals("LEGACY_HOME")&&!tablet&&!fold&&(bits&512)!=0)),on&&state.equals("AVAILABLE"));
+      ||(state.equals("LEGACY_HOME")&&!tablet&&!fold&&(bits&512)!=0)));
    }
   }
  }

@@ -5,13 +5,14 @@ import android.text.TextUtils;
 
 import androidx.preference.Preference;
 import androidx.preference.PreferenceGroup;
+import androidx.preference.TwoStatePreference;
 
 import java.util.function.BooleanSupplier;
 import java.util.function.IntPredicate;
 
 /**
- * 澎湃系统 4 的实测显示规则。仅影响入口，不清空配置，也不改动功能执行逻辑。
- * 硬件不适用时仅展示，系统已提供相同功能时隐藏入口。未测和受阻沿用原规则。修复后须在原场景复测通过再移出清单。
+ * 澎湃系统 4 的实测规则。确认不适用的开关要关闭，其他设置及其依赖保留原值。
+ * 硬件不适用时只读，系统已提供相同功能时隐藏入口。未测和受阻沿用原规则。修复后须在原场景复测通过再移出清单。
  * 部分验证可能只覆盖设置操作，具体范围见每个设置键上方的说明。
  */
 public final class Os4FeatureStatus {
@@ -20,7 +21,6 @@ public final class Os4FeatureStatus {
     // 仅在同一功能有成功和失败的真实对照时显示受限标记。没有样本的场景单独复测。
     private static final int PARTIAL = -1;
     private static final int AVAILABLE = 2;
-    private static final String AVAILABLE_LABEL = "（功能可用）";
     private static final String PARTIAL_LABEL = "（功能部分不可用）";
     private static final int TABLET_ONLY = 3;
     private static final int FOLD_ONLY = 4;
@@ -57,6 +57,11 @@ public final class Os4FeatureStatus {
 
     private Os4FeatureStatus() {}
 
+    /** 只接受明确的四代版本号，不以安卓版本、机型或异常属性推断。 */
+    public static boolean isOs4Version(String code) {
+        return "4".equals(code) || (code != null && code.matches("4[.][0-9]+"));
+    }
+
     /** 在应用启动时确定系统版本，列表绑定和搜索时无需重复读取系统属性。 */
     public static void initialize(boolean os4, BooleanSupplier isTablet,
                                   BooleanSupplier isFoldable, BooleanSupplier hasHaptic) {
@@ -71,6 +76,16 @@ public final class Os4FeatureStatus {
         foldable = isFoldable;
         nativeHaptic = hasHaptic;
         enabled = os4;
+    }
+
+    /** 搜索与独立桌面入口共用启动时的版本判断，四代小版本也使用同一路由。 */
+    public static boolean isOs4() {
+        return enabled;
+    }
+
+    /** 四代平板保留手机实测失败的入口，搜索缓存也要区分两者。 */
+    public static boolean isOs4Tablet() {
+        return enabled && tablet.getAsBoolean();
     }
 
     private static boolean hidden(int state) {
@@ -122,7 +137,7 @@ public final class Os4FeatureStatus {
 
     /** 搜索与推荐在一次绑定中共用一次能力判断，避免标题和可点击状态跨越缓存过期点。 */
     public enum Display {
-        NORMAL(null, true), VERIFIED(AVAILABLE_LABEL, true), LIMITED(PARTIAL_LABEL, true), DISABLED(UNAVAILABLE, false), DETAIL(UNAVAILABLE, true);
+        NORMAL(null, true), LIMITED(PARTIAL_LABEL, true), DISABLED(UNAVAILABLE, false), DETAIL(UNAVAILABLE, true);
 
         private final String suffix;
         public final boolean selectable;
@@ -140,7 +155,6 @@ public final class Os4FeatureStatus {
     public static Display display(String key) {
         if (!enabled) return Display.NORMAL;
         int state = status(key);
-        if (state == AVAILABLE) return Display.VERIFIED;
         if (state == PARTIAL) return Display.LIMITED;
         if (unavailable(state)) return Display.DISABLED;
         // 平板设置仍可进入只读详情。
@@ -176,7 +190,11 @@ public final class Os4FeatureStatus {
             }
             boolean blocked = unavailable(state);
             if (blocked) {
-                // 偏好列表会把带依赖的禁用项再次隐藏。仅解除本页只读项的依赖，不改原配置。
+                // 只处理能力判断明确不适用的开关，不能按控件是否置灰清空普通子项。
+                if (item instanceof TwoStatePreference toggle && toggle.isChecked()) {
+                    toggle.setChecked(false);
+                }
+                // 偏好列表会把带依赖的禁用项再次隐藏，仅解除本页只读项的依赖。
                 if (!TextUtils.isEmpty(item.getDependency())) item.setDependency(null);
                 // 原本无标题的网格滑杆也要能看到名称和不适用原因。
                 if (item.getLayoutResource() == fan.preference.R.layout.miuix_preference_widget_seekbar_compat_no_title) {
@@ -186,11 +204,10 @@ public final class Os4FeatureStatus {
                 item.setSelectable(false);
                 if (!item.isVisible()) item.setVisible(true);
             }
-            if (state == AVAILABLE || state == PARTIAL || blocked) {
+            if (state == PARTIAL || blocked) {
                 // 无标题滑杆由同组的开关标注，避免插入空标题或改变滑杆布局。
                 CharSequence title = item.getTitle();
-                String label = state == AVAILABLE ? AVAILABLE_LABEL : PARTIAL_LABEL;
-                    CharSequence marked = appendLabel(title, blocked ? UNAVAILABLE : label);
+                CharSequence marked = appendLabel(title, blocked ? UNAVAILABLE : PARTIAL_LABEL);
                 if (marked != title) {
                     item.setSingleLineTitle(false);
                     item.setTitle(marked);
@@ -205,6 +222,14 @@ public final class Os4FeatureStatus {
     }
 
     private static int status(String key) {
+        int state = rule(key);
+        // 这些结论仅来自手机实测。平板保留原入口及依赖，组件自身的能力判断仍按当前设备执行。
+        if ((state == HIDDEN || state == PARTIAL || state == LEGACY_STRONG_TOAST)
+                && tablet.getAsBoolean()) return NORMAL;
+        return state;
+    }
+
+    private static int rule(String key) {
         if (key == null) return NORMAL;
         switch (key) {
             // 已验证冷启动后桌面和底栏图标缩放及关闭复原。当前进程内调小未生效，原因是从百分之一百零三调回九十九后仍保持原宽，重启桌面才更新。

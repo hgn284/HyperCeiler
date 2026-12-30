@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
 public class PrefsBridge {
 
@@ -36,6 +37,67 @@ public class PrefsBridge {
     // Hook 进程远程存储句柄（来自 LSPosed service）
     private static SharedPreferences mRemotePrefs;
     private static boolean isHookProcess = false;
+    private static volatile Predicate<String> unavailableSwitch;
+
+    /** 仅应用进程在四代系统初始化后注册，其他系统和被注入进程沿用原逻辑。 */
+    public static void setUnavailableSwitchRule(@NonNull Predicate<String> rule) {
+        unavailableSwitch = rule;
+    }
+
+    /** 未打开过的页面也要生效。后台只遍历一次现有设置，只批量关闭已开启的不适用项。 */
+    public static void turnOffUnavailableSwitches() {
+        Predicate<String> rule = unavailableSwitch;
+        if (isHookProcess || rule == null || mPhysicalPrefs == null) return;
+        Map<String, ?> snapshot;
+        try {
+            snapshot = mPhysicalPrefs.getAll();
+        } catch (RuntimeException e) {
+            AndroidLog.w(TAG, "无法读取本地开关，保留原值", e);
+            return;
+        }
+        LinkedHashSet<String> changed = new LinkedHashSet<>();
+        for (var entry : snapshot.entrySet()) {
+            if (Boolean.TRUE.equals(entry.getValue()) && shouldTurnOff(rule, entry.getKey())) {
+                changed.add(entry.getKey());
+            }
+        }
+        if (changed.isEmpty()) return;
+
+        synchronized (sFrameworkStatusWriteLock) {
+            // 设备能力查询期间可能已有页面修正或重置配置，不得重新创建已删除的键。
+            changed.removeIf(key -> {
+                try {
+                    return !mPhysicalPrefs.getBoolean(key, false);
+                } catch (RuntimeException e) {
+                    AndroidLog.w(TAG, "复查开关时读值异常，保留原值 " + key, e);
+                    return true;
+                }
+            });
+            if (changed.isEmpty() || !closeSwitches(mPhysicalPrefs, changed, "physical")) return;
+            if (mRemotePrefs != null) closeSwitches(mRemotePrefs, changed, "remote");
+        }
+        for (String key : changed) notifyPrefChanged(key, PrefType.Boolean);
+    }
+
+    private static boolean shouldTurnOff(Predicate<String> rule, String key) {
+        try {
+            return rule.test(key);
+        } catch (RuntimeException e) {
+            AndroidLog.w(TAG, "无法确认开关是否适用，保留原值 " + key, e);
+            return false;
+        }
+    }
+
+    private static boolean closeSwitches(SharedPreferences prefs, Set<String> keys, String source) {
+        try {
+            var editor = prefs.edit();
+            for (String key : keys) editor.putBoolean(key, false);
+            return commitEditor(editor, source, "关闭不适用的开关");
+        } catch (RuntimeException e) {
+            AndroidLog.w(TAG, "无法关闭不适用的开关 " + source, e);
+            return false;
+        }
+    }
 
     /**
      * App 进程初始化：在模块 Application.onCreate 中调用
@@ -176,6 +238,9 @@ public class PrefsBridge {
     public static void putByApp(String key, Object value) {
         String rKey = wrap(key);
         if (warnAndSkipIfHookWrite("put", rKey)) return;
+        // 导入设置等路径可能绕开界面，禁止重新写入不适用的开启值。
+        Predicate<String> rule = unavailableSwitch;
+        if (Boolean.TRUE.equals(value) && rule != null && shouldTurnOff(rule, rKey)) value = false;
         PrefType prefType = resolvePrefType(rKey, value);
         if (!commitPut(mPhysicalPrefs, rKey, value, "physical")) {
             return;
@@ -588,8 +653,8 @@ public class PrefsBridge {
             SharedPreferences.Editor editor = prefs.edit();
             performPut(editor, key, value);
             return commitEditor(editor, source, "put " + key);
-        } catch (UnsupportedOperationException e) {
-            AndroidLog.w(TAG, "Failed to put " + key + " to " + source + " prefs because the implementation is read-only.", e);
+        } catch (RuntimeException e) {
+            AndroidLog.w(TAG, "无法写入偏好 " + key + "，存储端 " + source, e);
             return false;
         }
     }

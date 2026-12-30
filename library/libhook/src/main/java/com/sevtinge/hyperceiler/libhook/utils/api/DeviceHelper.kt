@@ -199,8 +199,12 @@ object DeviceHelper {
             Build.VERSION.SDK_INT
         }
 
+        // 限制入口时需要核对原始版本，避免浮点舍入或非法后缀被当成四代。
+        @get:JvmStatic
+        val hyperOSVersionCode: String by lazy { getProp("ro.mi.os.version.code") }
+
         private val hyperOSSDK: Float by lazy {
-            getProp("ro.mi.os.version.code").toFloatOrNull() ?: 0f
+            hyperOSVersionCode.toFloatOrNull() ?: 0f
         }
 
         private val smallVersion: Int by lazy {

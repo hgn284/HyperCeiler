@@ -1,13 +1,8 @@
-# Verify the Xiaomi assistant contract on ART
+# 在真机上核对小爱屏幕翻译接口
 
-This test has its own Android UID, requests no permissions, and never starts
-the assistant, the translation service, or WeChat. It loads only APKs matching
-the expected SHA-256 values. Use a trusted local build of HyperCeiler. The
-supported assistant is 8.2.100.12415 (508002100).
+测试包有独立的应用标识，不申请权限，不启动小爱、屏幕翻译服务或微信。仅加载摘要已核对的小爱原装包与本机可信构建的 HyperCeiler。已核对的小爱版本为 8.2.100.12415（508002100）和 8.4.31.1515（508004031）。
 
-Set ANDROID_HOME, select the device using ANDROID_SERIAL, and set HC_APK to
-the local APK currently installed on the device. The build script uses Android
-SDK 37.0, JDK 17 or newer and the standard local Android debug keystore.
+设置 ANDROID_HOME，通过 ANDROID_SERIAL 选择测试设备，HC_APK 指向设备现装模块对应的本地 APK。构建脚本使用 Android SDK 37.0、JDK 17 或更新版本和本机标准调试签名。
 
 ```sh
 apk=$(bash build.sh)
@@ -17,9 +12,4 @@ adb shell am instrument -w -r -e hcSha256 "$sha" org.hyperceiler.tests.voice/.Vo
 adb uninstall org.hyperceiler.tests.voice
 ```
 
-A pass confirms the method signatures, the original read-only set in the
-installed service, and the packaged policy under a simulated foreground
-package. The test checks default behavior, automatic requests, an explicit
-manual request, subsequent cleanup, retirement and set identity. It cannot
-establish that a user action triggers a translation or displays correct text.
-Use a non-personal sample page for a separate end-to-end test.
+该测试检查实际服务的方法签名、只读集合和模块中的判断逻辑，使用模拟前台包名，对比默认、自动、手动、退出和停用状态，并核对集合未被替换。端到端验证需另用不含个人信息的普通页面，由用户主动触发翻译并观察译文。

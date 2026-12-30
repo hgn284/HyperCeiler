@@ -5,6 +5,7 @@ import java.util.Collections
 import java.util.concurrent.FutureTask
 
 fun main() {
+    checkTranslationApis()
     val policy = WeChatTranslationPolicy()
     val wx = "com.tencent.mm"
     val other = "com.tencent.mm.clone"

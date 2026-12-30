@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the manual WeChat translation scope on a JVM."""
+"""在主机上核对微信手动翻译范围和两版小爱接口。"""
 # SPDX-License-Identifier: AGPL-3.0-or-later
 import os
 from pathlib import Path
@@ -24,10 +24,17 @@ for locale in ("values", "values-zh-rCN", "values-zh-rTW", "values-zh-rHK"):
 
 compiler = os.environ.get("KOTLINC") or shutil.which("kotlinc")
 if not compiler:
-    raise SystemExit("Set KOTLINC or place kotlinc on PATH")
+    raise SystemExit("请设置 KOTLINC 或将 kotlinc 加入 PATH")
 with tempfile.TemporaryDirectory() as directory:
     jar = Path(directory) / "test.jar"
-    subprocess.run([compiler, source / "WeChatTranslationPolicy.kt", here / "PolicyTest.kt",
+    # 测试临时声明语言类型，避免随仓库保存第三方组件。
+    languages = []
+    for package, name in (("zq1", "h"), ("zs0", "f")):
+        stub = Path(directory) / (package + ".kt")
+        stub.write_text(f"package {package}\nclass {name}\n", encoding="utf8")
+        languages.append(stub)
+    subprocess.run([compiler, source / "WeChatTranslationPolicy.kt", source / "WeChatTranslationApi.kt",
+                    here / "PolicyTest.kt", here / "WeChatApiTest.kt", *languages,
                     "-include-runtime", "-d", jar], check=True, timeout=100)
     subprocess.run([Path(os.environ["JAVA_HOME"]) / "bin/java", "-jar", jar],
                    check=True, timeout=20)

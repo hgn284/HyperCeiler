@@ -35,8 +35,8 @@ OS4_ONLY = {
 COMMON = {
     "home_layout": ["layout_workspace_padding_horizontal_enable", "layout_workspace_padding_horizontal"],
     "home_dock": ["dock_bg_custom_enable", "dock_bg_margin_horizontal", "dock_bg_color"],
-    "home_other": ["other_portrait_reverse", "other_mi_pad_enable_more_setting"],
-    "home_other_new": ["folder_auto_close", "other_mi_pad_enable_more_setting"],
+    "home_other": ["other_portrait_reverse", "other_mi_pad_enable_more_setting", "other_high_models"],
+    "home_other_new": ["folder_auto_close", "other_mi_pad_enable_more_setting", "other_high_models"],
 }
 
 # 三代和四代共用新版资源，但只有四代的手机、平板均注册了这条规则。
@@ -51,7 +51,11 @@ gate = SOURCE.with_name("HomeOS4AdaptationGate.java").read_text("utf-8")
 target = '"com.miui.home.launcher.Launcher"'
 assert target in rule and target in gate
 reverse = "prefs_key_home_other_portrait_reverse"
-assert reverse in gate.split("ADAPTED_OTHER_KEYS = Set.of(")[1].split(");")[0]
+adapted = gate.split("ADAPTED_OTHER_KEYS = Set.of(")[1].split(");")[0]
+assert reverse in adapted
+# 旧页和新页均有开关。四代桌面还需放行这项，否则 XML 可见但门禁会将其禁用。
+high = "prefs_key_home_other_high_models"
+assert f'"{high}"' in adapted
 
 with tempfile.TemporaryDirectory() as temp:
     scratch = Path(temp)
@@ -67,6 +71,10 @@ with tempfile.TemporaryDirectory() as temp:
                 hidden = matches[0].get(VISIBLE) == "false"
                 if key == "prefs_key_home_other_mi_pad_enable_more_setting":
                     assert not hidden and matches[0].tag == "SwitchPreference"
+                if key == high:
+                    assert matches[0].tag == "SwitchPreference" and not hidden
+                    assert matches[0].get(ANDROID + "enabled", "true") == "true"
+                    assert matches[0].get(ANDROID + "dependency") is None
                 if key == reverse:
                     assert matches[0].tag == "SwitchPreference"
                     assert matches[0].get(ANDROID + "defaultValue") == "false"

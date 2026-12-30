@@ -18,8 +18,8 @@
  */
 package com.sevtinge.hyperceiler.hooker.home;
 
+import static com.sevtinge.hyperceiler.common.utils.Os4FeatureStatus.isOs4;
 import static com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.Miui.isPad;
-import static com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isHyperOSVersion;
 import static com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isMoreHyperOSVersion;
 
 import com.sevtinge.hyperceiler.core.R;
@@ -39,7 +39,7 @@ public class HomeOtherSettings extends DashboardFragment {
     public void initPrefs() {
         int xml = getPreferenceScreenResId();
         boolean pad = isPad();
-        boolean os4 = isHyperOSVersion(4f);
+        boolean os4 = isOs4();
         // 旧版平板的限制沿用原规则。手机和四代平板不需要逐项查找这些控件。
         if (pad && !os4) {
             if (xml == R.xml.home_other_new) {
@@ -50,8 +50,8 @@ public class HomeOtherSettings extends DashboardFragment {
             setFuncHint(findPreference("prefs_key_home_title_hide_report_text"), 1);
             setFuncHint(findPreference("prefs_key_home_other_disable_prestart"), 1);
         }
-        // 四代手机保留只读说明。平板沿用旧页限制，三代手机仍隐藏。
-        findPreference("prefs_key_home_other_mi_pad_enable_more_setting").setVisible(pad ? xml == R.xml.home_other : os4);
+        // 四代手机保留只读说明，四代平板按原有依赖显示。其他系统沿用旧页规则。
+        findPreference("prefs_key_home_other_mi_pad_enable_more_setting").setVisible(os4 || (pad && xml == R.xml.home_other));
         HomeOS4AdaptationGate.apply(getPreferenceScreen(), xml);
     }
 
