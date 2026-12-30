@@ -7,7 +7,8 @@
 static void check_big_folder_replay(const home_layout::GridFieldOffsets& fields,
                                     const home_layout::BigFolderSizeSites& f) {
     using namespace home_layout;
-    for(unsigned mode=0;mode<4;++mode) {
+    // 全关、水平值 28、回关的对照。八个预览格不应保留未缩放的宽度。
+    for(unsigned mode=0;mode<7;++mode) {
         std::array<uint64_t,1024> data{},stack{};
         std::array<uint64_t,4096> thread{},table{};
         std::array<uint64_t,88> regs{};
@@ -18,8 +19,8 @@ static void check_big_folder_replay(const home_layout::GridFieldOffsets& fields,
         const auto fp=reinterpret_cast<uintptr_t>(stack.data()+512),parent=fp+1024;
         const auto thr=reinterpret_cast<uintptr_t>(thread.data()),tbl=reinterpret_cast<uintptr_t>(table.data());
         const bool dock=mode==1,enabled=mode!=2;
-        const double side=mode==3?81.:8.; // out of range keeps the stock size
-        const double ratio=mode==0?0.96:1.;
+        const double side=mode==3?81.:(mode==4||mode==6)?0.:8.;
+        const double ratio=(mode==0||mode==5)?0.96:1.;
         workspace_write(thr,f.table,tbl);
         workspace_write(tbl,f.singleton,controller);
         workspace_write(tbl,f.device_singleton,rx);
@@ -37,8 +38,11 @@ static void check_big_folder_replay(const home_layout::GridFieldOffsets& fields,
         workspace_write(parent,f.producer_box,box);
         workspace_write(parent,f.receiver[0],strategy);
         workspace_write(fp,0,parent);
+        WorkspaceRenderSnapshot rendered;
+        if(mode>=4)rendered.rendered(grid,4,6,100.,120.,side,0.,100.*ratio,120.);
         auto run=[&](unsigned kind) {
-            big_folder_size_body(kind?fp:parent,heap,saved,kind,thr,null,f,fields,side,enabled,0x10000,0x20000);
+            big_folder_size_body(kind?fp:parent,heap,saved,kind,thr,null,f,fields,side,enabled,0x10000,0x20000,
+                                 mode>=4?&rendered:nullptr);
         };
         auto expect=[](uintptr_t p,int32_t off,double value){
             assert(std::abs(workspace_read<double>(p,off)-value)<1e-9);
@@ -79,6 +83,7 @@ static void check_big_folder_replay(const home_layout::GridFieldOffsets& fields,
             expect(saved,192,50.*ratio);
             if(axis)assert(regs[2]==strategy);else expect(saved,160,4.);
         }
+        if(mode>=4) assert(rendered.hits==2);
         expect(box,7,200.);
         expect(grid,fields.cell_width,100.);
         expect(grid,fields.cell_height,120.);

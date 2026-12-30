@@ -3615,24 +3615,31 @@ bool bind_big_folder_size() {
     if(g_big_folder_size_bound)return true;
     if(!g_dart||g_big_folder_size_checked)return false;
     resolve_grid_fields(home_layout::kDropGeometrySymbol);
-    if(!g_grid_field.usable())return false;
+    if(!g_grid_field.usable() || !g_runtime_features.geometry)return false;
+    // 与归位路径使用同一套网格定义，禁止混用不同布局的字段。
+    if (home_layout::features::grid_field_identity(g_runtime_features.geometry->fields)
+        !=home_layout::features::grid_field_identity(g_grid_field))
+        return layout_contract_declined(8,1,"大文件夹与工作区的网格字段不一致");
     const char* names[]={"BigFolderCommonStrategy.calItemSize","FolderLayoutStrategy.calItemSize",
         "FolderIconGetxController.folderIconSize","GridController.currentConfig","RxObjectMixin.value"};
     std::array<std::vector<uint32_t>,5> bodies;
     uint32_t vas[5]{},spans[5]{};
     for (unsigned i=0;i<5;++i) {
-        if (!read_folder_layout_body(names[i],vas[i],spans[i],bodies[i])) return false;
+        if (!read_folder_layout_body(names[i],vas[i],spans[i],bodies[i]))
+            return layout_contract_declined(8,2+i,"大文件夹尺寸或配置读取尚未就绪");
     }
     uint32_t check=0,ignored=0,span=0;std::vector<uint32_t> check_body;
     if(!home_layout_engine::HomeLayoutEngineFindSymbol("FolderIconGetxController.checkOrUpdateStrategy",&check,&ignored)
-        ||!dartscan::function_span(check,&span)||!dart_function_words(check,span,check_body))return false;
+        ||!dartscan::function_span(check,&span)||!dart_function_words(check,span,check_body))
+        return layout_contract_declined(8,7,"文件夹布局策略尚未就绪");
     const char* helper_names[]={"BigFolderCommonStrategy._calItemSizeByWidth",
         "BigFolderCommonStrategy._calItemSizeByHeight"};
     std::array<std::vector<uint32_t>,2> helpers;uint32_t helper_vas[2]{};
     for(unsigned i=0;i<2;++i){uint32_t helper_span=0;
         if(!home_layout_engine::HomeLayoutEngineFindSymbol(helper_names[i],&helper_vas[i],&ignored)
             ||!dartscan::function_span(helper_vas[i],&helper_span)
-            ||!dart_function_words(helper_vas[i],helper_span,helpers[i]))return false;
+            ||!dart_function_words(helper_vas[i],helper_span,helpers[i]))
+            return layout_contract_declined(8,8+i,"大文件夹预览尺寸读取尚未就绪");
     }
     home_layout::BigFolderDockGetter dock;
     dock.check_va=check;
@@ -3642,8 +3649,11 @@ bool bind_big_folder_size() {
     g_big_folder_size_checked=true;
     home_layout::BigFolderSizeSites fields;
     if(!home_layout::big_folder_size_sites(bodies,check_body,g_grid_field,fields,has_getter?&dock:nullptr)
-        ||!home_layout::big_folder_preview_sites(bodies[0],vas[0],helpers,helper_vas,fields))
-        return layout_contract_declined(8,20,"strategy/preview producer-consumer fields or live frame roles could not be proved");
+        ||!home_layout::big_folder_preview_sites(bodies[0],vas[0],helpers,helper_vas,fields)) {
+        // 首次查询底栏判断函数时索引可能仍未就绪。旧布局能独立匹配时继续沿用。
+        if (!has_getter) g_big_folder_size_checked=false;
+        return layout_contract_declined(8,has_getter?20:10,"大文件夹与底栏区分或预览尺寸关系未确认");
+    }
     // Prove each grid receiver is the named currentConfig result, and the reactive
     // getter is the named Rx implementation. Keep all these original BL PCs untouched.
     if(!home_layout::big_folder_callers(bodies,vas,fields))
@@ -3653,7 +3663,11 @@ bool bind_big_folder_size() {
         reinterpret_cast<void*>(hc_big_folder_size_6_entry)};
     std::array<Slot,7> prepared{};const unsigned owners[]={0,1,1,2,2};
     for(unsigned i=0;i<7;++i){auto& slot=prepared[i];
-        if(!bind_dart_target((i<5?vas[owners[i]]:helper_vas[i-5])+fields.site[i],slot.address,slot.source,slot.original_words))return false;
+        if(!bind_dart_target((i<5?vas[owners[i]]:helper_vas[i-5])+fields.site[i],slot.address,slot.source,slot.original_words)) {
+            // 准备尚未全部完成，不发布半组结果，交由现有退避机制重新核实。
+            g_big_folder_size_checked=false;
+            return layout_contract_declined(8,22+i,"大文件夹尺寸来源尚未就绪");
+        }
         slot.replacement=entries[i];slot.original=&hc_big_folder_size_original[i];
     }
     g_big_folder_size_fields=fields;
@@ -3662,6 +3676,43 @@ bool bind_big_folder_size() {
     g_big_folder_size_bound=true;
     __android_log_print(ANDROID_LOG_INFO,kTag,"big folder workspace size bank bound: 7 original scalar sites; preview inputs synchronized; no shared grid writes");
     return true;
+}
+
+// 工作区两个入口和预览所需的七处尺寸必须同时就绪，才可改变局部绘制尺寸。
+static bool publish_big_folder_size() {
+    bool big_ready=g_big_folder_size_bound;
+    for(unsigned i=0;i<7;++i)big_ready &= nhk::slot_ready(g_slots[kBigFolderSizeSlotBase+i]);
+    big_ready &= nhk::slot_ready(g_slots[kKnobHookSlotBase+2]) && nhk::slot_ready(g_slots[kKnobHookSlotBase+3]);
+    __atomic_store_n(&hc_big_folder_size_enabled,big_ready?1u:0u,__ATOMIC_RELEASE);
+    return big_ready;
+}
+
+// 只在工作线程首次得到真实水平边距时提前准备，无需等待其余桌面功能扫描。
+// 不在主线程、加载回调或首帧扫描内解压索引。条件不齐时交回原有准备路径。
+static void prepare_workspace_folder_size() {
+    if(g_first_render_discovery || home_layout_engine::InLoaderCallback() || gettid()==getpid()
+        || !g_dart || !g_grid_field.usable() || !g_runtime_features.geometry
+        || !g_first_render_finished.load(std::memory_order_acquire)
+        || !g_knobs[4].requested.load(std::memory_order_relaxed)
+        || !g_knobs[4].delta_dp.load(std::memory_order_relaxed)
+        || !nhk::slot_ready(g_slots[kKnobHookSlotBase+2])
+        || !nhk::slot_ready(g_slots[kKnobHookSlotBase+3])) return;
+    const auto begin=monotonic_ms();
+    if(!bind_big_folder_size())return;
+    std::array<size_t,7> order{};
+    for(size_t i=0;i<order.size();++i)order[i]=kBigFolderSizeSlotBase+i;
+    // 先与已准备的其他布局区域一同校验。失败时保持原来的工作区和桌面状态。
+    std::vector<size_t> prepared;
+    for(size_t i=0;i<g_slots.size();++i)if(g_slots[i].address)prepared.push_back(i);
+    if(!nhk::valid_slot_order(g_slots,prepared)) {
+        layout_contract_declined(8,29,"大文件夹与其他布局位置重叠");
+        return;
+    }
+    const bool complete=nhk::ensure_slots_live(g_slots,slot_host(),order);
+    const bool ready=publish_big_folder_size();
+    __android_log_print(ANDROID_LOG_INFO,kTag,
+        "工作区大文件夹尺寸准备 完整=%d 就绪=%d 耗时=%llu毫秒",complete,ready,
+        static_cast<unsigned long long>(monotonic_ms()-begin));
 }
 
 bool g_folder_geometry_checked=false;
@@ -5957,10 +6008,7 @@ size_t publish_hooks() {
     hc_workspace_scene_ready(nhk::slot_ready(g_slots[kWorkspaceSceneSlot])&&status_ready);
     hc_workspace_gestures_ready(nhk::slot_ready(g_slots[kWorkspaceDoublePolicySlot])
         &&nhk::slot_ready(g_slots[kWorkspaceDoubleCallbackSlot]));
-    bool big_ready=g_big_folder_size_bound;
-    for(unsigned i=0;i<7;++i)big_ready &= nhk::slot_ready(g_slots[kBigFolderSizeSlotBase+i]);
-    big_ready &= nhk::slot_ready(g_slots[kKnobHookSlotBase+2]) && nhk::slot_ready(g_slots[kKnobHookSlotBase+3]);
-    __atomic_store_n(&hc_big_folder_size_enabled,big_ready?1u:0u,__ATOMIC_RELEASE);
+    (void)publish_big_folder_size();
     bool preview_ready = g_folder_preview_bound;
     for (size_t i = 0; i < 7; ++i) preview_ready &= nhk::slot_ready(g_slots[kFolderPreviewSlotBase + i]);
     __atomic_store_n(&hc_folder_preview_enabled, uint32_t(preview_ready
@@ -6384,6 +6432,7 @@ void *worker(void *) {
 #endif
     service_back_regions();
     prime_home_layout_first_render_locked(true);
+    prepare_workspace_folder_size();
     std::optional<Located> located;
     for (int attempt = 0; attempt < 60; ++attempt) {
         // A late Dart mapping is discovered and primed here, off the loader and
