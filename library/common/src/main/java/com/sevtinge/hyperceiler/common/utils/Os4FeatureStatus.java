@@ -945,7 +945,6 @@ public final class Os4FeatureStatus {
             case "prefs_key_custom_background_enabled":
             case "prefs_key_voiceassist_remove_screen_trans_watermark":
             case "prefs_key_voiceassist_use_default_browser":
-            case "prefs_key_voiceassist_wechat_screen_translation":
                 return AVAILABLE;
             default:
                 return NORMAL;

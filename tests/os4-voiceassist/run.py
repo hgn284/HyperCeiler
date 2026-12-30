@@ -22,6 +22,18 @@ for locale in ("values", "values-zh-rCN", "values-zh-rTW", "values-zh-rHK"):
     for name in (key, key + "_desc"):
         assert strings.findtext(f"string[@name='{name}']")
 
+# 两个入口必须使用同一个持久化开关，分屏限制和全应用选项保持独立。
+page = ET.parse(res / "xml/aiasst.xml")
+force, = [entry for entry in page.iter("SwitchPreference") if entry.get(android + "key") == "prefs_key_" + key]
+assert force.get(android + "defaultValue") == "false"
+assert force.get(android + "dependency") is None
+assert not any(entry.get(android + "key") == "prefs_key_voiceassist_unlock_screen_trans_blacklist"
+               for entry in page.iter("SwitchPreference"))
+for attr, name, value in (("title", "aiasst_force_translation", "强制翻译"),
+                          ("summary", "aiasst_force_translation_desc", "解除对部分软件翻译限制，如微信等。")):
+    assert force.get(android + attr) == "@string/" + name
+    assert ET.parse(res / "values/strings_voiceassist.xml").findtext(f"string[@name='{name}']") == value
+
 compiler = os.environ.get("KOTLINC") or shutil.which("kotlinc")
 if not compiler:
     raise SystemExit("请设置 KOTLINC 或将 kotlinc 加入 PATH")

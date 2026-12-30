@@ -2,4 +2,6 @@
 <resources>
     <string name="voiceassist_wechat_screen_translation">Translate WeChat with Super XiaoAi</string>
     <string name="voiceassist_wechat_screen_translation_desc">Manually translate ordinary WeChat pages only. Check for private content on screen before use. The all-apps option takes precedence.</string>
+    <string name="aiasst_force_translation">强制翻译</string>
+    <string name="aiasst_force_translation_desc">解除对部分软件翻译限制，如微信等。</string>
 </resources>
