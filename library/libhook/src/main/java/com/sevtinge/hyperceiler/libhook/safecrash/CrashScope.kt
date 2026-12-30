@@ -45,8 +45,8 @@ object CrashScope {
         )
     }
 
-    // Earlier builds checked this key even though the Settings switch writes
-    // system_settings_safe_mode_enable. A saved opt-out must survive an upgrade.
+    // 系统设置开关写入 system_settings_safe_mode_enable，旧版却读取 settings_safe_mode_enable。
+    // 升级后沿用已保存的旧值，关闭时一起清理，避免再次进入安全模式。
     private const val LEGACY_SETTINGS_KEY = "settings_safe_mode_enable"
 
     // 简写别名 -> 包名
@@ -66,6 +66,7 @@ object CrashScope {
     @JvmStatic
     fun getSafeModeConfigKey(packageName: String): String? = safeModeConfigMap[packageName]
 
+    /** 检查应用的安全模式开关，系统设置同时兼容旧键。 */
     @JvmStatic
     fun isPackageInSafeModeConfig(packageName: String): Boolean {
         val key = getSafeModeConfigKey(packageName) ?: return false
@@ -73,6 +74,7 @@ object CrashScope {
             (packageName == "com.android.settings" && PrefsBridge.getBoolean(LEGACY_SETTINGS_KEY))
     }
 
+    /** 清除指定应用的安全模式配置，解除系统设置时一并清理旧键。 */
     @JvmStatic
     fun clearSafeModeConfigByApp(packageName: String) {
         val key = getSafeModeConfigKey(packageName) ?: return
@@ -80,6 +82,7 @@ object CrashScope {
         if (packageName == "com.android.settings") PrefsBridge.removeByApp(LEGACY_SETTINGS_KEY)
     }
 
+    /** 在全局解除时清除所有受保护应用的安全模式配置。 */
     @JvmStatic
     fun clearAllSafeModeConfigsByApp() {
         safeModeConfigMap.keys.forEach(::clearSafeModeConfigByApp)
