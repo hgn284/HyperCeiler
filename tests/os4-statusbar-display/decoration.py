@@ -125,6 +125,18 @@ fun main(){
     hit(late,1)
     firstRoot.drain()
     check(firstRoot.alpha==1f)
+    // 同一宿主再次进入小窗时，系统可在发布新视图前先回调创建方法。
+    late.mRootView=null
+    hit(late)
+    val secondRoot=MiuiDecorationBottomView()
+    created(Param(late,secondRoot))
+    check(secondRoot.alpha==0f && firstRoot.alpha==1f)
+    late.mRootView=secondRoot
+    repeat(41){hit(late)}
+    check(secondRoot.queue.isEmpty())
+    hit(late,1)
+    secondRoot.drain()
+    check(secondRoot.alpha==1f && firstRoot.alpha==1f)
     late.mRootView=null
     hit(late,5)
     hit(late,1)

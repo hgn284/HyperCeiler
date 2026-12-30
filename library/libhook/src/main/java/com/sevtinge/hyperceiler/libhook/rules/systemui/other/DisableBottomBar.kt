@@ -35,8 +35,8 @@ object DisableBottomBar : BaseHook() {
     private const val BOTTOM_HOST = BOTTOM_VIEW + "Host"
     private const val FREEFORM = 5
 
-    // Resolve both present and absent fields once per concrete shell class.
-    // The view itself can be replaced without changing the host.
+    // 每个小窗装饰类只解析一次字段，缺少字段时也保留结果。
+    // 同一个宿主可以更换视图，不能缓存视图实例。
     private class Slot(private val key: String) : ClassValue<Field?>() {
         override fun computeValue(type: Class<*>): Field? = type.findFieldOrNull { name(this@Slot.key) }
 
@@ -68,43 +68,45 @@ object DisableBottomBar : BaseHook() {
             ?.findMethodOrNull { name("getBottomCaptionHeight"); paramCount(0) } ?: return
         val create = loadClassOrNull(BOTTOM_HOST, classLoader)
             ?.findMethodOrNull { name("createRootView"); paramCount(0) }
+        val trackCreation = create != null
         height.createHook {
-            after {
-                val decoration = it.thisObject
-                val windowMode = mode.read(decoration) as? Int ?: return@after
-                val owner = host.read(decoration) ?: return@after
-                if (create != null && owner.javaClass.name == BOTTOM_HOST) {
-                    synchronized(freeformHosts) {
-                        if (windowMode == FREEFORM) freeformHosts[owner] = true
-                        else freeformHosts.remove(owner)
-                    }
-                }
-                val view = legacyBottom.read(owner) as? View
-                    ?: (root.read(owner) as? View)?.takeIf { v -> v.javaClass.name == BOTTOM_VIEW }
-                    ?: return@after
-                updateAlpha(view, if (windowMode == FREEFORM) 0f else 1f)
-            }
+            after { onHeightRead(it.thisObject, trackCreation) }
         }
-
-        // Geometry queries precede the asynchronous creation of the shell's bottom view.
-        // When no follow-up height query arrives, hide the fresh root before its first layout.
         create?.createHook {
-            after {
-                val created = it.result as? View ?: return@after
-                if (created.javaClass.name != BOTTOM_VIEW) return@after
-                if (!synchronized(freeformHosts) { freeformHosts[it.thisObject] == true }) return@after
-                // The host has not published this root yet. Seed the cache so the first
-                // post-layout query does not enqueue an identical update.
-                synchronized(updates) {
-                    if (created.alpha != 0f) created.alpha = 0f
-                    updates[created] = Alpha(0f)
-                }
-            }
+            after { onRootCreated(it.thisObject, it.result) }
         }
     }
 
-    // Repeated height queries can arrive before the UI thread drains its queue.
-    // Keep only the latest mode and never hold a strong view reference in the map.
+    private fun onHeightRead(decoration: Any, trackCreation: Boolean) {
+        val windowMode = mode.read(decoration) as? Int ?: return
+        val owner = host.read(decoration) ?: return
+        if (trackCreation && owner.javaClass.name == BOTTOM_HOST) {
+            synchronized(freeformHosts) {
+                if (windowMode == FREEFORM) freeformHosts[owner] = true
+                else freeformHosts.remove(owner)
+            }
+        }
+        val view = legacyBottom.read(owner) as? View
+            ?: (root.read(owner) as? View)?.takeIf { v -> v.javaClass.name == BOTTOM_VIEW }
+            ?: return
+        updateAlpha(view, if (windowMode == FREEFORM) 0f else 1f)
+    }
+
+    // 高度查询可能早于底部视图创建，在首次布局前同步新视图的显示状态。
+    private fun onRootCreated(owner: Any, result: Any?) {
+        val created = result as? View ?: return
+        if (created.javaClass.name != BOTTOM_VIEW) return
+        if (!synchronized(freeformHosts) { freeformHosts[owner] == true }) return
+        // 宿主尚未发布新视图，先记录目标透明度，
+        // 避免布局完成后重复提交相同更新。
+        synchronized(updates) {
+            if (created.alpha != 0f) created.alpha = 0f
+            updates[created] = Alpha(0f)
+        }
+    }
+
+    // 界面线程处理前可能收到多次高度查询。
+    // 仅保留最新模式，映射中不强引用视图。
     private fun updateAlpha(view: View, target: Float) {
         synchronized(updates) {
             val state = updates[view]
