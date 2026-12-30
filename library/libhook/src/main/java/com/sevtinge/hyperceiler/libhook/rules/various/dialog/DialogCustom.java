@@ -110,6 +110,9 @@ public class DialogCustom extends BaseHook {
         Method setup = findPanelSetup(alertControllerCls);
         if (setup != null) {
             hookMethod(setup, panelHook);
+            if (background != null && "determineCornerRadius".equals(setup.getName())) {
+                hookMaterialRefresh(alertControllerCls, background);
+            }
         } else {
             hookAllMethods(alertControllerCls, "updateDialogPanel", panelHook);
         }
@@ -127,6 +130,20 @@ public class DialogCustom extends BaseHook {
         } catch (Exception e) {
             XposedLog.e(TAG, getPackageName(), e);
         }
+    }
+
+    // 系统设置 37 的单选框在启动后会再应用一次材质，随后异步清空背景透明度。
+    // 只更新已绑定的自定义面板，不重新计算布局，不改变列表项和窗口后景。
+    private void hookMaterialRefresh(Class<?> controller, DialogPanelBackground background) {
+        Method refresh = declared(controller, "setupMaterial");
+        if (!isInstanceSetup(refresh)) return;
+        hookMethod(refresh, new IMethodHook() {
+            @Override
+            public void after(HookParam param) {
+                View panel = getParentPanel(param.getThisObject());
+                if (panel != null) background.onMaterialChanged(panel);
+            }
+        });
     }
 
     private static Method findPanelSetup(Class<?> controller) {

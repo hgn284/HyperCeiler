@@ -26,53 +26,25 @@ import com.sevtinge.hyperceiler.libhook.rules.various.system.CollapseMiuiTitle;
 import com.sevtinge.hyperceiler.libhook.rules.various.system.MiuiAppNoOverScroll;
 import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
 
-import java.util.Arrays;
-import java.util.HashSet;
-
 @HookBase(targetPackage = "VariousSystemApps")
 public class VariousSystemApps extends BaseLoad {
-    Class<?> mHelpers;
-    String mPackageName;
-    boolean isMiuiApps;
-
     @Override
     public void onPackageLoaded() {
-        mPackageName = getPackageName();
-        isMiuiApps = mPackageName.startsWith("com.miui") || mPackageName.startsWith("com.xiaomi") || miuiDialogCustomApps.contains(mPackageName);
-        initHook(new DialogCustom(), isMiuiDialogCustom());
-        initHook(new MiuiAppNoOverScroll(), isMiuiOverScrollApps());
-        initHook(new CollapseMiuiTitle(), isCollapseMiuiTitleApps());
+        String name = getPackageName();
+        // 三个通用功能共用这一组系统应用，仅弹窗还覆盖小米应用前缀。
+        boolean shared = switch (name) {
+            case "com.android.fileexplorer", "com.android.providers.downloads.ui", "com.android.settings" -> true;
+            default -> false;
+        };
+        boolean dialog = shared || name.startsWith("com.miui") || name.startsWith("com.xiaomi");
+        initHook(new DialogCustom(), dialog && isMiuiDialogCustom());
+        initHook(new MiuiAppNoOverScroll(), shared && PrefsBridge.getBoolean("various_no_overscroll"));
+        initHook(new CollapseMiuiTitle(), shared && PrefsBridge.getStringAsInt("various_collapse_miui_title", 0) != 0);
     }
 
-    private boolean isMiuiOverScrollApps() {
-        return PrefsBridge.getBoolean("various_no_overscroll") && miuiOverScrollApps.contains(mPackageName);
-    }
-
-    private boolean isMiuiDialogCustom() {
-        return isMiuiApps && (PrefsBridge.getStringAsInt("various_dialog_gravity", 0) != 0
+    private static boolean isMiuiDialogCustom() {
+        return PrefsBridge.getStringAsInt("various_dialog_gravity", 0) != 0
             || PrefsBridge.getBoolean("various_dialog_window_blur")
-            || DialogCustom.hasCustomBackground());
+            || DialogCustom.hasCustomBackground();
     }
-
-    private boolean isCollapseMiuiTitleApps() {
-        return PrefsBridge.getStringAsInt("various_collapse_miui_title", 0) != 0 && collapseMiuiTitleApps.contains(mPackageName);
-    }
-
-    HashSet<String> miuiOverScrollApps = new HashSet<>(Arrays.asList(
-        "com.android.fileexplorer",
-        "com.android.providers.downloads.ui",
-        "com.android.settings"
-    ));
-
-    HashSet<String> miuiDialogCustomApps = new HashSet<>(Arrays.asList(
-        "com.android.fileexplorer",
-        "com.android.providers.downloads.ui",
-        "com.android.settings"
-    ));
-
-    HashSet<String> collapseMiuiTitleApps = new HashSet<>(Arrays.asList(
-        "com.android.fileexplorer",
-        "com.android.providers.downloads.ui",
-        "com.android.settings"
-    ));
 }

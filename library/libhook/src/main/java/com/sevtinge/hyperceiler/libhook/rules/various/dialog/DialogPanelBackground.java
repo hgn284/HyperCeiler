@@ -4,8 +4,10 @@ package com.sevtinge.hyperceiler.libhook.rules.various.dialog;
 import android.graphics.drawable.Drawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.view.View;
 
+import com.sevtinge.hyperceiler.libhook.BuildConfig;
 import com.sevtinge.hyperceiler.libhook.base.BaseHook;
 import com.sevtinge.hyperceiler.libhook.utils.hookapi.blur.BlurUtils;
 
@@ -32,11 +34,28 @@ final class DialogPanelBackground {
         WeakReference<Binding> ref = bindings.get(panel);
         Binding binding = ref == null ? null : ref.get();
         if (binding == null) {
+            trace("绑定面板");
             binding = new Binding();
             panel.addOnAttachStateChangeListener(binding);
             bindings.put(panel, new WeakReference<>(binding));
         }
         if (panel.isAttachedToWindow()) binding.onViewAttachedToWindow(panel);
+    }
+
+    // 只在调试版显式打开日志时记录固定阶段名，避免写入弹窗内容和配置值。
+    private static void trace(String phase) {
+        if (BuildConfig.DEBUG && Log.isLoggable("HCDialogPanel", Log.DEBUG)) {
+            Log.d("HCDialogPanel", phase);
+        }
+    }
+
+    void onMaterialChanged(View panel) {
+        if (closed || Looper.myLooper() != Looper.getMainLooper()) return;
+        WeakReference<Binding> ref = bindings.get(panel);
+        Binding binding = ref == null ? null : ref.get();
+        if (binding == null || binding.installed == null || binding.installed != panel.getBackground()) return;
+        trace("材质刷新");
+        binding.updateMaterial(panel, false);
     }
 
     private void close() {
@@ -107,6 +126,7 @@ final class DialogPanelBackground {
                 if (active == restore) return;
                 material.write().invoke(panel, restore);
                 restoreMaterial = !restore;
+                trace(restore ? "恢复材质" : "暂停材质");
             } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
                 // 部分系统虽提供同名方法，调用时仍可能拒绝。圆角和普通背景继续工作。
             }
@@ -138,7 +158,10 @@ final class DialogPanelBackground {
             }
             try {
                 BlurUtils.PanelStyle style = BlurUtils.createPanelStyle(panel, key);
-                if (closed || style == null) return;
+                if (closed || style == null) {
+                    trace("未安装背景");
+                    return;
+                }
                 previous = panel.getBackground();
                 panel.setBackground(style.background());
                 installed = style.background();
@@ -147,11 +170,13 @@ final class DialogPanelBackground {
                 if (modernPanel) {
                     corners = Property.resolve(type, "CornerRadius", float.class);
                 }
+                trace(modernPanel ? "新版面板" : "普通面板");
                 radius = style.radius();
                 updateMaterial(panel, false);
                 updateCorners(panel, false);
             } catch (Exception | LinkageError ignored) {
                 // 创建模糊背景失败时保留原面板。
+                trace("背景创建异常");
             }
         }
 

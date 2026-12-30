@@ -64,6 +64,10 @@ public class HomePageFragment extends BasePreferenceFragment implements OnComple
     private static final String TAG = "HomePageFragment";
     private static final long TIP_AUTO_REFRESH_INTERVAL_MS = 30_000L;
 
+    // 快速输入时合并尚未执行的请求。已在执行的查询用序号识别，清空、退出或重建后不再回写。
+    private static final int SEARCH_DELAY_MS = 60;
+    private volatile int mSearchGeneration;
+
     public static int getHomeHeadersResourceId() {
         return R.xml.settings_header;
     }
@@ -81,9 +85,6 @@ public class HomePageFragment extends BasePreferenceFragment implements OnComple
     private RecyclerView mListView;
 
     private String mSearchText;
-    // 快速输入时合并尚未执行的请求。已在执行的查询用序号识别，清空、退出或重建后不再回写。
-    private static final int SEARCH_DELAY_MS = 60;
-    private volatile int mSearchGeneration;
     private List<String> mSearchHistoryLists = new ArrayList<>();
     private SearchResultAdapter mSearchAdapter;
 
@@ -132,7 +133,9 @@ public class HomePageFragment extends BasePreferenceFragment implements OnComple
     private final TextWatcher mTextWatcher = new TextWatcher() {
 
         @Override
-        public void afterTextChanged(Editable s) {}
+        public void afterTextChanged(Editable s) {
+            // 已在文字变化时提交查询，避免在此重复调度。
+        }
 
         @Override
         public void beforeTextChanged(CharSequence s, int start, int count, int after) {}

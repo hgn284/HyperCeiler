@@ -8,8 +8,16 @@ from pathlib import Path
 from dialog_blur import STUBS, JAVA, BASE
 
 STUBS = dict(STUBS)
+del STUBS[BASE+'base.DialogTest']
 del STUBS[BASE+'rules.various.dialog.DialogPanelBackground'], STUBS[BASE+'utils.hookapi.blur.BlurUtils']
 STUBS.update({
+    BASE+'BuildConfig': 'public class BuildConfig {public static final boolean DEBUG=true;}',
+    'android.util.Log': """
+public class Log {
+    public static final int DEBUG=3;
+    public static boolean isLoggable(String tag,int level){return true;}
+    public static int d(String tag,String stage){return 0;}
+}""",
     'android.content.Context': 'public class Context {}',
     'androidx.annotation.NonNull': 'public @interface NonNull {}',
     'android.text.TextUtils': 'public class TextUtils {public static boolean isEmpty(String s){return s==null||s.isEmpty();}}',
@@ -152,6 +160,7 @@ STUBS[base]=STUBS[base].replace('Controller {public', 'Controller {public Object
     public static class Clipped extends Controller {
         public void setupView(boolean a,boolean b,boolean c,float d){}
         public void determineCornerRadius(){}
+        public void setupMaterial(){}
     }
     public static class Mixed extends Controller {
         public void setupView(boolean a,boolean b,boolean c,float d){}
@@ -162,13 +171,18 @@ STUBS[base]=STUBS[base].replace('Controller {public', 'Controller {public Object
     }
     public static class Old extends Controller {public void setupDialogPanel(android.content.res.Configuration c){}}
     public static class Current extends Controller {public void setupDialogPanel(int other){} public void updateDialogPanel(){}}
-    public static IMethodHook panel,insets;
+    public static IMethodHook panel,insets,material;
     public static boolean setup;
     public static java.util.List<Runnable> cleanups=new java.util.ArrayList<>();
     public static void registerHotReloadCleanup(Runnable r){cleanups.add(r);}
     public static void unload(){cleanups.forEach(Runnable::run);cleanups.clear();}
     """).replace('null : Controller.class','null : (model!=null?model:(legacy ? Old.class : Current.class))').replace(
     'hookMethod(java.lang.reflect.Method m,IMethodHook h){panels++;}',"""hookMethod(java.lang.reflect.Method m,IMethodHook h){
+        if(m.getName().equals("setupMaterial")){
+            assert model==Clipped.class && m.getParameterCount()==0 && material==null;
+            material=h;
+            return;
+        }
         panels++;
         if(model!=null){
             assert m.getDeclaringClass()==model;
@@ -209,7 +223,7 @@ import io.github.lingqiqi5211.ezhooktool.core.java.Methods;
 import io.github.lingqiqi5211.ezhooktool.xposed.common.HookParam;
 public class PanelTest {
     static void hook(int gravity,boolean custom,boolean window){
-        BaseHook.panel=BaseHook.insets=null;BaseHook.panels=0;BaseHook.constructor=null;
+        BaseHook.panel=BaseHook.insets=BaseHook.material=null;BaseHook.panels=0;BaseHook.constructor=null;
         PrefsBridge.gravity=gravity;PrefsBridge.custom=custom;PrefsBridge.blur=window;
         new VariousSystemApps().onPackageLoaded();
     }
@@ -332,6 +346,55 @@ public class PanelTest {
         BaseHook.model=null;
     }
     // 新版材质延迟到面板挂载后绘制。通过模拟该顺序检查实色和模糊背景是否会被清空。
+    static void checkMaterialRestart(){
+        BaseLoad.pkg="com.android.settings";
+        BaseHook.model=BaseHook.Clipped.class;
+        hook(1,false,false);
+        assert BaseHook.material==null;
+        hook(0,false,true);
+        assert BaseHook.material==null;
+        PrefsBridge.tint=0xff2779b2;
+        int count=0;
+        for(boolean blur:new boolean[]{false,true})
+        for(boolean later:new boolean[]{false,true})
+        for(boolean foreign:new boolean[]{false,true})
+        for(boolean modern:new boolean[]{false,true}){
+            hook(0,true,false);
+            PrefsBridge.frost=blur;
+            View v=modern?new miuix.appcompat.internal.widget.DialogParentPanel2():new View();
+            var c=new BaseHook.Clipped();c.mParentPanel=v;
+            var event=new HookParam(c);
+            var original=v.background;
+            var callback=BaseHook.material;
+            // 首次装配可能早于面板绑定。此时保留宿主效果，不能抢先创建背景。
+            if(callback!=null)callback.after(event);
+            assert v.observers.isEmpty() && v.updates==0;
+            if(!later)v.attach();
+            BaseHook.panel.after(event);
+            if(later)v.attach();
+            var own=v.background;
+            if(foreign)v.setBackground(new Drawable());
+            var current=v.background;
+            int changes=v.updates;
+            v.material=true;
+            // 设置在启动后重新应用材质，后续任务会把当前背景设为透明。
+            for(int i=0;i<100;i++)if(callback!=null)callback.after(event);
+            if(modern && v.material)v.background.color=0;
+            if(modern && !foreign){
+                assert own.color==PrefsBridge.tint:"设置重新应用材质后底色丢失";
+                assert !v.material && v.materialWrites==1;
+            }else assert v.material && v.materialWrites==0;
+            assert v.observers.size()==1 && v.updates==changes && v.background==current;
+            if(later)v.detach();
+            BaseHook.unload();
+            if(callback!=null)callback.after(event);
+            assert v.material && v.observers.isEmpty();
+            assert v.background==(foreign?current:original);
+            count++;
+        }
+        BaseHook.model=null;PrefsBridge.frost=false;
+        System.out.println("启动后重新应用材质、外部背景和卸载 "+count+" 组通过");
+    }
     static void checkMaterial(){
         BaseLoad.pkg="com.android.providers.downloads.ui";
         BaseHook.model=BaseHook.Clipped.class;
@@ -376,6 +439,7 @@ public class PanelTest {
     public static void main(String[] argv){
         checkModern();
         checkMaterial();
+        checkMaterialRestart();
         checkBackgrounds();
         BaseLoad.pkg="third.party";
         hook(0,true,false);assert BaseHook.panel==null;

@@ -58,10 +58,17 @@ public class XposedLog {public static void i(Object... args){} public static voi
 """,
     'com.sevtinge.hyperceiler.common.utils.PrefsBridge': """
 public class PrefsBridge {
-    public static boolean blur;
+    public static boolean blur,overscroll,collapse;
+    public static int checks;
     public static int gravity, radius;
-    public static boolean getBoolean(String k){return k.equals("various_dialog_window_blur") && blur;}
-    public static int getStringAsInt(String k,int d){return k.equals("various_dialog_gravity") ? gravity : d;}
+    public static boolean getBoolean(String k){
+        if(k.equals("various_no_overscroll")){checks++;return overscroll;}
+        return k.equals("various_dialog_window_blur") && blur;
+    }
+    public static int getStringAsInt(String k,int d){
+        if(k.equals("various_collapse_miui_title")){checks++;return collapse?1:0;}
+        return k.equals("various_dialog_gravity") ? gravity : d;
+    }
     public static int getInt(String k,int d){return k.equals("various_dialog_window_blur_radius") ? radius : d;}
 }
 """,
@@ -72,6 +79,7 @@ public class PrefsBridge {
 class DialogPanelBackground {
     DialogPanelBackground(String key){}
     void bind(android.view.View v){}
+    void onMaterialChanged(android.view.View v){}
 }
 """,
     BASE+'utils.hookapi.blur.BlurUtils': 'public class BlurUtils {public BlurUtils(Object... args){}}',
@@ -86,8 +94,10 @@ public abstract class BaseLoad {
     public abstract void onPackageLoaded();
     public static String pkg;
     protected String getPackageName(){return pkg;}
-    public static boolean loaded;
+    public static boolean loaded,scroll,title;
     protected void initHook(Object hook,boolean enabled){
+        if(hook instanceof com.sevtinge.hyperceiler.libhook.rules.various.system.MiuiAppNoOverScroll)scroll=enabled;
+        if(hook instanceof com.sevtinge.hyperceiler.libhook.rules.various.system.CollapseMiuiTitle)title=enabled;
         if(enabled && hook instanceof BaseHook h){ loaded=true; h.init(); }
     }
 }
@@ -146,6 +156,25 @@ public class DialogTest {
                 BaseHook.constructor.after(new HookParam(host));
             }
         }
+        PrefsBridge.blur=true;
+        BaseHook.missing=false;
+        PrefsBridge.gravity=0;
+        for(String pkg:new String[]{"com.android.settings","com.android.fileexplorer","com.android.providers.downloads.ui",
+            "com.miui.home","com.xiaomi.test","com.android.settings.other","unrelated.app"})
+        for(boolean scroll:new boolean[]{false,true})
+        for(boolean title:new boolean[]{false,true}){
+            boolean shared=pkg.equals("com.android.settings")||pkg.equals("com.android.fileexplorer")
+                ||pkg.equals("com.android.providers.downloads.ui");
+            BaseLoad.pkg=pkg;
+            BaseLoad.loaded=false;
+            PrefsBridge.overscroll=scroll;
+            PrefsBridge.collapse=title;
+            new VariousSystemApps().onPackageLoaded();
+            assert BaseLoad.loaded==(shared||pkg.startsWith("com.miui")||pkg.startsWith("com.xiaomi"));
+            assert BaseLoad.scroll==(shared&&scroll) && BaseLoad.title==(shared&&title);
+        }
+        assert PrefsBridge.checks==168;
+        System.out.println("通用设置读取次数 "+PrefsBridge.checks);
         System.out.println("通过 216 组弹窗默认位置、像素半径、作用范围和回退检查。");
     }
 }
