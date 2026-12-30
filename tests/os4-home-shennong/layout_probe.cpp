@@ -201,11 +201,15 @@ static void check_drop_replay(const Code& code,const GridGeometryFeature& geomet
         const auto segments=nhk::elf::parse_program_segments(image);
         assert(segments);
         for(const auto& p:*segments)if(p.type==4) {
-            image[p.offset+16]^=std::byte{1};
-            const auto other=Code::parse(image);
-            image[p.offset+16]^=std::byte{1};
-            assert(other&&!other->supports_padding_getter());
-            assert(!grid_geometry_feature(*other));
+            // 两版标识的前缀相同。头部、前缀、中段或末字节单独变化都必须拒绝。
+            assert(p.filesz==32);
+            for(const auto index:{12,16,20,31}) {
+                image[p.offset+index]^=std::byte{1};
+                const auto other=Code::parse(image);
+                image[p.offset+index]^=std::byte{1};
+                assert(other&&!other->supports_padding_getter());
+                assert(!grid_geometry_feature(*other));
+            }
         }
     }
     for(bool valid : {true,false}) {
@@ -518,13 +522,18 @@ int main(int argc, char** argv) {
         }
     }
     if(capacity)check_capacity(code,*capacity,image);
-    check("big_folder_size",geometry&&check_big_folder(geometry->fields,image));
-    check("folder_geometry",geometry&&check_folder_geometry(*geometry,image));
-    if(geometry) {
-        const auto position=dock_position_feature(code,grid);
-        assert(position);
-        check_dock_position(*geometry,*position,image);
+    // 文件夹与底栏会依次读取测试数据。缺少布局时不能把这些行当作标题数据。
+    if(!geometry) {
+        check("big_folder_size",false);
+        check("folder_geometry",false);
+        std::cerr<<"工作区布局未匹配，停止读取后续布局样本。\n";
+        return 1;
     }
+    check("big_folder_size",check_big_folder(geometry->fields,image));
+    check("folder_geometry",check_folder_geometry(*geometry,image));
+    const auto position=dock_position_feature(code,grid);
+    assert(position);
+    check_dock_position(*geometry,*position,image);
     uint32_t a = 0, b = 0;
     check_desktop_title(code);
     check("folder_center_agreement", home_layout::folder_center_pool(roots[1], a)

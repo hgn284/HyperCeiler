@@ -110,18 +110,23 @@ public:
         }
         Code result;
         result.functions_.reserve(distinct);
-        // The dedicated workspace-padding replay is verified only for the
-        // 8.01.03.343 launcher. Its read-only GNU build-id is an additional
-        // restriction, never a substitute for producer and consumer checks.
-        constexpr unsigned char note[]={
-            4,0,0,0,16,0,0,0,3,0,0,0,'G','N','U',0,
+        // 桌面 343 和 344 分别核对完整构建标识。布局读写关系和两种格位仍须独立匹配。
+        constexpr unsigned char header[]={4,0,0,0,16,0,0,0,3,0,0,0,'G','N','U',0};
+        constexpr unsigned char build343[]={
             0x4f,0x1b,0xda,0xed,0xd0,0x2a,0xb1,0x1a,0xfb,0x2d,0xd5,0xed,0x3b,0x6d,0x51,0x39};
+        constexpr unsigned char build344[]={
+            0x4f,0x1b,0xda,0xed,0xe8,0xaf,0x41,0xc4,0xfb,0x2d,0xd5,0xed,0xe5,0x60,0x7f,0x78};
+        static_assert(sizeof(build343)==16 && sizeof(build344)==16);
+        constexpr size_t note_size=sizeof(header)+sizeof(build343);
         unsigned notes=0;
         for(const auto& p:*segments)if(p.type==4) {
-            ++notes;
-            result.padding_image_=p.flags==nhk::elf::kFlagRead&&p.filesz==sizeof(note)
-                &&p.offset<=image.size()&&sizeof(note)<=image.size()-p.offset
-                &&!std::memcmp(image.data()+p.offset,note,sizeof(note));
+            if(++notes!=1 || p.flags!=nhk::elf::kFlagRead || p.filesz!=note_size
+                || p.offset>image.size() || note_size>image.size()-p.offset) break;
+            const auto* note=image.data()+p.offset;
+            if(std::memcmp(note,header,sizeof(header))) break;
+            const auto* id=note+sizeof(header);
+            result.padding_image_=!std::memcmp(id,build343,sizeof(build343))
+                || !std::memcmp(id,build344,sizeof(build344));
         }
         result.padding_image_&=notes==1;
         for (const auto& range : ranges) {
