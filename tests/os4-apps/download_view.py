@@ -221,6 +221,36 @@ public class Check extends AlwaysShowDownloadLink {
         need(s.link.current.equals(t.uri)&&!s.link.compact);
         s=new Screen();s.link.current=t.uri;apply(s,t,t,null);
         need(s.link.writes==0&&!s.link.compact);
+        // 同时覆盖首次绑定和展开后的重绑，校验原厂样式变化时不会覆盖文本。
+        int matrix=0;
+        for (boolean wasExpanded:new boolean[]{false,true}) {
+            for (boolean single:new boolean[]{false,true}) {
+                for (int limit:new int[]{1,2,Integer.MAX_VALUE}) {
+                    for (TruncateAt ellipsis:new TruncateAt[]{null,TruncateAt.MIDDLE,TruncateAt.END}) {
+                        for (boolean valid:new boolean[]{false,true}) {
+                            Screen page=new Screen();
+                            Task entry=new Task();
+                            if(wasExpanded)apply(page,entry,entry,null);
+                            page.link.compact=single;page.link.max=limit;page.link.ell=ellipsis;
+                            page.link.current="原厂";
+                            int writes=page.link.writes;
+                            entry.uri=valid?"https://example.invalid/live":"content://example.invalid/sample";
+                            apply(page,entry,entry,null);
+                            boolean keep=wasExpanded && !single && limit==Integer.MAX_VALUE && ellipsis==null;
+                            boolean standard=single && limit==1 && ellipsis==TruncateAt.MIDDLE;
+                            boolean write=valid && (keep || standard);
+                            need(page.link.writes==writes+(write?1:0));
+                            need(page.link.current.equals(write?entry.uri:"原厂"));
+                            if(write)need(!page.link.compact && page.link.ell==null && page.link.max==Integer.MAX_VALUE);
+                            else if(keep)need(page.link.compact && page.link.ell==TruncateAt.MIDDLE && page.link.max==1);
+                            else need(page.link.compact==single && page.link.ell==ellipsis && page.link.max==limit);
+                            matrix++;
+                        }
+                    }
+                }
+            }
+        }
+        System.out.println("绑定与样式组合 "+matrix+" 组");
         System.out.println("通过 "+checks+" 项下载详情显示检查");
     }
 }''')
