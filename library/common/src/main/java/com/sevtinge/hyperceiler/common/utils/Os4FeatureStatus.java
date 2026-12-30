@@ -522,6 +522,12 @@ public final class Os4FeatureStatus {
             case "prefs_key_home_title_minus_dim_alpha":
             // 原厂长按菜单已模糊背景，但底板不透明度在 255、80、255 间切换时，四个快捷项左右内缘的颜色均未变化。
             case "prefs_key_home_other_shortcut_background_blur_custom":
+            // 四代原生桌面未接入旧版返回区域限制。开启后从屏幕上部边缘滑动仍然返回，与关闭时相同。
+            case "prefs_key_home_navigation_disable_full_screen_back_gesture":
+            // 四代原生桌面没有沿用旧版进度计算。开启后左右侧滑动 280 像素即达到满进度，行程没有延长。
+            case "prefs_key_home_navigation_predictive_progress":
+            // 四代原生桌面未接入旧版触觉控制。实测禁用后仍振动，增强后每次滑返仍仅有一次桌面振动。
+            case "prefs_key_home_gesture_back_haptic":
                 return HIDDEN_NATIVE_HOME;
 
             // 已确认适配失败，隐藏对应入口。
