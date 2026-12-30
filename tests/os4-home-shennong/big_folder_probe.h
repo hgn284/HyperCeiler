@@ -85,8 +85,11 @@ static void check_big_folder_replay(const home_layout::GridFieldOffsets& fields,
     }
 }
 
-static bool check_big_folder(const home_layout::GridFieldOffsets& fields,const std::vector<std::byte>& image) {
+static bool check_big_folder(const home_layout::features::GridGeometryFeature& geometry,
+                             const std::vector<std::byte>& image) {
     using namespace home_layout;
+    const auto& fields=geometry.fields;
+    uint32_t declared=0;
     std::array<home_dynamic::Body,5> b;
     std::array<home_dynamic::Body,2> helpers;
     uint32_t va[5]{},helper_va[2]{};
@@ -99,10 +102,14 @@ static bool check_big_folder(const home_layout::GridFieldOffsets& fields,const s
         out.resize(span/4);
         std::memcpy(out.data(),image.data()+offset,span);
     };
-    for(unsigned i=0;i<b.size();++i)read(va[i],b[i]);
+    for(unsigned i=0;i<b.size();++i) {
+        read(va[i],b[i]);
+        if (i==3) assert(std::cin>>declared);
+    }
     read(dock.check_va,check);
     read(dock.getter_va,dock.words);
     for(unsigned i=0;i<helpers.size();++i)read(helper_va[i],helpers[i]);
+    if (!features::folder_config_body(geometry,va[3],declared,b[3])) return false;
     BigFolderSizeSites f;
     if(!big_folder_size_sites(b,check,fields,f,&dock)){std::cerr<<"Failed big folder size sites\n";return false;}
     if(!big_folder_preview_sites(b[0],va[0],helpers,helper_va,f)){std::cerr<<"Failed big folder previews\n";return false;}

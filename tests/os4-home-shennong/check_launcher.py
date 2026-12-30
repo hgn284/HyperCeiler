@@ -65,6 +65,7 @@ def symbol_input(image, scratch, runtime):
     runtime_roots = BIG_FOLDER + FOLDER_GEOMETRY
     names = ROOTS + ANIMATION + runtime_roots + DOCK
     addresses, roots = set(), {}
+    config_size = 0
     for row in output.splitlines():
         cells = row.split()
         if len(cells) < 8 or cells[3] != "FUNC":
@@ -73,6 +74,8 @@ def symbol_input(image, scratch, runtime):
         if not text[3] <= va < text[3] + text[5]:
             continue
         addresses.add(va)
+        if cells[7] == "GridController.currentConfig":
+            config_size = int(cells[2], 0)
         if (cells[7] in names or cells[7] in DESKTOP_TITLE) and roots.setdefault(cells[7], va) != va:
             raise ValueError(f"Ambiguous root: {cells[7]}")
     addresses = sorted(addresses)
@@ -89,7 +92,9 @@ def symbol_input(image, scratch, runtime):
     for name in runtime_roots + DOCK:
         va = roots[name]
         span = addresses[bisect_right(addresses, va)] - va
-        rows.append(f"{va} {span} {va - text[3] + text[4]}")
+        # 保留原跨度的独立核对，两个文件夹配置角色另传声明长度。
+        size = f" {config_size}" if name == "GridController.currentConfig" else ""
+        rows.append(f"{va} {span} {va - text[3] + text[4]}{size}")
     # An ELF name by itself is insufficient. Feed exactly the spans admitted
     # by the real registry and independently cross-check them with readelf.
     start = len(rows) - len(DOCK) - len(runtime_roots)

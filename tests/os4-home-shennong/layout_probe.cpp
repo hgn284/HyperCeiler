@@ -529,7 +529,7 @@ int main(int argc, char** argv) {
         std::cerr<<"工作区布局未匹配，停止读取后续布局样本。\n";
         return 1;
     }
-    check("big_folder_size",check_big_folder(geometry->fields,image));
+    check("big_folder_size",check_big_folder(*geometry,image));
     check("folder_geometry",check_folder_geometry(*geometry,image));
     const auto position=dock_position_feature(code,grid);
     assert(position);

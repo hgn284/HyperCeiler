@@ -4,6 +4,8 @@
 #include "home_grid_autofit.h"
 #include "home_drop_geometry.h"
 #include "home_scalar_feature_resolver.h"
+#include <algorithm>
+#include <array>
 #include <optional>
 
 namespace home_layout::features {
@@ -58,7 +60,22 @@ struct GridGeometryFeature {
     std::array<home_dynamic::GeometryFrame,3> frames{};
     std::array<uint32_t,3> patches{},sizes{};
     DropGeometryContract landing{};
+    // 只保留工作区已核实的配置读取体，供两种文件夹布局独立复核。
+    std::array<uint32_t,25> config_words{};
 };
+
+// 桌面 344 的下一个具名函数和当前配置之间还有其他内容。只有同一配置、
+// 声明长度、完整内容均与工作区一致时才使用更短的边界。旧布局保持原跨度。
+inline bool folder_config_body(const GridGeometryFeature& grid, uint32_t address,
+                               uint32_t declared, home_dynamic::Body& body) {
+    if (!grid.landing.padding_getter) return true;
+    const auto& words = grid.config_words;
+    if (!grid.current || grid.current != address || !grid.landing.padding_target
+        || declared != words.size() * sizeof(uint32_t) || body.size() < words.size()
+        || !std::equal(words.begin(), words.end(), body.begin())) return false;
+    body.resize(words.size());
+    return true;
+}
 // Use the exact same currentConfig, Rx.value and proven padding getter as
 // the workspace landing. The new profile is unreachable without that proof.
 template<class Read>
@@ -300,6 +317,10 @@ inline std::optional<GridGeometryFeature> grid_geometry_feature(const Code& code
                     next.patches[0]=cell.patch;next.patches[1]=item.patch;
                     next.sizes[0]=uint32_t(cell.fn->words.size()*4);next.sizes[1]=uint32_t(item.fn->words.size()*4);
                     next.landing=landing;
+                    if (landing.padding_getter) {
+                        if (current_body.size() != next.config_words.size()) continue;
+                        std::copy(current_body.begin(),current_body.end(),next.config_words.begin());
+                    }
                     bool ambiguous=false;
                     for(const auto& dock:hotseats) {
                         auto candidate=fields;

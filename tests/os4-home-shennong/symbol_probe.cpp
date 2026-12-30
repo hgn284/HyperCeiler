@@ -56,7 +56,9 @@ int main(int argc,char** argv) {
             std::cerr<<"Unregistered or rejected runtime root "<<argv[i]<<'\n';
             return 1;
         }
-        std::cout<<va<<" "<<span<<" "<<va<<'\n';
+        std::cout<<va<<" "<<span<<" "<<va;
+        if (!std::strcmp(argv[i],"GridController.currentConfig")) std::cout<<" "<<size;
+        std::cout<<'\n';
     }
     uint32_t leaf=0,size=0;
     constexpr auto name="FolderIconGetxController.isInHotseat";

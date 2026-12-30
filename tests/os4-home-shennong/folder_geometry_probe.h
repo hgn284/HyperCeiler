@@ -103,7 +103,7 @@ static bool check_folder_geometry(const home_layout::features::GridGeometryFeatu
                                   const std::vector<std::byte>& image) {
     using namespace home_layout;
     using home_dynamic::Body;
-    uint32_t va[8]{};
+    uint32_t va[8]{},declared=0;
     std::array<Body,8> bodies;
     const auto read=[&](uint32_t addr,size_t size,Body& out){
         if(addr>image.size()||size>(image.size()-addr)/4)return false;
@@ -115,6 +115,33 @@ static bool check_folder_geometry(const home_layout::features::GridGeometryFeatu
         size_t span,offset;
         assert(std::cin>>va[i]>>span>>offset);
         assert(span&&span<=0x4000&&!(span&3)&&va[i]==offset&&read(va[i],span/4,bodies[i]));
+        if (i==2) assert(std::cin>>declared);
+    }
+    const auto original=bodies[2];
+    if (!features::folder_config_body(geometry,va[2],declared,bodies[2])) return false;
+    if (geometry.landing.padding_getter) {
+        // 在正常输入和额外长的相邻跨度上分别验证。所有反例都必须原样拒绝。
+        auto extended=original;
+        extended.push_back(0);
+        assert(features::folder_config_body(geometry,va[2],declared,extended) && extended==bodies[2]);
+        const auto refuse=[&](uint32_t role,uint32_t size,Body body) {
+            const auto saved=body;
+            assert(!features::folder_config_body(geometry,role,size,body) && body==saved);
+        };
+        refuse(va[2]+4,declared,original);
+        refuse(va[2],0,original);
+        refuse(va[2],declared-4,original);
+        refuse(va[2],declared+4,original);
+        auto shorter=bodies[2];
+        shorter.pop_back();
+        refuse(va[2],declared,shorter);
+        for (size_t i=0;i<bodies[2].size();++i) {
+            auto wrong=original;
+            wrong[i]^=1;
+            refuse(va[2],declared,wrong);
+        }
+    } else {
+        assert(original==bodies[2]);
     }
     FolderGeometryContract contract;
     if(!features::folder_geometry_from_roots(va,bodies,geometry,contract,read))return false;

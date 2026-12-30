@@ -3599,6 +3599,18 @@ bool bind_folder_layout() {
 home_layout::BigFolderSizeSites g_big_folder_size_fields{};
 bool g_big_folder_size_bound = false, g_big_folder_size_checked = false;
 uintptr_t g_big_folder_size_begin = 0, g_big_folder_size_end = 0;
+// 仅文件夹尺寸与归位共用。其他角色沿用完整的相邻函数跨度。
+static bool read_folder_layout_body(const char* name, uint32_t& address, uint32_t& span,
+                                    home_dynamic::Body& body) {
+    uint32_t declared = 0;
+    if (!home_layout_engine::HomeLayoutEngineFindSymbol(name, &address, &declared)
+        || !dartscan::function_span(address, &span)
+        || !dart_function_words(address, span, body)) return false;
+    if (std::strcmp(name, "GridController.currentConfig") != 0) return true;
+    return g_runtime_features.geometry && home_layout::features::folder_config_body(
+        *g_runtime_features.geometry, address, declared, body);
+}
+
 bool bind_big_folder_size() {
     if(g_big_folder_size_bound)return true;
     if(!g_dart||g_big_folder_size_checked)return false;
@@ -3608,9 +3620,8 @@ bool bind_big_folder_size() {
         "FolderIconGetxController.folderIconSize","GridController.currentConfig","RxObjectMixin.value"};
     std::array<std::vector<uint32_t>,5> bodies;
     uint32_t vas[5]{},spans[5]{};
-    for(unsigned i=0;i<5;++i){uint32_t ignored=0;
-        if(!home_layout_engine::HomeLayoutEngineFindSymbol(names[i],&vas[i],&ignored)
-            ||!dartscan::function_span(vas[i],&spans[i])||!dart_function_words(vas[i],spans[i],bodies[i]))return false;
+    for (unsigned i=0;i<5;++i) {
+        if (!read_folder_layout_body(names[i],vas[i],spans[i],bodies[i])) return false;
     }
     uint32_t check=0,ignored=0,span=0;std::vector<uint32_t> check_body;
     if(!home_layout_engine::HomeLayoutEngineFindSymbol("FolderIconGetxController.checkOrUpdateStrategy",&check,&ignored)
@@ -3662,9 +3673,10 @@ void bind_folder_geometry() {
         "GridController.currentConfig","Inst|find","WidgetPositionUtil.transformPointX",
         "RxObjectMixin.value","SwipeController.isRtl","Offset.translate"};
     uint32_t va[8]{};std::array<std::vector<uint32_t>,8> bodies;
-    for(unsigned i=0;i<8;++i){uint32_t size=0,span=0;
-        if(!home_layout_engine::HomeLayoutEngineFindSymbol(names[i],&va[i],&size)
-            ||!dartscan::function_span(va[i],&span)||!dart_function_words(va[i],span,bodies[i]))return;}
+    for (unsigned i=0;i<8;++i) {
+        uint32_t span=0;
+        if (!read_folder_layout_body(names[i],va[i],span,bodies[i])) return;
+    }
     if(!g_runtime_features.geometry)return;
     const auto& grid=*g_runtime_features.geometry;
     if(home_layout::features::grid_field_identity(grid.fields)!=home_layout::features::grid_field_identity(g_grid_field))return;
