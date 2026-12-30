@@ -187,11 +187,13 @@ STUBS[base]=STUBS[base].replace('Controller {public', 'Controller {public Object
     }""")
 STUBS['miuix.appcompat.internal.widget.DialogParentPanel2'] = """
 public class DialogParentPanel2 extends android.view.View {
-    public float radius=109.5f;
+    private float mRadius=109.5f;
+    public float sample(){return mRadius;}
+    public void hostSet(float value){mRadius=value;}
     public int writes;
     public boolean broken;
-    public float getCornerRadius(){if(broken)throw new IllegalStateException();return radius;}
-    public void setCornerRadius(float value){radius=value;writes++;}
+    public float getCornerRadius(){if(broken)throw new IllegalStateException();return mRadius;}
+    public void setCornerRadius(float value){if(broken)throw new IllegalStateException();mRadius=value;writes++;}
 }"""
 STUBS[BASE+'base.PanelTest']="""
 import android.graphics.drawable.Drawable;
@@ -319,13 +321,13 @@ public class PanelTest {
             BaseHook.panel.after(event);
             assert v.background.color==0xff2779b2 && v.background.corner==54;
             assert v.observers.size()==1 && v.updates==1;
-            assert v.radius==(broken?109.5f:54f) && v.writes==(broken?0:1);
-            v.radius=77.5f;BaseHook.panel.after(event);
-            assert v.radius==(broken?77.5f:54f);
-            if(foreign)v.radius=88;
+            assert v.sample()==(broken?109.5f:54f) && v.writes==(broken?0:1);
+            v.hostSet(77.5f);BaseHook.panel.after(event);
+            assert v.sample()==(broken?77.5f:54f);
+            if(foreign)v.hostSet(88);
             if(attached)v.detach();
             BaseHook.unload();
-            assert v.radius==(foreign?88:77.5f)&&v.background==initial&&v.observers.isEmpty();
+            assert v.sample()==(foreign?88:77.5f)&&v.background==initial&&v.observers.isEmpty();
         }
         BaseHook.model=null;
     }
@@ -442,10 +444,10 @@ public class PanelTest {
 }
 """
 
-def main():
+def check(stubs):
     with tempfile.TemporaryDirectory() as tmp:
         files=[]
-        for name,body in STUBS.items():
+        for name,body in stubs.items():
             pkg,_,cls=name.rpartition('.')
             f=Path(tmp)/(cls+'.java')
             f.write_text(f'package {pkg};\n{body}\n',encoding='utf8')
@@ -455,6 +457,14 @@ def main():
             files.append(JAVA/((BASE+name).replace('.','/')+'.java'))
         subprocess.run(['javac','--release','17','-encoding','UTF-8','-d',tmp,*files],check=True)
         subprocess.run(['java','-ea','-cp',tmp,BASE+'base.PanelTest'],check=True)
+
+def main():
+    check(STUBS)
+    # 系统设置 37 只公开圆角写入方法。用同一组绑定、重入、宿主改写及还原用例验证。
+    panel='miuix.appcompat.internal.widget.DialogParentPanel2'
+    setter_only='\n'.join(line for line in STUBS[panel].splitlines() if 'getCornerRadius(' not in line)
+    assert setter_only != STUBS[panel].rstrip() and 'setCornerRadius(' in setter_only
+    check({**STUBS, panel:setter_only})
 
 if __name__=='__main__':
     main()
