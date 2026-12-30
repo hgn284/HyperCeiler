@@ -37,7 +37,7 @@ for line in text.splitlines():
         pending.clear()
     previous = current
 assert not pending and len(groups) == len(re.findall(r'(?m)^[ \t]*case\b', text)), '存在未归类的设置键'
-assert set(groups.values()) == {'HIDDEN', 'HIDDEN_PHONE', 'HIDDEN_NATIVE_HOME', 'AVAILABLE', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_THEME_IMPORT', 'NATIVE_WALLPAPER', 'NATIVE_VOLUME_BLUR', 'NATIVE_POWER_RANK', 'NATIVE_SETTINGS_ENTRIES', 'NATIVE_HOME_BLUR', 'NATIVE_HOME_NO_WORD', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_HOME', 'LEGACY_CAMERA', 'LEGACY_RECORDER', 'LEGACY_STRONG_TOAST'}
+assert set(groups.values()) == {'HIDDEN', 'HIDDEN_PHONE', 'HIDDEN_NATIVE_HOME', 'AVAILABLE', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_THEME_IMPORT', 'NATIVE_WALLPAPER', 'NATIVE_VOLUME_BLUR', 'NATIVE_POWER_RANK', 'NATIVE_SETTINGS_ENTRIES', 'NATIVE_HOME_BLUR', 'NATIVE_HOME_NO_WORD', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_HOME', 'LEGACY_CAMERA', 'LEGACY_RECORDER'}
 xml_keys = {e.get('{http://schemas.android.com/apk/res/android}key')
             for module in ('app', 'library/core', 'library/common', 'library/libhook')
             for f in (root/module/'src/main/res/xml').glob('*.xml') for e in ElementTree.parse(f).iter()}
@@ -69,11 +69,28 @@ for suffix in ('layout_small_folder_scale',
 for name in ('width', 'margin_bottom'):
     for suffix in ('', '_enable'):
         assert groups['prefs_key_home_layout_searchbar_' + name + suffix] == 'HIDDEN'
-assert groups['prefs_key_home_layout_indicator_margin_bottom'] == 'HIDDEN'
-assert groups['prefs_key_home_layout_indicator_margin_bottom_enable'] == 'HIDDEN'
 assert {k for k, state in groups.items() if state == 'NATIVE_HOME_BLUR'} == {
     'prefs_key_home_folder_blur', 'prefs_key_home_other_shortcut_background_blur',
 }
+# 恢复调节入口和确认通过分开检查，原有依赖保持不变。
+for key in (
+    'prefs_key_system_ui_control_center_tile_super_blur',
+    'prefs_key_mediaeditor_unlock_princess_some_func',
+    'prefs_key_home_title_title_icontitlecustomization',
+    'prefs_key_home_title_title_icontitlecustomization_onoff',
+    'prefs_key_home_folder_horizontal_padding',
+    'prefs_key_home_layout_indicator_margin_bottom',
+    'prefs_key_home_layout_indicator_margin_bottom_enable',
+):
+    assert key not in groups
+for key in (
+    'prefs_key_home_gesture_back_haptic',
+    'prefs_key_home_navigation_back_area_height',
+    'prefs_key_home_navigation_back_area_width',
+    'prefs_key_home_navigation_disable_full_screen_back_gesture',
+    'prefs_key_home_navigation_predictive_progress',
+):
+    assert groups[key] == 'AVAILABLE'
 assert groups['prefs_key_home_drawer_font_hidden'] == 'NATIVE_HOME_NO_WORD'
 assert 'prefs_key_home_other_disable_prestart' not in groups
 assert groups['prefs_key_home_title_title_marquee'] == 'HIDDEN_PHONE'
@@ -83,9 +100,6 @@ assert {k for k, state in groups.items() if state == 'HIDDEN_NATIVE_HOME'} == {
     'prefs_key_home_title_app_dim_alpha',
     'prefs_key_home_title_minus_blur_radius',
     'prefs_key_home_title_minus_dim_alpha',
-    'prefs_key_home_navigation_disable_full_screen_back_gesture',
-    'prefs_key_home_navigation_predictive_progress',
-    'prefs_key_home_gesture_back_haptic',
     'prefs_key_home_widget_corner_radius',
     'prefs_key_home_widget_resizable',
     'prefs_key_home_other_shortcut_background_blur_custom',
@@ -225,7 +239,9 @@ for key in ('system_settings_unlock_ui_mode', 'system_ui_disable_infinitymode_ge
             'home_other_mi_pad_enable_more_setting'):
     assert groups['prefs_key_'+key]=='TABLET_ONLY'
 for size in ('short','long'):
-    assert groups['prefs_key_system_ui_status_bar_strong_toast_test_'+size+'_text']=='LEGACY_STRONG_TOAST'
+    assert groups['prefs_key_system_ui_status_bar_strong_toast_test_'+size+'_text']=='AVAILABLE'
+focus = (root/'library/core/src/main'/package/'hooker/systemui/statusbar/FocusNotificationSettings.java').read_text('utf-8')
+assert '!Os4FeatureStatus.isOs4() && isMoreSmallVersion(200, 2f)' in focus
 assert 'new Os4AppCapabilities(this)' in app
 assert sum(v=='GALLERY_NATIVE' for v in groups.values())==6
 assert sum(v=='FOLD_ONLY' for v in groups.values())==3
@@ -349,8 +365,8 @@ class Check {
    assert isOs4()==expected && !isOs4Tablet();
    assert isUnavailable("prefs_key_home_other_mi_pad_enable_more_setting")==expected;
    assert !isHidden("prefs_key_home_folder_width") && !isExcludedFromIndex("prefs_key_home_folder_width");
-   assert isHidden("prefs_key_home_folder_horizontal_padding")==expected;
-   assert isExcludedFromIndex("prefs_key_home_folder_horizontal_padding")==expected;
+   assert !isHidden("prefs_key_home_folder_horizontal_padding");
+   assert !isExcludedFromIndex("prefs_key_home_folder_horizontal_padding");
    Os4FeatureStatus.initialize(isOs4Version(code),()->true,()->false,()->false);
    assert isOs4Tablet()==expected;
    assert !isUnavailable("prefs_key_home_other_mi_pad_enable_more_setting");
@@ -419,8 +435,7 @@ class Check {
       ||(state.equals("NATIVE_POWER_RANK")&&!tablet&&!fold&&(bits&16384)!=0)
       ||(state.equals("NATIVE_SETTINGS_ENTRIES")&&!tablet&&!fold&&(bits&32768)!=0)
       ||(state.equals("NATIVE_HOME_BLUR")&&!tablet&&!fold&&(bits&65536)!=0)),
-      on&&!tablet&&state.equals("PARTIAL"),on&&((state.equals("LEGACY_STRONG_TOAST")&&!tablet)
-      ||(state.equals("TABLET_ONLY")&&!tablet)||(state.equals("FOLD_ONLY")&&!fold)
+      on&&!tablet&&state.equals("PARTIAL"),on&&((state.equals("TABLET_ONLY")&&!tablet)||(state.equals("FOLD_ONLY")&&!fold)
       ||(state.equals("GALLERY_NATIVE")&&(bits&1)!=0)
       ||(state.equals("LEGACY_USB")&&(bits&128)!=0)
       ||(state.equals("LEGACY_RESIZE")&&(bits&256)!=0)

@@ -29,6 +29,7 @@ import androidx.annotation.NonNull;
 import androidx.preference.Preference;
 import androidx.preference.SwitchPreference;
 
+import com.sevtinge.hyperceiler.common.utils.Os4FeatureStatus;
 import com.sevtinge.hyperceiler.core.R;
 import com.sevtinge.hyperceiler.dashboard.DashboardFragment;
 import com.sevtinge.hyperceiler.libhook.utils.api.TelephonyManager;
@@ -55,6 +56,13 @@ public class TileSettings extends DashboardFragment implements Preference.OnPref
 
     @Override
     public void initPrefs() {
+        if (Os4FeatureStatus.isOs4()) {
+            // 普通磁贴只有轻微色变，尚不能确认高级模糊效果。
+            Preference tileBlur = findPreference("prefs_key_system_ui_control_center_tile_super_blur");
+            if (tileBlur != null) {
+                tileBlur.setSummary(R.string.system_ui_control_center_tile_super_blur_os4_summary);
+            }
+        }
         mFiveG = findPreference("prefs_key_system_control_center_5g_new_tile");
         mRoundedRect = findPreference("prefs_key_system_ui_control_center_rounded_rect");
         mRoundedRectRadius = findPreference("prefs_key_system_ui_control_center_rounded_rect_radius");

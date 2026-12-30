@@ -23,6 +23,7 @@ import static com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isM
 
 import androidx.preference.Preference;
 
+import com.sevtinge.hyperceiler.common.utils.Os4FeatureStatus;
 import com.sevtinge.hyperceiler.core.R;
 import com.sevtinge.hyperceiler.dashboard.DashboardFragment;
 import com.sevtinge.hyperceiler.libhook.utils.hookapi.miuiStringToast.MiuiStringToast;
@@ -44,7 +45,7 @@ public class FocusNotificationSettings extends DashboardFragment {
         mShortToast = findPreference("prefs_key_system_ui_status_bar_strong_toast_test_short_text");
         mLongToast = findPreference("prefs_key_system_ui_status_bar_strong_toast_test_long_text");
 
-        if (isMoreSmallVersion(200, 2f)) {
+        if (!Os4FeatureStatus.isOs4() && isMoreSmallVersion(200, 2f)) {
             setFuncHint(mShortToast, 1);
             setFuncHint(mLongToast, 1);
         }

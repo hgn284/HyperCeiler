@@ -45,8 +45,7 @@ public final class Os4FeatureStatus {
     public static final int NATIVE_HOME_NO_WORD = 23;
     public static final int HIDDEN_NATIVE_HOME = 24;
     public static final int CAPABILITY_LIMIT = HIDDEN_NATIVE_HOME + 1;
-    private static final int LEGACY_STRONG_TOAST = CAPABILITY_LIMIT;
-    private static final int HIDDEN_PHONE = LEGACY_STRONG_TOAST + 1;
+    private static final int HIDDEN_PHONE = CAPABILITY_LIMIT;
     private static final String UNAVAILABLE = "（OS4不适用）";
     private static volatile boolean enabled;
     private static BooleanSupplier tablet;
@@ -105,8 +104,7 @@ public final class Os4FeatureStatus {
     }
 
     private static boolean unavailable(int state) {
-        return state == LEGACY_STRONG_TOAST
-            || (state == TABLET_ONLY && !tablet.getAsBoolean())
+        return (state == TABLET_ONLY && !tablet.getAsBoolean())
             || (state == FOLD_ONLY && !foldable.getAsBoolean())
             || (state == LEGACY_HOME && !tablet.getAsBoolean() && !foldable.getAsBoolean() && capabilities.test(state))
             || ((state == GALLERY_NATIVE || state == LEGACY_USB || state == LEGACY_RESIZE
@@ -224,8 +222,7 @@ public final class Os4FeatureStatus {
     private static int status(String key) {
         int state = rule(key);
         // 这些结论仅来自手机实测。平板保留原入口及依赖，组件自身的能力判断仍按当前设备执行。
-        if ((state == HIDDEN || state == PARTIAL || state == LEGACY_STRONG_TOAST)
-                && tablet.getAsBoolean()) return NORMAL;
+        if ((state == HIDDEN || state == PARTIAL) && tablet.getAsBoolean()) return NORMAL;
         return state;
     }
 
@@ -239,12 +236,6 @@ public final class Os4FeatureStatus {
             // 折叠屏短边格数只作用于折叠布局，不能用直板机短边代替。
             case "prefs_key_home_layout_fold_minor":
                 return FOLD_ONLY;
-
-            // 短文本输出使用旧版测试接口，焦点通知页已按版本禁用，四代保留只读说明，不影响实际通知。
-            case "prefs_key_system_ui_status_bar_strong_toast_test_short_text":
-            // 长文本输出使用同一旧版测试接口，四代不能从此按钮触发，保留原有版本提示。
-            case "prefs_key_system_ui_status_bar_strong_toast_test_long_text":
-                return LEGACY_STRONG_TOAST;
 
             // 侧边栏解锁仅在平板的手机管家进程注册。直板手机保留只读说明，不改动原有开关和其他侧边栏选项。
             case "prefs_key_security_center_unlock_pad_sidebar":
@@ -543,12 +534,6 @@ public final class Os4FeatureStatus {
             case "prefs_key_home_title_minus_dim_alpha":
             // 原厂长按菜单已模糊背景，但底板不透明度在 255、80、255 间切换时，四个快捷项左右内缘的颜色均未变化。
             case "prefs_key_home_other_shortcut_background_blur_custom":
-            // 四代原生桌面未接入旧版返回区域限制。开启后从屏幕上部边缘滑动仍然返回，与关闭时相同。
-            case "prefs_key_home_navigation_disable_full_screen_back_gesture":
-            // 四代原生桌面没有沿用旧版进度计算。开启后左右侧滑动 280 像素即达到满进度，行程没有延长。
-            case "prefs_key_home_navigation_predictive_progress":
-            // 四代原生桌面未接入旧版触觉控制。实测禁用后仍振动，增强后每次滑返仍仅有一次桌面振动。
-            case "prefs_key_home_gesture_back_haptic":
             // 四代原生桌面仍按提供方声明限制调节。可调组件能拉伸一行，固定组件在打开解除限制并重启桌面后仍没有调节手柄。
             case "prefs_key_home_widget_resizable":
             // 四代原生桌面未使用旧版宿主圆角回调。两种安卓小部件依次设为 0、30、0 dp 并重启桌面，四角始终没有裁切。
@@ -556,10 +541,6 @@ public final class Os4FeatureStatus {
                 return HIDDEN_NATIVE_HOME;
 
             // 已确认适配失败，隐藏对应入口。
-            // 已用翻页和隐藏模式定位真实指示器，开启底部边距后，圆点位置仍未变化。
-            case "prefs_key_home_layout_indicator_margin_bottom_enable":
-            // 底部边距从 64 调到 76 后重启桌面，指示器仍在同一纵坐标，当前布局未应用此参数。
-            case "prefs_key_home_layout_indicator_margin_bottom":
             // 四代桌面把原搜索栏的两个参数位改给页面指示器，开启旧宽度开关不会改变搜索栏。
             case "prefs_key_home_layout_searchbar_width_enable":
             // 宽度设为 8 和 44 dp 后重启桌面，搜索栏宽度均为 1322 像素。
@@ -600,33 +581,26 @@ public final class Os4FeatureStatus {
             case "prefs_key_home_other_always_blur_launcher_wallpaper":
             // 四代没有旧桌面的快速模糊倍率入口。相同文件夹展开时，半径设为零和三倍的两侧背景完全一致。
             case "prefs_key_home_other_blur_radius":
-            // 调低返回手势区域后，两侧中上方仍触发返回，触控边界未随高度变化。
-            case "prefs_key_home_navigation_back_area_height":
-            // 放大返回手势区域后，左右两边的返回触发边界均未随倍率扩大。
-            case "prefs_key_home_navigation_back_area_width":
-            // 文件夹左右边距随档位变化，但两档绝对坐标均超差，无法按指定边距定位。
-            case "prefs_key_home_folder_horizontal_padding":
             // 划卡时卡片仍缩小且对比度下降，开关前后读数相同。当前桌面缺少划卡动画所需的处理入口。
             case "prefs_key_home_recent_modify_animation":
             // 切换卡片标题栏水平位置后，图标中心到卡片左缘的距离仍为七十一像素，未随档位移动。
             case "prefs_key_task_view_header_horizontal_offset":
             // 分别选择品红和青绿，普通桌面与底栏的标题均未显示指定颜色。
             case "prefs_key_home_title_title_color":
-            // 新装图标可显示短标题，但已有图标改成长标题后仍显示旧标题，无法即时刷新。
-            case "prefs_key_home_title_title_icontitlecustomization":
-            // 关闭自定义应用标题后配置条目已清空，已有图标仍未恢复原始标题。
-            case "prefs_key_home_title_title_icontitlecustomization_onoff":
             // 开启自定义文字颜色后，两种测试色在桌面和底栏标题均未检出，开关未产生预期效果。
             case "prefs_key_home_title_title_color_enable":
-            // 单独开启迪士尼公主后，相册编辑器未出现独立水印分类。同页另外两项能显示入口，只隐藏本项。
-            case "prefs_key_mediaeditor_unlock_princess_some_func":
-            // 普通磁贴在冷暖底板上都有轻微色变，但色差与背景响应均未达标，无法确认高级模糊效果。
-            case "prefs_key_system_ui_control_center_tile_super_blur":
             // 天气动画从默认依次切换低、中、高再恢复，渲染器五次均使用高档，低档与中档未生效。
             case "prefs_key_weather_device_level":
                 return HIDDEN;
 
             // 测试通过
+            case "prefs_key_home_gesture_back_haptic":
+            case "prefs_key_home_navigation_back_area_height":
+            case "prefs_key_home_navigation_back_area_width":
+            case "prefs_key_home_navigation_disable_full_screen_back_gesture":
+            case "prefs_key_home_navigation_predictive_progress":
+            case "prefs_key_system_ui_status_bar_strong_toast_test_long_text":
+            case "prefs_key_system_ui_status_bar_strong_toast_test_short_text":
             case "prefs_key_gallery_enable_id_photo":
             case "prefs_key_gallery_enable_magic_matting":
             case "prefs_key_gallery_enable_video_editor":

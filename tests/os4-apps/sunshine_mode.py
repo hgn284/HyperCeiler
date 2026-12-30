@@ -19,6 +19,8 @@ SAMPLE = {
     'androidx.annotation.NonNull': 'public @interface NonNull {}',
     'androidx.preference.Preference': '''public class Preference {
         private boolean visible;
+        public int summary;
+        public void setSummary(int resource){summary=resource;}
         public boolean isVisible(){return visible;}
         public void setVisible(boolean value){visible=value;}
         public interface OnPreferenceChangeListener {boolean onPreferenceChange(Preference p,Object value);}
@@ -34,7 +36,14 @@ SAMPLE = {
         public int max;
         public void setMaxValue(int v){max=v;}
     }''',
-    HC + '.core.R': 'public class R {public static class xml {public static int system_ui_control_center_tiles=1;}}',
+    HC + '.common.utils.Os4FeatureStatus': '''public class Os4FeatureStatus {
+        public static boolean os4;
+        public static boolean isOs4(){return os4;}
+    }''',
+    HC + '.core.R': '''public class R {
+        public static class xml {public static int system_ui_control_center_tiles=1;}
+        public static class string {public static int system_ui_control_center_tile_super_blur_os4_summary=2;}
+    }''',
     SYS + '.api.DeviceHelper': '''public class DeviceHelper {
         public static class System {
             public static String who;
@@ -81,6 +90,7 @@ SAMPLE = {
     UI + '.SunshineProbe': '''import fan.preference.*;
         import com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper;
         import com.sevtinge.hyperceiler.common.utils.ShellUtils;
+        import com.sevtinge.hyperceiler.common.utils.Os4FeatureStatus;
         public class SunshineProbe {
             static int failed;
             static void check(String name, boolean ok){
@@ -97,6 +107,14 @@ SAMPLE = {
             }
             static boolean slider(TileSettings t){return t.mSunshineModeHighBrightness.isVisible();}
             public static void main(String[] args){
+                String blur="prefs_key_system_ui_control_center_tile_super_blur";
+                for(boolean os4:new boolean[]{false,true}){
+                    Os4FeatureStatus.os4=os4;
+                    TileSettings tiles=page("root","4000","0","0");
+                    tiles.initPrefs();
+                    check("磁贴高级材质仅四代显示效果提示",tiles.findPreference(blur).summary==(os4?2:0));
+                    check("圆角说明不变",tiles.mRoundedRect.summary==0);
+                }
                 for(String[] data:new String[][]{{"shell","4095"},{"root","2048"},{"root","未知"}}){
                     TileSettings t=page(data[0],data[1],"3","3");
                     check("普通入口无孤立控件 "+data[0]+" "+data[1],
