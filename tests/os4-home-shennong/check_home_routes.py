@@ -8,7 +8,10 @@ CORE = Path(__file__).resolve().parents[2] / "library/core/src/main"
 SOURCE = CORE / "java/com/sevtinge/hyperceiler/hooker/home/HomeOS4EntryVisibility.java"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 KEY = ANDROID + "key"
-VISIBLE = "{http://schemas.android.com/apk/res-auto}isPreferenceVisible"
+APP = "{http://schemas.android.com/apk/res-auto}"
+VISIBLE = APP + "isPreferenceVisible"
+WORKSPACE = {f"layout_workspace_padding_{axis}": value
+             for axis, value in (("top", "30"), ("bottom", "120"), ("horizontal", "20"))}
 
 # 四代已替换这些控件或移除其所在分组。
 REMOVED = {
@@ -33,7 +36,7 @@ OS4_ONLY = {
     "home_other_new": ["other_portrait_reverse"],
 }
 COMMON = {
-    "home_layout": ["layout_workspace_padding_horizontal_enable", "layout_workspace_padding_horizontal"],
+    "home_layout": [key + suffix for key in WORKSPACE for suffix in ("_enable", "")],
     "home_dock": ["dock_bg_custom_enable", "dock_bg_margin_horizontal", "dock_bg_color"],
     "home_other": ["other_portrait_reverse", "other_mi_pad_enable_more_setting", "other_high_models"],
     "home_other_new": ["folder_auto_close", "other_mi_pad_enable_more_setting", "other_high_models"],
@@ -69,6 +72,14 @@ with tempfile.TemporaryDirectory() as temp:
                 matches = [node for node in root.iter() if node.get(KEY) == key]
                 assert len(matches) == 1, (xml, key)
                 hidden = matches[0].get(VISIBLE) == "false"
+                if xml == "home_layout" and suffix in WORKSPACE:
+                    # 初始配置与滑杆的“默认”标签各读一个属性，零边距应显示实际数值。
+                    slider = matches[0]
+                    assert slider.tag == "SeekBarPreferenceCompat" and not hidden, key
+                    assert slider.get(ANDROID + "dependency") == key + "_enable", key
+                    assert slider.get(ANDROID + "defaultValue") == slider.get(APP + "defaultValue") == WORKSPACE[suffix], key
+                    assert slider.get(APP + "defaultValueTitle") == "@string/array_default", key
+                    assert slider.get(APP + "format") == "%s dp", key
                 if key == "prefs_key_home_other_mi_pad_enable_more_setting":
                     assert not hidden and matches[0].tag == "SwitchPreference"
                 if key == high:
