@@ -19,13 +19,14 @@
 package com.sevtinge.hyperceiler.libhook.utils.hookapi.blur;
 
 import android.content.Context;
-import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.view.View;
 
 import androidx.annotation.NonNull;
+
+import java.lang.ref.WeakReference;
 
 import com.sevtinge.hyperceiler.common.log.AndroidLog;
 import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
@@ -36,14 +37,10 @@ import io.github.lingqiqi5211.ezhooktool.core.MemberNotFoundException;
 import io.github.lingqiqi5211.ezhooktool.core.java.Methods;
 
 public class BlurUtils {
-    private final Context mContext;
-    private Object mViewRootImpl;
-    private Drawable mBlurDrawable;
 
     private boolean isEnable;
 
     private int mColor;
-    private int mAlpha;
     private int mCornerRadius;
 
     private int mBlurRadius;
@@ -58,12 +55,11 @@ public class BlurUtils {
     }
 
     private BlurUtils(View view, String key, boolean listen) {
-        mContext = view.getContext();
-        setKey(mContext, key);
+        setKey(view.getContext(), key);
         if (listen && isEnable) setBlurView(view);
     }
 
-    /** Build a single frame for a panel whose host owns the attach listener. */
+    /** 弹窗自己管理挂载监听，只为当前面板创建背景。 */
     public static Drawable createPanelBackground(View panel, String key) {
         BlurUtils style = new BlurUtils(panel, key, false);
         if (!style.isEnable) return null;
@@ -110,46 +106,28 @@ public class BlurUtils {
     }
 
     public void setKey(Context context, String key) {
-        if (!TextUtils.isEmpty(key)) {
-
-            String mCustomBackgroundEnabledKey = key + "_custom_enable";
-
-            String mBlurEnableKey = key + "_blur_enabled";
-            String mBlurRadiusKey = key + "_blur_radius";
-
-            String mColorKey = key + "_color";
-            String mAlphaKey = key + "_color_alpha";
-            String mCornerRadiusKey = key + "_corner_radius";
-
-            isEnable = PrefsBridge.getBoolean(mCustomBackgroundEnabledKey);
-
-            isBlurEnable = PrefsBridge.getBoolean(mBlurEnableKey);
-            mBlurRadius = PrefsBridge.getInt(mBlurRadiusKey, 60);
-
-            mColor = PrefsBridge.getInt(mColorKey, 2113929215);
-            mAlpha = PrefsBridge.getInt(mAlphaKey, 60);
-            mCornerRadius = DisplayUtils.dp2px(context, PrefsBridge.getInt(mCornerRadiusKey, 18));
-
-        } else {
+        if (TextUtils.isEmpty(key)) {
             isEnable = false;
-
             isBlurEnable = false;
             mBlurRadius = 60;
-
             mColor = 2113929215;
-            mAlpha = 60;
             mCornerRadius = DisplayUtils.dp2px(context, 90);
+            return;
         }
+        isEnable = PrefsBridge.getBoolean(key + "_custom_enable");
+        isBlurEnable = PrefsBridge.getBoolean(key + "_blur_enabled");
+        mBlurRadius = PrefsBridge.getInt(key + "_blur_radius", 60);
+        // 颜色值已包含透明度，普通背景和模糊背景共用同一份颜色。
+        mColor = PrefsBridge.getInt(key + "_color", 2113929215);
+        mCornerRadius = DisplayUtils.dp2px(context, PrefsBridge.getInt(key + "_corner_radius", 18));
     }
-
 
     private void setOnAttachStateChangeListener(View view) {
         View.OnAttachStateChangeListener listener = new View.OnAttachStateChangeListener() {
             @Override
             public void onViewAttachedToWindow(@NonNull View v) {
-                mViewRootImpl = Methods.callMethod(v, "getViewRootImpl");
-                mBlurDrawable = createBackgroundDrawable(mViewRootImpl, isBlurEnable, mColor, mCornerRadius, mBlurRadius);
-                v.setBackground(mBlurDrawable);
+                Object root = isBlurEnable ? Methods.callMethod(v, "getViewRootImpl") : null;
+                v.setBackground(createBackgroundDrawable(root, isBlurEnable, mColor, mCornerRadius, mBlurRadius));
             }
 
             @Override
@@ -158,42 +136,31 @@ public class BlurUtils {
             }
         };
         view.addOnAttachStateChangeListener(listener);
-        BaseHook.registerHotReloadCleanup(() -> view.removeOnAttachStateChangeListener(listener));
+        // 清理队列的寿命可能长于宿主界面，退出页面后不再持有视图、窗口和背景。
+        WeakReference<View> target = new WeakReference<>(view);
+        BaseHook.registerHotReloadCleanup(() -> {
+            View current = target.get();
+            if (current != null) current.removeOnAttachStateChangeListener(listener);
+        });
     }
 
     private Drawable createBackgroundDrawable(Object viewRootImpl, boolean isBlurEnable, int color, int cornerRadius, int blurRadius) {
-        Drawable mBackgroundDrawable;
-        if (isBlurEnable) {
-            mBackgroundDrawable = (Drawable) Methods.callMethod(viewRootImpl, "createBackgroundBlurDrawable");
-            setColor(mBackgroundDrawable, color);
-            setCornerRadius(mBackgroundDrawable, cornerRadius);
-            setBlurRadius(mBackgroundDrawable, blurRadius);
-        } else {
-            mBackgroundDrawable = createGradientDrawable(color, cornerRadius);
+        if (!isBlurEnable) {
+            GradientDrawable background = new GradientDrawable();
+            background.setShape(GradientDrawable.RECTANGLE);
+            background.setColor(color);
+            background.setCornerRadius(cornerRadius);
+            return background;
         }
-        return mBackgroundDrawable;
-    }
-
-    private GradientDrawable createGradientDrawable(int color, int cornerRadius) {
-
-        int mColorAlpha = (color & 0xff000000) >> 24;
-        int mColorRed = (color & 0x00ff0000) >> 16;
-        int mColorGreen = (color & 0x0000ff00) >> 8;
-        int mColorBlue = (color & 0x000000ff);
-
-        GradientDrawable mBackgroundDrawable = new GradientDrawable();
-        mBackgroundDrawable.setShape(GradientDrawable.RECTANGLE);
-        mBackgroundDrawable.setColor(Color.argb(mColorAlpha, mColorRed, mColorGreen, mColorBlue));
-        mBackgroundDrawable.setCornerRadius(cornerRadius);
-        return mBackgroundDrawable;
+        Drawable background = (Drawable) Methods.callMethod(viewRootImpl, "createBackgroundBlurDrawable");
+        setColor(background, color);
+        setCornerRadius(background, cornerRadius);
+        setBlurRadius(background, blurRadius);
+        return background;
     }
 
     public void setColor(Drawable drawable, int color) {
-        int mColorAlpha = (color & 0xff000000) >> 24;
-        int mColorRed = (color & 0x00ff0000) >> 16;
-        int mColorGreen = (color & 0x0000ff00) >> 8;
-        int mColorBlue = (color & 0x000000ff);
-        Methods.callMethod(drawable, "setColor", Color.argb(mColorAlpha, mColorRed, mColorGreen, mColorBlue));
+        Methods.callMethod(drawable, "setColor", color);
     }
 
     public void setCornerRadius(Drawable drawable, int cornerRadius) {
@@ -201,7 +168,7 @@ public class BlurUtils {
     }
 
     private static void applyCornerRadius(Drawable drawable, int pixels) {
-        // Android uses float pixels. The reflection matcher only unboxes exact types.
+        // 优先传入浮点像素，旧版仅支持整数时再回退。
         try {
             Methods.callMethod(drawable, "setCornerRadius", (float) pixels);
         } catch (MemberNotFoundException noFloatSetter) {

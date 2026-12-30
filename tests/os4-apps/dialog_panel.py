@@ -80,15 +80,15 @@ public class DisplayUtils {
     'com.sevtinge.hyperceiler.common.utils.PrefsBridge': """
 public class PrefsBridge {
     public static boolean blur,custom,frost;
-    public static int gravity,radius,tint,corner,amount,x,y;
+    public static int reads,gravity,radius,tint,corner,amount,x,y;
     public static int getStringAsInt(String k,int d){return k.equals("various_dialog_gravity")?gravity:d;}
-    public static boolean getBoolean(String k){return switch(k){
+    public static boolean getBoolean(String k){reads++;return switch(k){
         case "various_dialog_window_blur" -> blur;
         case "various_dialog_bg_blur_custom_enable" -> custom;
         case "various_dialog_bg_blur_blur_enabled" -> frost;
         default -> false;
     };}
-    public static int getInt(String k,int d){return switch(k){
+    public static int getInt(String k,int d){reads++;return switch(k){
         case "various_dialog_window_blur_radius" -> radius;
         case "various_dialog_margin_horizontal" -> x;
         case "various_dialog_margin_bottom" -> y;
@@ -163,6 +163,7 @@ import android.os.Handler;
 import android.view.View;
 import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
 import com.sevtinge.hyperceiler.libhook.app.Others.VariousSystemApps;
+import com.sevtinge.hyperceiler.libhook.utils.hookapi.blur.BlurUtils;
 import com.sevtinge.hyperceiler.libhook.utils.api.DisplayUtils;
 import io.github.lingqiqi5211.ezhooktool.core.java.Methods;
 import io.github.lingqiqi5211.ezhooktool.xposed.common.HookParam;
@@ -212,7 +213,48 @@ public class PanelTest {
             assert other.layouts==1 && other.params.leftMargin==96 && v.layouts==11;
         }
     }
+    // 同时覆盖普通视图和弹窗，透明度包括全透明、半透明与不透明。
+    static void checkBackgrounds(){
+        String key="various_dialog_bg_blur";
+        PrefsBridge.custom=true;PrefsBridge.corner=18;PrefsBridge.amount=60;
+        for(boolean blur:new boolean[]{false,true}){
+            Methods.roots=PrefsBridge.reads=0;
+            PrefsBridge.frost=blur;
+            for(int i=0;i<100;i++){
+                int color=(i%4==0?0:i%4==1?57:i%4==2?128:255)<<24 | 0x2779b2;
+                PrefsBridge.tint=color;
+                View v=new View();
+                Drawable result;
+                if(i%2==0){
+                    new BlurUtils(v,key);
+                    assert v.observers.size()==1;
+                    v.attach();
+                    result=v.background;
+                    v.detach();
+                    assert v.background==null;
+                    BaseHook.unload();
+                    assert v.observers.isEmpty();
+                }else{
+                    v.attach();
+                    result=BlurUtils.createPanelBackground(v,key);
+                    assert v.observers.isEmpty();
+                }
+                assert result!=null && result.color==color && result.corner==54 && result.radius==(blur?60:0);
+            }
+            System.out.println("背景模糊 "+blur+"，100 次创建，读取配置 "+PrefsBridge.reads+" 次，查询窗口 "+Methods.roots+" 次");
+            assert PrefsBridge.reads==500;
+            assert Methods.roots==(blur?100:0);
+        }
+        // 旧调用方可以先绑定普通背景，再在下次挂载前切换为模糊。
+        PrefsBridge.frost=false;
+        View view=new View();
+        BlurUtils style=new BlurUtils(view,key);
+        style.setBlurEnable(true);
+        view.attach();assert view.background.radius==60;
+        view.detach();BaseHook.unload();assert view.observers.isEmpty();
+    }
     public static void main(String[] argv){
+        checkBackgrounds();
         BaseLoad.pkg="third.party";
         hook(0,true,false);assert BaseHook.panel==null;
         BaseLoad.pkg="com.android.settings";
