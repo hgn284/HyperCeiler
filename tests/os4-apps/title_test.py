@@ -159,7 +159,9 @@ public class Check {
   }
   static void require(boolean ok,String why){if(!ok)throw new AssertionError(why);}
   static void setup(int opt){BaseHook.hooks.clear();PrefsBridge.value=opt;new CollapseMiuiTitle().init();}
-  public static void main(String[] args) {
+  static void checkPackage(String pkg) {
+    BaseHook.pkg=pkg;
+    Build.VERSION.SDK_INT=37;
     for(int opt=1;opt<=4;opt++) {
       setup(opt);Owner b=new Owner();
       var callback=BaseHook.hooks.get(Owner.class);
@@ -186,9 +188,13 @@ public class Check {
     BaseHook.medium=true;
     Build.VERSION.SDK_INT=36;setup(1);
     require(!BaseHook.hooks.containsKey(Owner.class),"旧版系统使用了新路径");
+  }
+  public static void main(String[] args) {
+    checkPackage("com.android.settings");
+    checkPackage("com.android.providers.downloads.ui");
     Build.VERSION.SDK_INT=37;BaseHook.pkg="com.android.fileexplorer";setup(1);
     require(!BaseHook.hooks.containsKey(Owner.class),"其他应用使用了新路径");
-    System.out.println("通过三段式与旧版的四个档位、首次布局、对话框隔离、默认与越界值、旧系统及其他应用、九种注册边界和七种异常回调");
+    System.out.println("通过系统设置和下载管理三段式与旧版的四个档位、首次布局、对话框隔离、默认与越界值、旧系统及其他应用、九种注册边界和七种异常回调");
   }
 }
 """}
