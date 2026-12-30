@@ -118,26 +118,23 @@ final class ChooserFilter implements IMethodHook {
                 type = CleanOpenMenu.contentType(intent, args[1]);
                 if (type == null) return;
             }
-            // The remote preference handle is live. Read each selection once per
-            // request instead of installing systemReady observers and caching it again.
+            // 每次请求只读一次当前名单，撤选或切换后不沿用前一次结果。
             Set<String> selected = PrefsBridge.getStringSet(menu.key, null);
             if (selected == null || selected.isEmpty() || intent.getBooleanExtra("HyperCeiler", false)) return;
 
+            // 常用名单只有裸包名。名单较短时先看是否含用户后缀，避免给每个候选拼接字符串。
+            boolean checkSuffix = selected.size() >= rows.size() || hasUserSuffix(selected);
             ArrayList<Object> filtered = null;
             Map<String, Boolean> decisions = null;
             PackageManager pm = null;
             int index = 0;
             for (Object item : rows) {
-                index++;
-                if (filtered != null) filtered.add(item);
-                if (!(item instanceof ResolveInfo info) || info.activityInfo == null) continue;
-                String pkg = info.activityInfo.packageName;
-                if (pkg == null || !originalSelected(selected, pkg)) continue;
-
-                Boolean hide = decisions == null ? null : decisions.get(pkg);
-                if (hide == null) {
+                String pkg = item instanceof ResolveInfo info && info.activityInfo != null
+                        ? info.activityInfo.packageName : null;
+                Boolean hide = pkg == null || decisions == null ? null : decisions.get(pkg);
+                if (pkg != null && hide == null && originalSelected(selected, pkg, checkSuffix)) {
                     hide = matchesType(pkg, "|0", type);
-                    if (hide && !(selected.contains(pkg + "|999") && matchesType(pkg, "|999", type))) {
+                    if (hide && !(checkSuffix && selected.contains(pkg + "|999") && matchesType(pkg, "|999", type))) {
                         if (pm == null) {
                             Object context = BaseHook.getObjectField(param.getThisObject(), "mContext");
                             if (!(context instanceof Context ctx)) return;
@@ -148,14 +145,15 @@ final class ChooserFilter implements IMethodHook {
                     if (decisions == null) decisions = new HashMap<>();
                     decisions.put(pkg, hide);
                 }
-                if (hide) {
+                if (Boolean.TRUE.equals(hide)) {
                     if (filtered == null) {
-                        filtered = new ArrayList<>(rows.size());
-                        filtered.addAll(rows.subList(0, index - 1));
-                    } else {
-                        filtered.remove(filtered.size() - 1);
+                        filtered = new ArrayList<>(rows.size() - 1);
+                        if (index > 0) filtered.addAll(rows.subList(0, index));
                     }
+                } else if (filtered != null) {
+                    filtered.add(item);
                 }
+                index++;
             }
             if (filtered != null) param.setResult(filtered);
         } catch (RuntimeException ignored) {
@@ -163,8 +161,15 @@ final class ChooserFilter implements IMethodHook {
         }
     }
 
-    private static boolean originalSelected(Set<String> selected, String pkg) {
-        return selected.contains(pkg) || selected.contains(pkg + "|0");
+    private static boolean hasUserSuffix(Set<String> selected) {
+        for (String entry : selected) {
+            if (entry != null && (entry.endsWith("|0") || entry.endsWith("|999"))) return true;
+        }
+        return false;
+    }
+
+    private static boolean originalSelected(Set<String> selected, String pkg, boolean checkSuffix) {
+        return selected.contains(pkg) || (checkSuffix && selected.contains(pkg + "|0"));
     }
 
     private boolean matchesType(String pkg, String user, String type) {
@@ -187,7 +192,7 @@ final class ChooserFilter implements IMethodHook {
         if (!(target instanceof String pkg)) return;
         Set<String> selected = PrefsBridge.getStringSet(menu.key, null);
         if (selected == null || selected.isEmpty()) return;
-        boolean original = originalSelected(selected, pkg);
+        boolean original = originalSelected(selected, pkg, true);
         boolean clone = selected.contains(pkg + "|999");
         if (!original && !clone) return;
         if (!(BaseHook.getObjectField(runner, "mContext") instanceof Context context)) return;

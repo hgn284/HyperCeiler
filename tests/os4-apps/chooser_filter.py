@@ -142,6 +142,17 @@ import static com.sevtinge.hyperceiler.libhook.base.BaseHook.*;
 import static com.sevtinge.hyperceiler.common.utils.PrefsBridge.*;
 
 public class Check {
+    static final class Selection extends LinkedHashSet<String> {
+        int checks;
+        int suffixes;
+        Selection(String... values) { super(List.of(values)); }
+        @Override public boolean contains(Object name){
+            checks++;
+            if(((String)name).contains("|")) suffixes++;
+            return super.contains(name);
+        }
+    }
+
     static HookParam request(Intent intent, String type, List<?> rows){
         HookParam p = new HookParam();
         p.args[0]=intent;
@@ -173,6 +184,29 @@ public class Check {
         var a=rows.get(0);
         var b=rows.get(1);
         var c=rows.get(2);
+        // 同一应用的多个入口、主用户旧记录及普通裸包名分别核对。
+        Set<String> saved=selected;
+        var legacyOnly=new Selection("test1|0");
+        selected=legacyOnly;
+        List<ResolveInfo> repeated=Collections.nCopies(200,b);
+        calls=reads=0;
+        assert filter(view,null,repeated).isEmpty();
+        assert repeated.size()==200 && calls==1 && reads==1;
+        var bare=new Selection("test1");
+        selected=bare;
+        calls=reads=0;
+        assert filter(view,null,rows).size()==199 && calls==1 && reads==1;
+        System.out.printf("重复候选名单查询 %d 次，普通名单后缀查询 %d 次%n",legacyOnly.checks,bare.suffixes);
+        assert legacyOnly.checks==3 && bare.suffixes==0;
+        selected=Set.of("test0|999","test0","test1|0","test2|999");
+        assert filter(view,null,List.of(a,b,a,b,c)).equals(List.of(c));
+        selected=Set.of("test3","test2|999","test1|0");
+        assert filter(view,null,List.of(b)).isEmpty();
+        assert filter(view,null,List.of(c,b,c)).equals(List.of(c,c));
+        selected=Set.of("test1");
+        var noPkg=new ResolveInfo(null);
+        assert filter(view,null,Arrays.asList(b,noPkg,b,null)).equals(Arrays.asList(noPkg,null));
+        selected=saved;
         var incomplete=new ResolveInfo(null);
         incomplete.activityInfo=null;
         List<?> mixed=Arrays.asList(a,b,null,incomplete,"other",c,b,a);
@@ -242,6 +276,15 @@ public class Check {
         assert fallback==1 && exact==2 && run==null;
         assert filter(original,null,immutable)==immutable;
         assert filter(new Intent("text"),null,immutable).isEmpty();
+        selected=Set.of("test0","test1|0","test2|999");
+        var selectedText=new Intent("text");
+        assert filter(selectedText,null,mixed).equals(Arrays.asList(a,null,incomplete,"other",c,a));
+        selectedText.skip=true;
+        assert filter(selectedText,null,mixed)==mixed;
+        // 每次请求独立读取，同一包撤销后立即重新出现。
+        selectedText.skip=false;
+        selected=Set.of("test1|999");
+        assert filter(selectedText,null,mixed)==mixed;
         selected=Set.of();
         assert filter(new Intent("text"),null,immutable)==immutable;
     }
