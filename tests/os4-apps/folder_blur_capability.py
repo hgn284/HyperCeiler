@@ -56,6 +56,7 @@ class Check {
             reads++;
             return switch (path) {
                 case "home.apk" -> 61_506_900L;
+                case "home344.apk" -> 61_519_188L;
                 case "other.apk" -> 61_506_901L;
                 case "denied.apk" -> throw new SecurityException();
                 default -> 0L;
@@ -185,6 +186,38 @@ class Check {
         assert PropUtils.reads==0 && Settings.Secure.reads==0;
         System.out.println("原厂无字模式能力与十秒缓存测试通过，百次查询仅读一次设置页，不读取开关。");
     }
+    static void legacy344Cases() {
+        Consumer<PackageManager> original=p->{
+            p.version=801030344L;
+            p.versionName="RELEASE-8.01.03.344-261102-12221729-R";
+            p.applicationInfo.sourceDir="home344.apk";
+        };
+        Check instance=new Check();
+        original.accept(instance.pm);
+        File.reads=PropUtils.reads=Settings.Secure.reads=0;
+        for(int i=0;i<100;i++) assert instance.test(LEGACY_HOME);
+        assert instance.pm.queries==1 && File.reads==1;
+        assert !instance.test(NATIVE_HOME_BLUR) && !instance.test(NATIVE_HOME_NO_WORD);
+        assert !instance.test(HIDDEN_NATIVE_HOME) && instance.pm.pages==0;
+        assert PropUtils.reads==0 && Settings.Secure.reads==0;
+        instance.pm.applicationInfo.flags|=ApplicationInfo.FLAG_HAS_CODE;
+        SystemClock.now+=9999;
+        assert instance.test(LEGACY_HOME) && instance.pm.queries==4;
+        SystemClock.now++;
+        assert !instance.test(LEGACY_HOME) && instance.pm.queries==5;
+        for (Consumer<PackageManager> setup:java.util.List.<Consumer<PackageManager>>of(
+                p->p.version++,p->p.versionName=null,p->p.versionName="其他渠道",p->p.applicationInfo.sourceDir=null,
+                p->p.applicationInfo.sourceDir="other.apk",p->p.applicationInfo.sourceDir="denied.apk",
+                p->p.applicationInfo.splitSourceDirs=new String[]{"分包"},p->p.applicationInfo.enabled=false,
+                p->p.applicationInfo.flags=0,p->p.applicationInfo.flags|=ApplicationInfo.FLAG_SUSPENDED,
+                p->p.applicationInfo.metaData=null,p->p.applicationInfo.metaData.library="其他",
+                p->p.applicationInfo.metaData.nativePackage=false,p->p.denied=true)) {
+            Check other=new Check();
+            original.andThen(setup).accept(other.pm);
+            assert !other.test(LEGACY_HOME);
+        }
+        System.out.println("344 旧类判断、十秒缓存、独立效果隔离及混合包回退通过。");
+    }
     static void homeFailureCases() {
         Check instance=new Check();
         instance.pm.pageDenied=true;
@@ -216,6 +249,7 @@ class Check {
     }
     public static void main(String[] args) {
         noWordCases();
+        legacy344Cases();
         homeFailureCases();
         verify(true,true,p->p.applicationInfo.flags=ApplicationInfo.FLAG_UPDATED_SYSTEM_APP);
         verify(true,true,p->p.applicationInfo.splitSourceDirs=new String[0]);

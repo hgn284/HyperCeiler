@@ -133,7 +133,12 @@ public final class Os4AppCapabilities implements IntPredicate {
         var info = home.applicationInfo;
         // 旧类缺失和原厂功能是独立判断。仅新版单包核实过无字模式、文件夹和长按菜单的背景模糊。
         if (!pureNativeHome(info)) return false;
-        if (state == LEGACY_HOME) return version == 801030343L || version == 801027719L;
+        if (state == LEGACY_HOME) {
+            // 344 原厂单包仍无旧桌面字节码。仅沿用旧类缺失判断，独立界面和原生效果分开核验。
+            if (version == 801030343L || version == 801027719L) return true;
+            return version == 801030344L && "RELEASE-8.01.03.344-261102-12221729-R".equals(home.versionName)
+                && info.sourceDir != null && new File(info.sourceDir).length() == 61_519_188L;
+        }
         if (version != 801030343L || info.sourceDir == null
             || new File(info.sourceDir).length() != 61_506_900L) return false;
 
@@ -199,14 +204,14 @@ public final class Os4AppCapabilities implements IntPredicate {
         String pkg = "com.android.thememanager";
         var theme = pm.getPackageInfo(pkg, 0);
         long version = theme.getLongVersionCode();
-        if ((version != 11622L && version != 11170L) || !active(theme.applicationInfo)
-            || !availableBase(theme.applicationInfo)) return false;
-        // 两个已核实版本的原生布局和按钮编号不同。只读资源，避免加载外部代码。
+        if ((version != 11671L && version != 11622L && version != 11170L)
+            || !active(theme.applicationInfo) || !availableBase(theme.applicationInfo)) return false;
+        // 原厂本地主题页已提供导入按钮。11671 沿用 11622 的布局，按钮编号已变，须按版本同时匹配两项。
         var res = pm.getResourcesForApplication(theme.applicationInfo);
         int layout = res.getIdentifier("me_theme_import_btn_layout", "layout", pkg);
         int button = res.getIdentifier("import_btn", "id", pkg);
-        return version == 11622L ? layout == 0x7f0e0233 && button == 0x7f0b0525
-            : layout == 0x7f0e0207 && button == 0x7f0b04e7;
+        if (version == 11170L) return layout == 0x7f0e0207 && button == 0x7f0b04e7;
+        return layout == 0x7f0e0233 && button == (version == 11671L ? 0x7f0b0526 : 0x7f0b0525);
     }
 
     private boolean nativeVolumeBlur(PackageManager pm) throws PackageManager.NameNotFoundException {
