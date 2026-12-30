@@ -232,15 +232,6 @@ public final class Os4FeatureStatus {
     private static int rule(String key) {
         if (key == null) return NORMAL;
         switch (key) {
-            // 已验证冷启动后桌面和底栏图标缩放及关闭复原。当前进程内调小未生效，原因是从百分之一百零三调回九十九后仍保持原宽，重启桌面才更新。
-            case "prefs_key_home_layout_icon_scale":
-            // 已验证冷启动后桌面和底栏图标缩放及关闭复原。当前进程内调小未生效，原因是从百分之一百零三调回九十九后仍保持原宽，重启桌面才更新。
-            case "prefs_key_home_layout_icon_scale_enable":
-            // 仅滑动模式初始隐藏，滑动时能显示，但翻页结束后未恢复隐藏，静置十六秒仍有圆点。
-            case "prefs_key_home_other_seek_points":
-            // 重载桌面后四项和六项切换正常。同进程收到新值后，首次开启仍显示四项，随后关闭并两次长按仍显示六项，菜单数量未及时刷新。
-            case "prefs_key_home_other_shortcut_remove_restrictions":
-                return PARTIAL;
             // 折叠屏网格需要折叠屏桌面，直板机没有折叠布局。
             case "prefs_key_home_layout_fold_grid_enable":
             // 折叠屏长边格数只作用于折叠布局，不能用直板机长边代替。
@@ -472,6 +463,11 @@ public final class Os4FeatureStatus {
             case "prefs_key_downloads_ui_always_show_link":
             case "prefs_key_system_framework_freeform_sticky":
             case "prefs_key_system_framework_freeform_count":
+            case "prefs_key_home_folder_width":
+            case "prefs_key_home_layout_icon_scale":
+            case "prefs_key_home_layout_icon_scale_enable":
+            case "prefs_key_home_other_seek_points":
+            case "prefs_key_home_other_shortcut_remove_restrictions":
             case "prefs_key_home_other_portrait_reverse":
             case "prefs_key_system_framework_bypass_force_mi_appstore":
             case "prefs_key_system_framework_market_use_detailmini":
@@ -610,8 +606,6 @@ public final class Os4FeatureStatus {
             case "prefs_key_home_navigation_back_area_width":
             // 文件夹左右边距随档位变化，但两档绝对坐标均超差，无法按指定边距定位。
             case "prefs_key_home_folder_horizontal_padding":
-            // 文件夹占满屏幕宽度仅在重启桌面后生效，原进程收到新值后内容宽度仍不变。
-            case "prefs_key_home_folder_width":
             // 划卡时卡片仍缩小且对比度下降，开关前后读数相同。当前桌面缺少划卡动画所需的处理入口。
             case "prefs_key_home_recent_modify_animation":
             // 切换卡片标题栏水平位置后，图标中心到卡片左缘的距离仍为七十一像素，未随档位移动。

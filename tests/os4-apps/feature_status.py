@@ -37,17 +37,16 @@ for line in text.splitlines():
         pending.clear()
     previous = current
 assert not pending and len(groups) == len(re.findall(r'(?m)^[ \t]*case\b', text)), '存在未归类的设置键'
-assert set(groups.values()) == {'HIDDEN', 'HIDDEN_PHONE', 'HIDDEN_NATIVE_HOME', 'AVAILABLE', 'PARTIAL', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_THEME_IMPORT', 'NATIVE_WALLPAPER', 'NATIVE_VOLUME_BLUR', 'NATIVE_POWER_RANK', 'NATIVE_SETTINGS_ENTRIES', 'NATIVE_HOME_BLUR', 'NATIVE_HOME_NO_WORD', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_HOME', 'LEGACY_CAMERA', 'LEGACY_RECORDER', 'LEGACY_STRONG_TOAST'}
+assert set(groups.values()) == {'HIDDEN', 'HIDDEN_PHONE', 'HIDDEN_NATIVE_HOME', 'AVAILABLE', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_THEME_IMPORT', 'NATIVE_WALLPAPER', 'NATIVE_VOLUME_BLUR', 'NATIVE_POWER_RANK', 'NATIVE_SETTINGS_ENTRIES', 'NATIVE_HOME_BLUR', 'NATIVE_HOME_NO_WORD', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_HOME', 'LEGACY_CAMERA', 'LEGACY_RECORDER', 'LEGACY_STRONG_TOAST'}
 xml_keys = {e.get('{http://schemas.android.com/apk/res/android}key')
             for module in ('app', 'library/core', 'library/common', 'library/libhook')
             for f in (root/module/'src/main/res/xml').glob('*.xml') for e in ElementTree.parse(f).iter()}
 assert not groups.keys() - xml_keys, '找不到 XML 设置项 ' + str(groups.keys() - xml_keys)
 
-# 图标调小未实时刷新，指示器翻页后未重新隐藏。缺少条件的验证项不按失败处理。
-assert {k for k,s in groups.items() if s == 'PARTIAL'} == {
-    'prefs_key_home_layout_icon_scale', 'prefs_key_home_layout_icon_scale_enable',
-    'prefs_key_home_other_seek_points', 'prefs_key_home_other_shortcut_remove_restrictions'
-}
+# 桌面设置按重启桌面后的结果验收，标题不附加状态标签。
+for key in ('home_folder_width', 'home_layout_icon_scale', 'home_layout_icon_scale_enable',
+            'home_other_seek_points', 'home_other_shortcut_remove_restrictions'):
+    assert groups['prefs_key_' + key] == 'AVAILABLE'
 # 各个背景编辑入口随对应开关隐藏，中型文件夹的横、纵向缩放保留。
 for suffix in ('small_folder_icon_bg', 'small_folder_icon_bg_custom', 'small_folder_icon_bg_size',
                'big_folder_icon_bg', 'big_folder_icon_bg_custom', 'big_folder_icon_bg_width',
@@ -349,12 +348,13 @@ class Check {
    Os4FeatureStatus.initialize(isOs4Version(code),()->false,()->false,()->false);
    assert isOs4()==expected && !isOs4Tablet();
    assert isUnavailable("prefs_key_home_other_mi_pad_enable_more_setting")==expected;
-   assert isHidden("prefs_key_home_folder_width")==expected;
-   assert isExcludedFromIndex("prefs_key_home_folder_width")==expected;
+   assert !isHidden("prefs_key_home_folder_width") && !isExcludedFromIndex("prefs_key_home_folder_width");
+   assert isHidden("prefs_key_home_folder_horizontal_padding")==expected;
+   assert isExcludedFromIndex("prefs_key_home_folder_horizontal_padding")==expected;
    Os4FeatureStatus.initialize(isOs4Version(code),()->true,()->false,()->false);
    assert isOs4Tablet()==expected;
    assert !isUnavailable("prefs_key_home_other_mi_pad_enable_more_setting");
-   assert !isHidden("prefs_key_home_folder_width") && !isExcludedFromIndex("prefs_key_home_folder_width");
+   assert !isHidden("prefs_key_home_folder_horizontal_padding") && !isExcludedFromIndex("prefs_key_home_folder_horizontal_padding");
   }
   checkFolderSection();
   // 首次查询通过后立即改变能力，验证同一行的标题与点击状态不会取到两次不同的结果。
