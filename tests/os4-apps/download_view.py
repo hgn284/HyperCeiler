@@ -64,6 +64,11 @@ public abstract class BaseHook {
     public static class Task {
         public String uri="https://example.invalid/file", description="fixture", source="example.app";
         public int number=0;
+        // 相同下载标识可能关联不同实例，旧绑定不可改写新任务的地址。
+        @Override public boolean equals(Object value) {
+            return value instanceof Task other && number == other.number;
+        }
+        @Override public int hashCode() { return Integer.hashCode(number); }
         public static String common="unused";
     }
     public static class Screen {
@@ -160,7 +165,17 @@ public class Check extends AlwaysShowDownloadLink {
         s=new Screen();s.root.shown=false;unchanged(s,t);
         s=new Screen();s.link=new TextView(){};s.row.ids.put(4,s.link);apply(s,t,t,null);
         need(s.link.current.equals(t.uri)&&s.link.writes==1&&!s.link.compact);
-        s=new Screen();apply(s,t,new Task(),null);need(s.link.writes==0);
+        Task other=new Task();other.number=1;
+        s=new Screen();apply(s,t,other,null);need(s.link.writes==0);
+        Task sameId=new Task();
+        sameId.uri="https://example.invalid/a-new-file";
+        need(t!=sameId && t.equals(sameId));
+        s=new Screen();apply(s,t,sameId,null);
+        need(s.link.writes==0 && s.link.compact && s.link.lines==0 && s.link.styles==0);
+        apply(s,sameId,sameId,null);
+        need(s.link.current.equals(sameId.uri) && s.link.writes==1 && !s.link.compact);
+        apply(s,t,sameId,null);
+        need(s.link.current.equals(sameId.uri) && s.link.writes==1 && !s.link.compact);
         android.os.Looper.active=false;unchanged(new Screen(),t);android.os.Looper.active=true;
         Throwable e=new Error();s=new Screen();
         try{apply(s,t,t,e);throw new AssertionError();}catch(Throwable x){need(x==e&&s.link.writes==0);}
