@@ -35,8 +35,8 @@ OS4_ONLY = {
 COMMON = {
     "home_layout": ["layout_workspace_padding_horizontal_enable", "layout_workspace_padding_horizontal"],
     "home_dock": ["dock_bg_custom_enable", "dock_bg_margin_horizontal", "dock_bg_color"],
-    "home_other": ["other_portrait_reverse"],
-    "home_other_new": ["folder_auto_close"],
+    "home_other": ["other_portrait_reverse", "other_mi_pad_enable_more_setting"],
+    "home_other_new": ["folder_auto_close", "other_mi_pad_enable_more_setting"],
 }
 
 # 三代和四代共用新版资源，但只有四代的手机、平板均注册了这条规则。
@@ -65,6 +65,8 @@ with tempfile.TemporaryDirectory() as temp:
                 matches = [node for node in root.iter() if node.get(KEY) == key]
                 assert len(matches) == 1, (xml, key)
                 hidden = matches[0].get(VISIBLE) == "false"
+                if key == "prefs_key_home_other_mi_pad_enable_more_setting":
+                    assert not hidden and matches[0].tag == "SwitchPreference"
                 if key == reverse:
                     assert matches[0].tag == "SwitchPreference"
                     assert matches[0].get(ANDROID + "defaultValue") == "false"

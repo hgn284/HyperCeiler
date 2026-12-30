@@ -76,6 +76,7 @@ assert {k for k, state in groups.items() if state == 'NATIVE_HOME_BLUR'} == {
     'prefs_key_home_folder_blur', 'prefs_key_home_other_shortcut_background_blur',
 }
 assert groups['prefs_key_home_drawer_font_hidden'] == 'NATIVE_HOME_NO_WORD'
+assert 'prefs_key_home_other_disable_prestart' not in groups
 assert groups['prefs_key_home_title_title_marquee'] == 'HIDDEN_PHONE'
 assert {k for k, state in groups.items() if state == 'HIDDEN_NATIVE_HOME'} == {
     'prefs_key_home_title_app_blur_enable',
@@ -206,8 +207,9 @@ wallpaper = ElementTree.parse(root/'library/core/src/main/res/xml/miwallpaper.xm
 android_key = '{http://schemas.android.com/apk/res/android}key'
 assert [node.get(android_key) for node in wallpaper.iter() if node.get(android_key)] == [wallpaper_key]
 assert 'NATIVE_HAPTIC' == groups['prefs_key_system_settings_novelty_haptic']
-assert sum(v=='TABLET_ONLY' for v in groups.values())==20
-for key in ('system_settings_unlock_ui_mode', 'system_ui_disable_infinitymode_gesture', 'security_center_unlock_pad_sidebar'):
+assert sum(v=='TABLET_ONLY' for v in groups.values())==21
+for key in ('system_settings_unlock_ui_mode', 'system_ui_disable_infinitymode_gesture', 'security_center_unlock_pad_sidebar',
+            'home_other_mi_pad_enable_more_setting'):
     assert groups['prefs_key_'+key]=='TABLET_ONLY'
 for size in ('short','long'):
     assert groups['prefs_key_system_ui_status_bar_strong_toast_test_'+size+'_text']=='LEGACY_STRONG_TOAST'

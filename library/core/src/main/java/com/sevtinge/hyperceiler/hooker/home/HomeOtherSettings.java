@@ -39,8 +39,9 @@ public class HomeOtherSettings extends DashboardFragment {
     public void initPrefs() {
         int xml = getPreferenceScreenResId();
         boolean pad = isPad();
+        boolean os4 = isHyperOSVersion(4f);
         // 旧版平板的限制沿用原规则。手机和四代平板不需要逐项查找这些控件。
-        if (pad && !isHyperOSVersion(4f)) {
+        if (pad && !os4) {
             if (xml == R.xml.home_other_new) {
                 setFuncHint(findPreference("prefs_key_home_widget_allow_moved_to_minus_one_screen"), 1);
             }
@@ -49,7 +50,8 @@ public class HomeOtherSettings extends DashboardFragment {
             setFuncHint(findPreference("prefs_key_home_title_hide_report_text"), 1);
             setFuncHint(findPreference("prefs_key_home_other_disable_prestart"), 1);
         }
-        findPreference("prefs_key_home_other_mi_pad_enable_more_setting").setVisible(pad && xml == R.xml.home_other);
+        // 四代手机保留只读说明。平板沿用旧页限制，三代手机仍隐藏。
+        findPreference("prefs_key_home_other_mi_pad_enable_more_setting").setVisible(pad ? xml == R.xml.home_other : os4);
         HomeOS4AdaptationGate.apply(getPreferenceScreen(), xml);
     }
 

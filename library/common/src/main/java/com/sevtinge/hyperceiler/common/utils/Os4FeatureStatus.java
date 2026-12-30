@@ -270,6 +270,8 @@ public final class Os4FeatureStatus {
             case "prefs_key_system_ui_statusbar_clock_right_margin_4":
             // 纵向偏移作用于平板独立日期时钟，手机没有该视图。
             case "prefs_key_system_ui_statusbar_clock_vertical_offset_4":
+            // 更多网格选项和隐藏手势提示线只在旧版平板桌面注册，手机没有这组平板设置。
+            case "prefs_key_home_other_mi_pad_enable_more_setting":
                 return TABLET_ONLY;
 
             // 纯原生图库没有旧版超动态显示判断方法，混合包仍保留原开关。
@@ -653,7 +655,6 @@ public final class Os4FeatureStatus {
             case "prefs_key_home_layout_workspace_padding_top":
             case "prefs_key_home_layout_workspace_padding_top_enable":
             case "prefs_key_home_is_rust_no_support":
-            case "prefs_key_home_other_disable_prestart":
             case "prefs_key_home_other_home_mode":
             case "prefs_key_home_title_hide_report_text":
             case "prefs_key_home_widget_allow_moved_to_minus_one_screen":
