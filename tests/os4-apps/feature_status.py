@@ -45,7 +45,8 @@ assert not groups.keys() - xml_keys, '找不到 XML 设置项 ' + str(groups.key
 
 # 桌面设置按重启桌面后的结果验收，标题不附加状态标签。
 for key in ('home_folder_width', 'home_layout_icon_scale', 'home_layout_icon_scale_enable',
-            'home_other_seek_points', 'home_other_shortcut_remove_restrictions'):
+            'home_other_seek_points', 'home_other_shortcut_remove_restrictions',
+            'task_view_header_horizontal_offset'):
     assert groups['prefs_key_' + key] == 'AVAILABLE'
 # 各个背景编辑入口随对应开关隐藏，中型文件夹的横、纵向缩放保留。
 for suffix in ('small_folder_icon_bg', 'small_folder_icon_bg_custom', 'small_folder_icon_bg_size',

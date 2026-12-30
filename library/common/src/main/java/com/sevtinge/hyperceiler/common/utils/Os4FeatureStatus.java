@@ -585,8 +585,6 @@ public final class Os4FeatureStatus {
             case "prefs_key_home_other_blur_radius":
             // 划卡时卡片仍缩小且对比度下降，开关前后读数相同。当前桌面缺少划卡动画所需的处理入口。
             case "prefs_key_home_recent_modify_animation":
-            // 切换卡片标题栏水平位置后，图标中心到卡片左缘的距离仍为七十一像素，未随档位移动。
-            case "prefs_key_task_view_header_horizontal_offset":
             // 分别选择品红和青绿，普通桌面与底栏的标题均未显示指定颜色。
             case "prefs_key_home_title_title_color":
             // 开启自定义文字颜色后，两种测试色在桌面和底栏标题均未检出，开关未产生预期效果。
@@ -669,6 +667,7 @@ public final class Os4FeatureStatus {
             case "prefs_key_home_recent_clear_action_os4":
             case "prefs_key_task_view_corners":
             case "prefs_key_task_view_header_height":
+            case "prefs_key_task_view_header_horizontal_offset":
             case "prefs_key_task_view_horizontal2":
             case "prefs_key_home_drawer_title_font_size":
             case "prefs_key_home_layout_medium_folder_horizontal_scale":
