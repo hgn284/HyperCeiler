@@ -51,9 +51,12 @@ public class HomeLayoutSettings extends DashboardFragment {
 
     @Override
     public void initPrefs() {
-        findPreference("prefs_key_home_layout_hotseats_margin_horizontal_enable").setVisible(isHyperOSVersion(4f));
-        findPreference("prefs_key_home_layout_hotseats_margin_horizontal").setVisible(isHyperOSVersion(4f));
-        if (isHyperOSVersion(4f)) {
+        final boolean os4 = isHyperOSVersion(4f);
+        final boolean os4OrLater = os4 || isMoreHyperOSVersion(4f);
+        final boolean pad = isPad();
+        findPreference("prefs_key_home_layout_hotseats_margin_horizontal_enable").setVisible(os4);
+        findPreference("prefs_key_home_layout_hotseats_margin_horizontal").setVisible(os4);
+        if (os4) {
             HomeOS4FrameworkLabel.apply(getPreferenceScreen());
             // OS4's existing native keys now have a single entry on their respective pages.
             findPreference("prefs_key_home_layout_icon_scale_enable").setVisible(false);
@@ -81,22 +84,25 @@ public class HomeLayoutSettings extends DashboardFragment {
             findPreference("prefs_key_home_layout_indicator_margin_bottom");
         indicatorMargin.setMinValue(-300);
 
-        if (isPad()) {
-            if (isMoreHyperOSVersion(4f)) mSearch.setVisible(false);
+        // 缩小网格后，系统桌面可能把超出的图标移到其他屏。调回原行列数只能恢复间距。
+        if (os4 && !pad) {
+            mIconLayoutNew.setSummary(R.string.home_layout_unlock_grids_os4_desc);
+        }
+        if (pad) {
+            if (os4OrLater) mSearch.setVisible(false);
             else setPreVisible(mSearch, false);
             setFuncHint(mLayoutH, 1);
             setFuncHint(mIconLayoutNew, 1);
         }
 
-        if (isMoreHyperOSVersion(4f)) {
-            // The OS4 capsule has its own Indicator controls. Remove the obsolete
-            // search-bar group from this screen without changing persisted choices.
+        if (os4OrLater) {
+            // OS4 的胶囊已有独立的指示器设置，移除旧搜索栏分组并保留原配置。
             getPreferenceScreen().removePreference(mSearch);
         }
 
         BiConsumer<Boolean, Boolean> updateVisibility = (widthEnabled, paddingEnabled) -> {
             mPadding.setVisible(widthEnabled);
-            if (isPad()) {
+            if (pad) {
                 boolean showPad = widthEnabled && paddingEnabled;
                 mPadH.setVisible(showPad);
                 mPadV.setVisible(showPad);
