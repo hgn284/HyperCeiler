@@ -91,7 +91,9 @@ static void check_big_folder_replay(const home_layout::GridFieldOffsets& fields,
 }
 
 static bool check_big_folder(const home_layout::features::GridGeometryFeature& geometry,
-                             const std::vector<std::byte>& image) {
+                             const std::vector<std::byte>& image,
+                             const home_layout::features::FolderFeatures* folders,
+                             const home_layout::features::MediumFolderFeature* medium) {
     using namespace home_layout;
     const auto& fields=geometry.fields;
     uint32_t declared=0;
@@ -114,6 +116,38 @@ static bool check_big_folder(const home_layout::features::GridGeometryFeature& g
     read(dock.check_va,check);
     read(dock.getter_va,dock.words);
     for(unsigned i=0;i<helpers.size();++i)read(helper_va[i],helpers[i]);
+    // 以原件完整输入为参照。首项缺名时可恢复同一来源，任一冲突必须拒绝。
+    const uint32_t original=va[0],length=uint32_t(b[0].size()*4);
+    uint32_t bytes=length;
+    auto accepts=[&](const auto* full,const auto* other,uint32_t size) {
+        return features::workspace_folder_source(full,other,va,helper_va,size,bytes);
+    };
+    assert(accepts(folders,medium,length));
+    assert(accepts(static_cast<decltype(folders)>(nullptr),medium,length));
+    va[0]+=4;
+    if(medium)assert(!accepts(static_cast<decltype(folders)>(nullptr),medium,length));
+    if(folders)assert(!accepts(folders,static_cast<decltype(medium)>(nullptr),length));
+    va[0]=bytes=0;
+    assert(!accepts(static_cast<decltype(folders)>(nullptr),medium,0));
+    assert(!accepts(folders,static_cast<decltype(medium)>(nullptr),0));
+    if (folders && medium) {
+        auto wrong=*medium;
+        auto reject=[&]{assert(!accepts(folders,&wrong,0) && !va[0] && !bytes);wrong=*medium;};
+        wrong.producer+=4;reject();
+        wrong.producer_bytes=0;reject();
+        wrong.producer_bytes=3;reject();
+        wrong.producer_bytes=0x4004;reject();
+        wrong.base+=4;reject();
+        wrong.preview+=4;reject();
+        wrong.geometry.caller_return+=4;reject();
+        for(auto& field:wrong.geometry.dimensions){field+=4;reject();}
+        for(unsigned i:{1u,3u}){va[i]+=4;reject();va[i]-=4;}
+        std::swap(helper_va[0],helper_va[1]);reject();std::swap(helper_va[0],helper_va[1]);
+        assert(accepts(folders,medium,0) && va[0]==original && bytes==length);
+        va[0]+=4;assert(!accepts(folders,medium,length));va[0]=original;
+        bytes-=4;assert(!accepts(folders,medium,length));bytes=length;
+        assert(!accepts(folders,medium,length-4));
+    } else {va[0]=original;bytes=length;}
     if (!features::folder_config_body(geometry,va[3],declared,b[3])) return false;
     BigFolderSizeSites f;
     if(!big_folder_size_sites(b,check,fields,f,&dock)){std::cerr<<"Failed big folder size sites\n";return false;}

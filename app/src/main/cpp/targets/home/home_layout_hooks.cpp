@@ -3624,7 +3624,15 @@ bool bind_big_folder_size() {
         "FolderIconGetxController.folderIconSize","GridController.currentConfig","RxObjectMixin.value"};
     std::array<std::vector<uint32_t>,5> bodies;
     uint32_t vas[5]{},spans[5]{};
-    for (unsigned i=0;i<5;++i) {
+    const auto& folders=g_runtime_features.folders;
+    const auto& medium=g_runtime_features.medium_folders;
+    uint32_t declared=0;
+    const bool named=home_layout_engine::HomeLayoutEngineFindSymbol(names[0],&vas[0],&declared);
+    if (!named && (!folders || !medium))
+        return layout_contract_declined(8,2,"大文件夹首次布局名称与独立尺寸来源尚未就绪");
+    if (named && !dartscan::function_span(vas[0],&spans[0]))
+        return layout_contract_declined(8,11,"大文件夹首次布局长度无法核实");
+    for (unsigned i=1;i<5;++i) {
         if (!read_folder_layout_body(names[i],vas[i],spans[i],bodies[i]))
             return layout_contract_declined(8,2+i,"大文件夹尺寸或配置读取尚未就绪");
     }
@@ -3641,6 +3649,11 @@ bool bind_big_folder_size() {
             ||!dart_function_words(helper_vas[i],helper_span,helpers[i]))
             return layout_contract_declined(8,8+i,"大文件夹预览尺寸读取尚未就绪");
     }
+    if (!home_layout::features::workspace_folder_source(folders?&*folders:nullptr,
+            medium?&*medium:nullptr,vas,helper_vas,declared,spans[0]))
+        return layout_contract_declined(8,12,"大文件夹与工作区读取的布局来源不一致");
+    if (!dart_function_words(vas[0],spans[0],bodies[0]))
+        return layout_contract_declined(8,13,"大文件夹首次布局内容无法读取");
     home_layout::BigFolderDockGetter dock;
     dock.check_va=check;
     const bool has_getter=home_layout_engine::HomeLayoutEngineFindSymbol(
@@ -3674,6 +3687,7 @@ bool bind_big_folder_size() {
     g_big_folder_size_begin=g_dart->load_base+vas[0];g_big_folder_size_end=g_big_folder_size_begin+spans[0];
     for(unsigned i=0;i<7;++i){g_slots[kBigFolderSizeSlotBase+i]=prepared[i];hc_big_folder_size_resume[i]=prepared[i].address+16;}
     g_big_folder_size_bound=true;
+    if(!named)__android_log_print(ANDROID_LOG_INFO,kTag,"大文件夹布局已复用同一预览的两项尺寸来源");
     __android_log_print(ANDROID_LOG_INFO,kTag,"big folder workspace size bank bound: 7 original scalar sites; preview inputs synchronized; no shared grid writes");
     return true;
 }

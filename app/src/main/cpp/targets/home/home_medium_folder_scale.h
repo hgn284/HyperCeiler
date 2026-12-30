@@ -6,6 +6,7 @@ namespace home_layout::features {
 struct MediumFolderFeature {
     uint32_t producer=0,base=0,span_site=0,preview=0;
     BigFolderScaleSite geometry{};
+    uint32_t producer_bytes=0;
 };
 // Prove a folder's span -> size tuple -> background/preview geometry -> padding
 // graph. The original boxed span arguments are observed, never a CID/version.
@@ -63,12 +64,41 @@ inline std::optional<MediumFolderFeature> medium_folder_feature(const Code& code
                 BigFolderScaleSite shape;
                 if(!big_folder_scale_site(b,function.va,helpers,helpers_va,preview.words,base,common,shape))continue;
                 if(result)return {};
-                result=MediumFolderFeature{function.va,base,span_site,preview.va,shape};
+                // 沿用本次识别的完整布局长度，不再次扫描桌面组件。
+                result=MediumFolderFeature{function.va,base,span_site,preview.va,shape,
+                    b.size()<=0x4000/4 ? uint32_t(b.size()*4) : 0};
             }
         }
     }
     return result;
 }
+// 只补大文件夹首次布局的尺寸来源。普通缩放与跨格布局须独立指向
+// 同一预览、基础布局和尺寸字段，其他读取点仍由原有流程逐项核实。
+inline bool workspace_folder_source(const FolderFeatures* folders,const MediumFolderFeature* medium,
+                                    uint32_t (&owner)[5],const uint32_t (&helpers)[2],
+                                    uint32_t declared,uint32_t& bytes) {
+    const bool named=owner[0]!=0 && bytes!=0;
+    // 旧布局允许只有名称。只要有额外来源，就必须与已知信息相符。
+    if (folders && (!folders->big || (folders->big&3) || (named && owner[0]!=folders->big)
+        || !owner[1] || owner[1]!=folders->base || !owner[3] || owner[3]!=folders->current
+        || !helpers[0] || !helpers[1] || helpers[0]==helpers[1]
+        || helpers[0]!=folders->helpers[0] || helpers[1]!=folders->helpers[1]))return false;
+    if (medium && (medium->base!=owner[1] || !medium->producer_bytes
+        || medium->producer_bytes>0x4000 || (medium->producer_bytes&3)
+        || (named && (owner[0]!=medium->producer || bytes!=medium->producer_bytes
+                      || declared!=bytes))))return false;
+    if (!folders || !medium) return named;
+    if (folders->big!=medium->producer || !folders->preview_builder
+        || folders->preview_builder!=medium->preview
+        || folders->big_site.caller_return!=medium->geometry.caller_return
+        || folders->big_site.dimensions!=medium->geometry.dimensions)return false;
+    if (named) return true;
+    if (owner[0] || bytes || declared) return false;
+    owner[0]=folders->big;
+    bytes=medium->producer_bytes;
+    return true;
+}
+
 // Smi ABI is independent of the current image's class/field layout. Unknown or
 // boxed arguments are not classified. Horizontal and vertical never share a gate.
 inline unsigned medium_folder_kind(uint64_t width,uint64_t height) {

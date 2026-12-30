@@ -486,6 +486,8 @@ int main(int argc, char** argv) {
     if (check("recents", bool(recent_plan))) check_recent_groups(*recent_plan);
     if (failure) std::cout << "recents_reason=" << failure << '\n';
     check("recents_haptic", bool(home_layout::haptic::resolve(code)));
+    FolderFeatures folders;
+    std::optional<MediumFolderFeature> medium;
     if (icon) {
         const auto desktop = desktop_icon_feature(code, *icon);
         check("desktop", bool(desktop));
@@ -494,9 +496,9 @@ int main(int argc, char** argv) {
         if(check("folder_close",bool(close)))check_folder_close_roles(code,*icon,*close);
         check("folder_return", bool(folder_return_feature(code, *icon)));
         check("drawer_font", bool(drawer_font_feature(code, *icon)));
-        FolderFeatures folders;
         check("folder", resolve_folders(code, icon->current, folders));
-        check("medium_folder", bool(medium_folder_feature(code, icon->current)));
+        medium=medium_folder_feature(code, icon->current);
+        check("medium_folder", bool(medium));
         check("folder_closed_size", bool(folder_closed_size(code)));
     }
     const auto grid = geometry ? geometry->current : icon ? icon->current : 0;
@@ -529,7 +531,7 @@ int main(int argc, char** argv) {
         std::cerr<<"工作区布局未匹配，停止读取后续布局样本。\n";
         return 1;
     }
-    check("big_folder_size",check_big_folder(*geometry,image));
+    check("big_folder_size",check_big_folder(*geometry,image,folders.big?&folders:nullptr,medium?&*medium:nullptr));
     check("folder_geometry",check_folder_geometry(*geometry,image));
     const auto position=dock_position_feature(code,grid);
     assert(position);
