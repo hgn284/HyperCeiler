@@ -635,8 +635,6 @@ public final class Os4FeatureStatus {
             case "prefs_key_system_framework_volume_first_press":
             case "prefs_key_system_framework_volume_media_steps":
             case "prefs_key_system_framework_volume_media_steps_enable":
-            case "prefs_key_gallery_enable_un_privacy_watermark":
-            case "prefs_key_gallery_enable_un_privacy_watermark_value":
             case "prefs_key_home_animation_open_rate":
             case "prefs_key_home_animation_open_rate_enable":
             case "prefs_key_home_dock_add_blur":
@@ -912,6 +910,8 @@ public final class Os4FeatureStatus {
             case "prefs_key_voiceassist_remove_screen_trans_watermark":
             case "prefs_key_voiceassist_use_default_browser":
                 return AVAILABLE;
+            // 相册 5040314 的隐私水印输入框在原厂、32 字和 50 字设置下均只保留 14 位数字。
+            // 保留开关和字数设置的正常入口，其他相册版本继续使用原有实现。
             default:
                 return NORMAL;
         }

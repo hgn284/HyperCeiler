@@ -236,6 +236,8 @@ assert groups['prefs_key_home_recent_card_haptic']=='AVAILABLE'
 for key in ('home_layout_recents_no_clear', 'home_recent_clear_action_os4'):
     assert groups['prefs_key_'+key] == 'AVAILABLE'
 assert 'prefs_key_home_layout_recents_hide_clear' not in groups
+for key in ('gallery_enable_un_privacy_watermark', 'gallery_enable_un_privacy_watermark_value'):
+    assert 'prefs_key_'+key not in groups
 for key in ('home_recent_card_close_haptic','home_recent_card_haptic_strength'):
     assert 'prefs_key_'+key not in groups
 assert groups.get('prefs_key_system_settings_ai_image_unlock_memc') != 'NATIVE_SETTINGS_ENTRIES'
@@ -400,6 +402,9 @@ class Check {
    Os4FeatureStatus.initialize(on,()->tablet,()->fold,()->false,
       state->(state==NATIVE_HOME_NO_WORD && noWord) || (state==NATIVE_HOME_BLUR && blur)
           || (state==HIDDEN_NATIVE_HOME && matched));
+   // 不因单个新版图库的输入上限限制其他版本，入口和参数都应保留。
+   check("prefs_key_gallery_enable_un_privacy_watermark",false,false,false);
+   check("prefs_key_gallery_enable_un_privacy_watermark_value",false,false,false);
    boolean phone=on&&!tablet&&!fold;
    for (String[] entry:entries) if (entry[1].equals("HIDDEN_NATIVE_HOME")) {
     check(entry[0],phone&&matched,false,false);
