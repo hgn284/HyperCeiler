@@ -41,7 +41,16 @@ assert kotlin.index('hookMethod(methods.render') < kotlin.index('hookMethod(meth
 assert kotlin.index('hookMethod(methods.detach') < kotlin.index('hookMethod(methods.attach')
 assert 'Modifier.isStatic(it.modifiers)' in kotlin and 'onProgressChanged(holder, vmProgress, true)' in kotlin
 di='com.android.systemui.statusbar.notification.mediaisland'
+wave="com.sevtinge.hyperceiler.libhook.utils.hookapi.systemui.controlcenter.progress.SquigglySeekBar"
 source={
+wave:"""
+public class SquigglySeekBar extends android.widget.SeekBar {
+    public boolean animate, transition=true;
+    public int changed;
+    public void setAnimate(boolean on){animate=on;}
+    public boolean getTransitionEnabled(){return transition;}
+    public void setTransitionEnabled(boolean on){transition=on;changed++;}
+}""",
 "android.os.Looper":"""
 public class Looper {
     public static final Looper MAIN=new Looper();
@@ -89,6 +98,16 @@ public class HyperProgressSeekBar extends android.widget.SeekBar {
 }""",
 vm+".SeekBarViewModel":"""
 public class SeekBarViewModel {
+    public static class Progress {
+        public boolean playing=true, listening=true, enabled=true, seekAvailable=true, scrubbing;
+        public int duration=38000;
+    }
+    public static class Stream {
+        public Progress current=new Progress();
+        public int reads;
+        public Object getValue(){reads++;return current;}
+    }
+    public final Stream _progress=new Stream();
     public static class SeekBarChangeListener implements android.widget.SeekBar.OnSeekBarChangeListener {
         public int userEvents;
         public void onProgressChanged(android.widget.SeekBar v,int n,boolean user){if(user) userEvents++;}
@@ -97,6 +116,7 @@ public class SeekBarViewModel {
 pkg+".MiuiSeekBarRenderState":"""
 public class MiuiSeekBarRenderState {
     public final boolean scrubbing;
+    public int durationMs=38000;
     public MiuiSeekBarRenderState(boolean b){scrubbing=b;}
 }""",
 pkg+".MiuiMediaViewHolder":"""
@@ -123,6 +143,12 @@ public class MiuiIslandMediaViewHolder {
 di+".MiuiIslandMediaViewBinderImpl":"""
 import com.android.systemui.statusbar.notification.mediacontrol.MiuiSeekBarRenderState;
 public class MiuiIslandMediaViewBinderImpl {
+    public static class Owner {
+        public MiuiSeekBarRenderState _seekBarRenderState;
+        public com.android.systemui.media.controls.ui.viewmodel.SeekBarViewModel seekBarViewModel =
+            new com.android.systemui.media.controls.ui.viewmodel.SeekBarViewModel();
+    }
+    public final Owner seekBarProgressOwner=new Owner();
     public MiuiIslandMediaViewHolder holder,dummyHolder;
     public MiuiSeekBarRenderState seekBarRenderState,dummySeekBarRenderState;
     public void attach(MiuiIslandMediaViewHolder h,MiuiIslandMediaViewHolder d){
@@ -135,6 +161,88 @@ public class MiuiIslandMediaViewBinderImpl {
     }
     public void onRenderState(MiuiSeekBarRenderState s){
         seekBarChanged(s,holder,false);seekBarChanged(s,dummyHolder,true);
+    }
+}""",
+app+".WaveTest":"""
+import android.widget.SeekBar;
+import com.android.systemui.media.controls.ui.viewmodel.SeekBarViewModel.SeekBarChangeListener;
+import com.android.systemui.statusbar.notification.mediacontrol.*;
+import com.android.systemui.statusbar.notification.mediaisland.*;
+import com.sevtinge.hyperceiler.libhook.utils.hookapi.systemui.controlcenter.progress.SquigglySeekBar;
+public class WaveTest {
+    static int count;
+    static void check(boolean result){count++;assert result:count;}
+    static SeekBar resolve(Object holder,boolean create){
+        var h=(MiuiIslandMediaViewHolder)holder;
+        if(create && h.replacement==null){
+            h.replacement=new SquigglySeekBar();
+            h.seekBar.parent=null;h.replacement.parent=new Object();
+        }
+        return h.replacement;
+    }
+    public static void main(String[] args){
+        var c=new MiuiIslandMediaViewBinderImpl();
+        var live=IslandTest.sample(3400);var dummy=IslandTest.sample(9200);
+        var bridges=MediaRenderBridge.probeIsland(c.getClass(),WaveTest::resolve);
+        var b=bridges[0];var d=bridges[1];
+        c.attach(live,dummy);
+        var w=(SquigglySeekBar)b.attached(c,live);
+        var x=(SquigglySeekBar)d.attached(c,dummy);
+        check(!w.animate&&!x.animate);
+        var source=c.seekBarProgressOwner;
+        var progress=source.seekBarViewModel._progress.current;
+        var state=new MiuiSeekBarRenderState(false);
+        source._seekBarRenderState=state;
+        c.onRenderState(state);b.rendered(c,state);d.rendered(c,state);
+        check(w.animate&&x.animate&&w.changed==1);
+        b.rendered(c,state);check(w.changed==1);
+        progress.playing=false;b.rendered(c,state);check(!w.animate&&x.animate);
+        progress.playing=true;progress.listening=false;b.rendered(c,state);check(!w.animate);
+        progress.listening=true;progress.enabled=false;b.rendered(c,state);check(!w.animate);
+        progress.enabled=true;progress.scrubbing=true;b.rendered(c,state);check(!w.animate);
+        progress.scrubbing=false;progress.duration=46000;b.rendered(c,state);check(!w.animate);
+        progress.duration=38000;progress.seekAvailable=false;b.rendered(c,state);
+        check(w.animate&&w.transition&&w.changed==2);
+        int reads=source.seekBarViewModel._progress.reads;
+        w.pressed=true;live.seekBar.progress=8400;b.rendered(c,state);check(!w.animate&&w.progress==3400);
+        check(source.seekBarViewModel._progress.reads==reads);
+        w.pressed=false;b.rendered(c,state);check(w.animate&&w.progress==8400);
+        var drag=new MiuiSeekBarRenderState(true);
+        source._seekBarRenderState=drag;c.onRenderState(drag);b.rendered(c,drag);check(!w.animate);
+        b.rendered(c,state);check(!w.animate);
+        c.onRenderState(state);b.rendered(c,state);check(!w.animate);
+        source._seekBarRenderState=state;b.rendered(c,state);check(w.animate);
+        b.detaching(c);d.detaching(c);c.detach();check(!w.animate&&!x.animate&&w.listener==null);
+        b.rendered(c,state);check(!w.animate);
+        c.attach(live,null);w.animate=true;b.attached(c,live);check(!w.animate);
+        b.rendered(c,state);check(!w.animate);
+        var model=source.seekBarViewModel;
+        source.seekBarViewModel=null;
+        c.onRenderState(state);b.rendered(c,state);check(!w.animate);
+        source.seekBarViewModel=model;
+        b.rendered(c,state);check(w.animate);
+        // 同一位置暂停后渲染对象发生变化，进度无须重新写入。
+        var paused=new MiuiSeekBarRenderState(false);
+        int writes=w.writes;
+        progress.playing=false;source._seekBarRenderState=paused;
+        c.onRenderState(paused);b.rendered(c,paused);check(!w.animate&&w.writes==writes);
+        progress.playing=true;source._seekBarRenderState=state;
+        c.onRenderState(state);b.rendered(c,state);check(w.animate&&w.writes==writes);
+        progress.seekAvailable=true;live.seekBar.enabled=false;b.rendered(c,state);check(!w.animate&&!w.enabled);
+        live.seekBar.enabled=true;b.rendered(c,state);check(w.animate&&w.enabled);
+        source.seekBarViewModel._progress.current=null;
+        live.seekBar.progress=3300;c.onRenderState(state);b.rendered(c,state);
+        check(!w.animate&&w.progress==3300);
+        // 其他版本没有播放字段时，只同步原有进度。
+        var older=new MiuiMediaViewControllerImpl();
+        var h=new MiuiMediaViewHolder();h.seekBar.mOnSeekBarChangeListener=new SeekBarChangeListener();
+        var bar=new SquigglySeekBar();bar.parent=new Object();
+        var bridge=MediaRenderBridge.probe(older.getClass(),(item,create)->bar);
+        older.attach(h);bridge.attached(older,h);
+        h.seekBar.progress=71;older.onRenderState(state);bridge.rendered(older,state);
+        check(!bar.animate&&bar.progress==71);
+        bridge.detaching(older);check(bar.listener==null);
+        System.out.println("波浪状态核验通过 "+count+" 项");
     }
 }""",
 app+".IslandTest":"""
@@ -346,8 +454,9 @@ with tempfile.TemporaryDirectory() as tmp:
     for fqcn,body in source.items():
         package,_,name=fqcn.rpartition('.')
         path=Path(tmp)/(name+'.java')
-        path.write_text('package '+package+';\n'+body)
+        path.write_text('package '+package+';\n'+body,encoding='utf8')
         files.append(str(path))
-    subprocess.run(['javac','-J-XX:-UsePerfData','-J-Djava.io.tmpdir='+tmp,'--release','17','-d',tmp,*files],check=True)
+    subprocess.run(['javac','-J-XX:-UsePerfData','-J-Djava.io.tmpdir='+tmp,'--release','17','-encoding','UTF-8','-d',tmp,*files],check=True)
     subprocess.run(['java','-XX:-UsePerfData','-Djava.io.tmpdir='+tmp,'-ea','-cp',tmp,app+'.IslandTest'],check=True)
     subprocess.run(['java','-XX:-UsePerfData','-Djava.io.tmpdir='+tmp,'-ea','-cp',tmp,app+'.BridgeTest'],check=True)
+    subprocess.run(['java','-XX:-UsePerfData','-Djava.io.tmpdir='+tmp,'-ea','-cp',tmp,app+'.WaveTest'],check=True)

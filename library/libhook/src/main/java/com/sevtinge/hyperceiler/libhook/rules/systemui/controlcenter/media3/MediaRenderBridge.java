@@ -3,6 +3,7 @@ package com.sevtinge.hyperceiler.libhook.rules.systemui.controlcenter.media3;
 
 import android.os.Looper;
 import android.widget.SeekBar;
+import com.sevtinge.hyperceiler.libhook.utils.hookapi.systemui.controlcenter.progress.SquigglySeekBar;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -20,6 +21,8 @@ final class MediaRenderBridge {
     final Method attach, detach, render;
     private final Field holder, state, animating, source, listener, scrubbing;
     private final Bars bars;
+    private Playback playback;
+    private boolean playbackChecked;
 
     static MediaRenderBridge probe(Class<?> controller, Bars bars) {
         if (controller == null || bars == null || !controller.getName().equals(BASE+"MiuiMediaViewControllerImpl"))
@@ -91,6 +94,8 @@ final class MediaRenderBridge {
             custom.setOnSeekBarChangeListener((SeekBar.OnSeekBarChangeListener) callback);
             custom.setVisibility(nativeBar.getVisibility());
             copy(nativeBar, custom, false);
+            // 复用条在收到本次绑定的有效渲染前保持静止。
+            if (custom instanceof SquigglySeekBar wave) wave.setAnimate(false);
             return custom;
         } catch (IllegalAccessException | RuntimeException | LinkageError ignored) { return null; }
     }
@@ -105,7 +110,9 @@ final class MediaRenderBridge {
             SeekBar nativeBar = (SeekBar) source.get(current);
             SeekBar custom = bars.resolve(current,false);
             if (!replaced(nativeBar,custom)) return;
-            copy(nativeBar,custom,scrubbing.getBoolean(argument));
+            boolean dragging = scrubbing.getBoolean(argument);
+            copy(nativeBar,custom,dragging);
+            if (custom instanceof SquigglySeekBar wave) syncWave(owner, argument, wave, dragging);
         } catch (IllegalAccessException | RuntimeException | LinkageError ignored) { }
     }
 
@@ -116,8 +123,81 @@ final class MediaRenderBridge {
             Object current = holder.get(owner);
             if (current==null) return;
             SeekBar custom = bars.resolve(current,false);
-            if (custom!=null && custom!=source.get(current)) custom.setOnSeekBarChangeListener(null);
+            if (custom!=null && custom!=source.get(current)) {
+                custom.setOnSeekBarChangeListener(null);
+                if (custom instanceof SquigglySeekBar wave) wave.setAnimate(false);
+            }
         } catch (IllegalAccessException | RuntimeException | LinkageError ignored) { }
+    }
+
+    private void syncWave(Object owner, Object committed, SquigglySeekBar wave, boolean dragging) {
+        boolean play = false;
+        try {
+            // 只在首次遇到波浪条时解析字段。结构不兼容时保留原有进度同步。
+            if (!playbackChecked) {
+                playbackChecked = true;
+                playback = new Playback(attach.getDeclaringClass(), state.getType());
+            }
+            if (playback != null && !dragging && !wave.isPressed()) {
+                play = playback.playing(owner, committed, wave);
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+            // 缺少可信播放状态时不根据进度猜测。
+        }
+        wave.setAnimate(play);
+    }
+
+    private static final class Playback {
+        private final Field progressOwner, lastState, model, stream;
+        private final Field playing, listening, enabled, scrubbing, seekAvailable, duration, durationMs;
+        private final Method value;
+
+        Playback(Class<?> owner, Class<?> render) throws ReflectiveOperationException {
+            progressOwner = member(owner, "seekBarProgressOwner");
+            Class<?> source = progressOwner.getType();
+            lastState = member(source, "_seekBarRenderState");
+            model = member(source, "seekBarViewModel");
+            stream = member(model.getType(), "_progress");
+            value = stream.getType().getMethod("getValue");
+            if (Modifier.isStatic(value.getModifiers()) || value.getReturnType().isPrimitive()
+                    || lastState.getType() != render)
+                throw new NoSuchFieldException();
+            Class<?> data = Class.forName(model.getType().getName() + "$Progress", false, owner.getClassLoader());
+            playing = member(data, "playing");
+            listening = member(data, "listening");
+            enabled = member(data, "enabled");
+            scrubbing = member(data, "scrubbing");
+            seekAvailable = member(data, "seekAvailable");
+            duration = member(data, "duration");
+            durationMs = member(render, "durationMs");
+            // 遇到同名异型字段，在首次解析时退出，避免每帧反射抛错。
+            if (playing.getType() != boolean.class || listening.getType() != boolean.class
+                    || enabled.getType() != boolean.class || scrubbing.getType() != boolean.class
+                    || seekAvailable.getType() != boolean.class || duration.getType() != int.class
+                    || durationMs.getType() != int.class) throw new NoSuchFieldException();
+        }
+
+        private static Field member(Class<?> type, String name) throws NoSuchFieldException {
+            Field field = type.getField(name);
+            if (Modifier.isStatic(field.getModifiers())) throw new NoSuchFieldException(name);
+            return field;
+        }
+
+        boolean playing(Object owner, Object committed, SquigglySeekBar wave) throws ReflectiveOperationException {
+            Object source = progressOwner.get(owner);
+            if (source == null || lastState.get(source) != committed) return false;
+            // 读取已经分发的进度，避免后台待提交的数据提前影响旧卡片。
+            Object viewModel = model.get(source);
+            Object progress = viewModel == null ? null : stream.get(viewModel);
+            Object data = progress == null ? null : value.invoke(progress);
+            if (!enabled.getDeclaringClass().isInstance(data) || !enabled.getBoolean(data) || scrubbing.getBoolean(data)
+                    || duration.getInt(data) != durationMs.getInt(committed)) return false;
+            boolean seek = seekAvailable.getBoolean(data);
+            if (seek && !wave.isEnabled()) return false;
+            boolean transition = !seek;
+            if (wave.getTransitionEnabled() != transition) wave.setTransitionEnabled(transition);
+            return playing.getBoolean(data) && listening.getBoolean(data);
+        }
     }
 
     private static boolean main() { return Looper.myLooper()==Looper.getMainLooper(); }
