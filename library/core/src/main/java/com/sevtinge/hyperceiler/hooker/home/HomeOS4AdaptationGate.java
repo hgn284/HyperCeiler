@@ -53,7 +53,7 @@ public final class HomeOS4AdaptationGate {
         "prefs_key_home_other_shortcut_remove_restrictions", "prefs_key_home_other_allow_share_apk", "prefs_key_home_other_tasks_shortcut_menu", "prefs_key_home_other_freeform_shortcut_menu",
         "prefs_key_home_other_disable_prestart", "prefs_key_home_other_infinite_scroll", "prefs_key_home_title_hide_report_text");
 
-    // Keep the UI in sync with the verified OS4 native workspace/quick-switch paths.
+    // 测试通过
     private static final Set<String> ADAPTED_GESTURE_KEYS = Set.of(
         "prefs_key_home_gesture_enable", "prefs_key_home_navigation_quick_back",
         "prefs_key_home_gesture_double_tap", "prefs_key_home_gesture_shake",
@@ -61,6 +61,9 @@ public final class HomeOS4AdaptationGate {
         "prefs_key_home_gesture_line_long_press", "prefs_key_home_gesture_line_double_click",
         "prefs_key_home_gesture_up_swipe", "prefs_key_home_gesture_down_swipe",
         "prefs_key_home_gesture_up_swipe2", "prefs_key_home_gesture_down_swipe2",
+        "prefs_key_home_gesture_back_haptic",
+        "prefs_key_home_navigation_disable_full_screen_back_gesture",
+        "prefs_key_home_navigation_predictive_progress",
         "prefs_key_home_navigation_back_area_height", "prefs_key_home_navigation_back_area_width");
 
     private HomeOS4AdaptationGate() {}

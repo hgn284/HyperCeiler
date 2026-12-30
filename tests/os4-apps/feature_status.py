@@ -83,13 +83,14 @@ for key in (
     'prefs_key_home_layout_indicator_margin_bottom_enable',
 ):
     assert key not in groups
-for key in (
+gesture_keys = (
     'prefs_key_home_gesture_back_haptic',
     'prefs_key_home_navigation_back_area_height',
     'prefs_key_home_navigation_back_area_width',
     'prefs_key_home_navigation_disable_full_screen_back_gesture',
     'prefs_key_home_navigation_predictive_progress',
-):
+)
+for key in gesture_keys:
     assert groups[key] == 'AVAILABLE'
 assert groups['prefs_key_home_drawer_font_hidden'] == 'NATIVE_HOME_NO_WORD'
 assert 'prefs_key_home_other_disable_prestart' not in groups
@@ -131,6 +132,11 @@ home = root/'library/core/src/main'/package/'hooker/home'
 for name in ('HomeOtherSettings.java', 'HomeOS4AdaptationGate.java'):
     entry = (home/name).read_text('utf-8')
     assert 'isOs4()' in entry and 'isHyperOSVersion(4f)' not in entry
+# 同时核对页面自身的允许列表，避免状态正常却在页面上不可调。
+gate = (home/'HomeOS4AdaptationGate.java').read_text('utf-8')
+allowed = gate.split('ADAPTED_GESTURE_KEYS = Set.of(', 1)[1].split(');', 1)[0]
+for key in gesture_keys:
+    assert allowed.count('"' + key + '"') == 1, key
 assert 'DeviceTypeUtils::isFoldable' in app and 'DeviceHelper.Miui.isPad()' in app
 assert 'settings_is_support_haptic_new_feature' in app and 'sys.haptic.slide_version' in app
 for binding in (adapter, recommend):
