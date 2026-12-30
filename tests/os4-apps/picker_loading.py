@@ -150,6 +150,11 @@ public class Trial {
                 String key="prefs_key_system_framework_clean_"+menu+"_apps";
                 picker.mKey=key;
                 Set<String> saved=Set.of("app.1|0","app.1|999","app.2|999","app.3","app.4|0","app.4");
+                // 已有同名裸包时，首次合并不增加元素，后续的旧记录也必须显示。
+                var mixed=new LinkedHashSet<>(List.of("app.1","app.1|0","app.2|0","app.3|999"));
+                var visible=MenuSelection.forDisplay(key,mixed);
+                assert visible.containsAll(List.of("app.1","app.2")) && !visible.contains("app.3");
+                assert mixed.size()==4 && !mixed.contains("app.2");
                 picker.selected=saved;
                 var rows=picker.sort(loader.getAppInfo(1));
                 var selected=Set.of("app.1","app.3","app.4");
