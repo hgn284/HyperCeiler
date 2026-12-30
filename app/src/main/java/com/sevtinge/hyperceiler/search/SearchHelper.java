@@ -287,13 +287,25 @@ public class SearchHelper {
     }
 
     static String prefixQuery(String text) {
-        // 中文及带标点的输入按原文匹配。只将普通字词传入全文检索，避免引号或运算符变成查询语法。
+        // 中文和标点按原文匹配。普通词之间连续输入空格时只分隔一次，避免产生空词。
+        StringBuilder query = null;
+        boolean betweenWords = false;
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);
-            if (c == ' ') continue;
+            if (c == ' ') {
+                betweenWords = query != null;
+                continue;
+            }
             if (!Character.isLetterOrDigit(c) || Character.UnicodeScript.of(c) == Character.UnicodeScript.HAN) return null;
+            if (query == null) {
+                query = new StringBuilder(text.length() + 3).append('"');
+            } else if (betweenWords) {
+                query.append("\" \"");
+                betweenWords = false;
+            }
+            query.append(c);
         }
-        return "\"" + text.replace(" ", "\" \"") + "*\"";
+        return query == null ? null : query.append("*\"").toString();
     }
 
     public static void clearIndex() {

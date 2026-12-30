@@ -21,7 +21,7 @@ for i, t in enumerate(titles, 1):
     db.execute("INSERT INTO mods VALUES(?,?,'组',?)", (i,t,i))
     db.execute('INSERT INTO mods_fts(rowid,title) VALUES(?,?)', (i,t))
 cases = {'电池':[1,2,3], '电池%':[], '电池_':[], '%':[3], '_':[7], '"':[8], '(' :[], ')':[],
-         '*':[], 'A"B':[8], 'A_B':[7], 'U':[4,5], 'usb':[4,5], 'USB aud':[5],
+         '*':[], 'A"B':[8], 'A_B':[7], 'U':[4,5], 'usb':[4,5], 'USB aud':[5], 'USB   aud':[5], 'USB  audio':[5],
          'OR':[10], 'A OR':[], 'wi-fi':[6], 'NEAR':[], ':':[], 'A*':[]}
 with tempfile.TemporaryDirectory() as d:
     src = Path(d)/'Check.java'
