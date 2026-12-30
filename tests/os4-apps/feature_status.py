@@ -212,6 +212,9 @@ for key in (
     'photopicker_disable_reroute',
 ):
     assert groups['prefs_key_'+key]=='AVAILABLE'
+# 清空按钮已由系统提供，不应连带隐藏剪贴板条数调节。
+assert groups['prefs_key_add_clipboard_clear'] == 'HIDDEN_PHONE'
+assert 'prefs_key_various_phrase_clipboardlist' not in groups
 for key in ('system_ui_unlock_clipboard','system_framework_freeform_bubble'):
     assert 'prefs_key_'+key not in groups
 wallpaper_key = 'prefs_key_miwallpaper_unlock_super_wallpaper'

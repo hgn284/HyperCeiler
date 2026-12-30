@@ -35,13 +35,14 @@ stubs={
  public int findIndexOfValue(String v){return 0;}
  public CharSequence[] getEntries(){return null;}
 ''',
-FQ+'libhook.utils.api.DeviceHelper':'public static class System{public static boolean hyper=true;public static boolean isHyperOSVersion(float v){return hyper&&v==4f;} public static boolean isMoreSmallVersion(int i,float f){return false;}}',
+FQ+'libhook.utils.api.DeviceHelper':'public static class System{public static boolean hyper=true;public static boolean isHyperOSVersion(float v){return hyper&&v==4f;} public static boolean newer; public static boolean isMoreSmallVersion(int i,float f){return newer&&i==200&&f==2f;}}',
 FQ+'libhook.utils.api.ThreadPoolManager':'public static ThreadPoolManager getInstance(){throw new AssertionError();} public void submit(Runnable r){throw new AssertionError();}',
 FQ+'libhook.utils.hookapi.tool.AppsTool':'public static void killApps(String... args){throw new AssertionError();}',
 FQ+'sub.SubPickerActivity':'public static final int IME_MODE=1;',
 FQ+'utils.PackagesUtils':'public static String getAppLabel(Object c,String k){throw new AssertionError();}',
 FQ+'core.R':'public static class xml{public static int various;} public static class string{public static int various_unlock_ime_apps_desc,various_input_method_apps_count;}',
 FQ+'common.log.XposedLog':'',
+FQ+'common.utils.Os4FeatureStatus':'public static boolean hidden; public static boolean isHidden(String k){return hidden&&k.equals("prefs_key_add_clipboard_clear");}',
 FQ+'common.utils.PrefsBridge':'''
  public static java.util.Map<String,Object> data=new java.util.HashMap<>();public static int writes;
  static String key(String k){return k.startsWith("prefs_key_")?k.substring(10):k;}
@@ -73,7 +74,12 @@ FQ+'dashboard.DashboardFragment':'''
  public int getPreferenceScreenResId(){return 0;} public void initPrefs(){} public void onResume(){}
  public Object getContext(){return this;} public Object getActivity(){return this;}
  public void startActivity(Object i){throw new AssertionError();}
- public void setFuncHint(Object p,int k){} public String getString(int i,Object... args){return "";}
+ public int hints;
+ public void setFuncHint(androidx.preference.Preference p,int k){
+   if(k!=2||!"prefs_key_add_clipboard_clear".equals(p.getKey()))throw new AssertionError();
+   hints++;
+ }
+ public String getString(int i,Object... args){return "";}
  public android.content.SharedPreferences getSharedPreferences(){return new android.content.SharedPreferences();}
  @SuppressWarnings("unchecked")
  public <T extends androidx.preference.Preference>T findPreference(String k){
@@ -147,6 +153,15 @@ public class Verify {
  }
  public static void main(String[] args){
   inflation();
+  // 原生入口隐藏后不能再调用会清除旧配置的提示，其他机型仍遵循旧版条件。
+  for(int flags=0;flags<4;flags++){
+   com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.newer=(flags&1)!=0;
+   com.sevtinge.hyperceiler.common.utils.Os4FeatureStatus.hidden=(flags&2)!=0;
+   var page=new VariousFragment();page.initPrefs();
+   check(page.hints==(flags==1?1:0));
+  }
+  com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.newer=false;
+  com.sevtinge.hyperceiler.common.utils.Os4FeatureStatus.hidden=false;
   for(String h:new String[]{null,"","legacy-custom"})for(String m:new String[]{null,"","0","1","2","bad"})
    for(int b=0;b<4;b++)sample(m,(b&1)!=0,(b&2)!=0,h);
   var f=new VariousFragment();DropDownPreference.fail=true;

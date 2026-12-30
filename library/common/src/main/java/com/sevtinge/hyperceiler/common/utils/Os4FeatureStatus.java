@@ -89,7 +89,7 @@ public final class Os4FeatureStatus {
 
     private static boolean hidden(int state) {
         if (state == HIDDEN) return true;
-        // 平板和折叠屏的桌面实现可能不同，按机型过滤显示，保留检索索引和配置。
+        // 平板和折叠屏的系统实现可能不同，按机型过滤显示，保留检索索引和配置。
         if (state == HIDDEN_PHONE) return !tablet.getAsBoolean() && !foldable.getAsBoolean();
         if (state == NATIVE_HAPTIC) return nativeHaptic.getAsBoolean();
         if (state == NATIVE_WALLPAPER || state == NATIVE_VOLUME_BLUR) return capabilities.test(state);
@@ -498,6 +498,8 @@ public final class Os4FeatureStatus {
             case "prefs_key_system_settings_novelty_haptic":
                 return NATIVE_HAPTIC;
 
+            // 四代直板机的全面屏键盘已原生提供剪贴板一键清空和二次确认，旧版添加按钮的逻辑会直接退出。
+            case "prefs_key_add_clipboard_clear":
             // 四代直板机不再使用旧的横三宫格背景视图，开关没有改变实际背景。
             case "prefs_key_home_big_folder_icon_bg_2x1":
             // 横三宫格背景编辑依赖旧视图，随开关隐藏。
