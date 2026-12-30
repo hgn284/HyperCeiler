@@ -59,14 +59,22 @@ public class BlurUtils {
         if (listen && isEnable) setBlurView(view);
     }
 
-    /** 弹窗自己管理挂载监听，只为当前面板创建背景。 */
+    public record PanelStyle(Drawable background, int radius) {}
+
+    /** 保留原接口，外层面板需要裁剪时共用同一份像素半径。 */
     public static Drawable createPanelBackground(View panel, String key) {
+        PanelStyle style = createPanelStyle(panel, key);
+        return style == null ? null : style.background();
+    }
+
+    public static PanelStyle createPanelStyle(View panel, String key) {
         BlurUtils style = new BlurUtils(panel, key, false);
         if (!style.isEnable) return null;
         Object root = style.isBlurEnable ? Methods.callMethod(panel, "getViewRootImpl") : null;
         if (style.isBlurEnable && root == null) return null;
-        return style.createBackgroundDrawable(root, style.isBlurEnable, style.mColor,
+        Drawable background = style.createBackgroundDrawable(root, style.isBlurEnable, style.mColor,
             style.mCornerRadius, style.mBlurRadius);
+        return background == null ? null : new PanelStyle(background, style.mCornerRadius);
     }
 
     public void setBlurView(View view) {

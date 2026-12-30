@@ -137,6 +137,23 @@ base=BASE+'base.BaseHook'
 STUBS[base]=STUBS[base].replace('Controller {public', 'Controller {public Object mParentPanel;public').replace(
     'public static boolean missing;',"""
     public static boolean missing,legacy;
+    public static Class<?> model;
+    public static String selected;
+    public static class NewPanel extends Controller {
+        public void setupView(){}
+        public void setupView(boolean a,boolean b,boolean c,float d){}
+    }
+    public static class Clipped extends Controller {
+        public void setupView(boolean a,boolean b,boolean c,float d){}
+        public void determineCornerRadius(){}
+    }
+    public static class Mixed extends Controller {
+        public void setupView(boolean a,boolean b,boolean c,float d){}
+        public void updateDialogPanel(int i){}
+    }
+    public static class Different extends Controller {
+        public int setupView(boolean a,boolean b,boolean c,float d){return 1;}
+    }
     public static class Old extends Controller {public void setupDialogPanel(android.content.res.Configuration c){}}
     public static class Current extends Controller {public void setupDialogPanel(int other){} public void updateDialogPanel(){}}
     public static IMethodHook panel,insets;
@@ -144,17 +161,32 @@ STUBS[base]=STUBS[base].replace('Controller {public', 'Controller {public Object
     public static java.util.List<Runnable> cleanups=new java.util.ArrayList<>();
     public static void registerHotReloadCleanup(Runnable r){cleanups.add(r);}
     public static void unload(){cleanups.forEach(Runnable::run);cleanups.clear();}
-    """).replace('null : Controller.class','null : (legacy ? Old.class : Current.class)').replace(
+    """).replace('null : Controller.class','null : (model!=null?model:(legacy ? Old.class : Current.class))').replace(
     'hookMethod(java.lang.reflect.Method m,IMethodHook h){panels++;}',"""hookMethod(java.lang.reflect.Method m,IMethodHook h){
-        panels++;assert legacy&&m.getName().equals("setupDialogPanel");
+        panels++;
+        if(model!=null){
+            assert m.getDeclaringClass()==model;
+            selected=m.getName();panel=h;
+            assert selected.equals("determineCornerRadius")?m.getParameterCount()==0:m.getParameterCount()==4;
+            return;
+        }
+        assert legacy&&m.getName().equals("setupDialogPanel");
         assert m.getDeclaringClass()==Old.class&&m.getParameterCount()==1;
         assert m.getParameterTypes()[0]==android.content.res.Configuration.class;
         setup=true;panel=h;
     }""").replace('hookAllMethods(Object... args){panels++;}',"""hookAllMethods(Object... args){
         panels++;
-        if(args[1].equals("updateDialogPanel")){setup=false;panel=(IMethodHook)args[2];}
+        if(args[1].equals("updateDialogPanel")){selected="updateDialogPanel";setup=false;panel=(IMethodHook)args[2];}
         else {assert args[1].equals("updateParentPanelMarginByWindowInsets");insets=(IMethodHook)args[2];}
     }""")
+STUBS['miuix.appcompat.internal.widget.DialogParentPanel2'] = """
+public class DialogParentPanel2 extends android.view.View {
+    public float radius=109.5f;
+    public int writes;
+    public boolean broken;
+    public float getCornerRadius(){if(broken)throw new IllegalStateException();return radius;}
+    public void setCornerRadius(float value){radius=value;writes++;}
+}"""
 STUBS[BASE+'base.PanelTest']="""
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -253,7 +285,46 @@ public class PanelTest {
         view.attach();assert view.background.radius==60;
         view.detach();BaseHook.unload();assert view.observers.isEmpty();
     }
+    static void checkModern(){
+        BaseLoad.pkg="com.android.providers.downloads.ui";
+        PrefsBridge.frost=false;PrefsBridge.corner=18;PrefsBridge.tint=0xff2779b2;
+        for(Class<?> model:new Class<?>[]{BaseHook.NewPanel.class,BaseHook.Clipped.class,BaseHook.Mixed.class,BaseHook.Different.class}){
+            BaseHook.model=model;BaseHook.selected=null;
+            hook(0,true,false);
+            String expected=model==BaseHook.Clipped.class?"determineCornerRadius":
+                model==BaseHook.NewPanel.class?"setupView":"updateDialogPanel";
+            assert BaseHook.panels==1 && expected.equals(BaseHook.selected);
+            BaseHook.unload();
+        }
+        for(boolean attached:new boolean[]{false,true})
+        for(boolean broken:new boolean[]{false,true})
+        for(boolean foreign:new boolean[]{false,true}){
+            BaseHook.model=BaseHook.Clipped.class;
+            hook(1,true,false);
+            assert BaseHook.panels==2 && BaseHook.insets!=null;
+            var v=new miuix.appcompat.internal.widget.DialogParentPanel2();
+            v.broken=broken;
+            Drawable initial=v.background;
+            var c=new BaseHook.Clipped();c.mParentPanel=v;
+            var event=new HookParam(c);
+            if(attached)v.attach();
+            BaseHook.panel.after(event);
+            if(!attached)v.attach();
+            BaseHook.panel.after(event);
+            assert v.background.color==0xff2779b2 && v.background.corner==54;
+            assert v.observers.size()==1 && v.updates==1;
+            assert v.radius==(broken?109.5f:54f) && v.writes==(broken?0:1);
+            v.radius=77.5f;BaseHook.panel.after(event);
+            assert v.radius==(broken?77.5f:54f);
+            if(foreign)v.radius=88;
+            if(attached)v.detach();
+            BaseHook.unload();
+            assert v.radius==(foreign?88:77.5f)&&v.background==initial&&v.observers.isEmpty();
+        }
+        BaseHook.model=null;
+    }
     public static void main(String[] argv){
+        checkModern();
         checkBackgrounds();
         BaseLoad.pkg="third.party";
         hook(0,true,false);assert BaseHook.panel==null;

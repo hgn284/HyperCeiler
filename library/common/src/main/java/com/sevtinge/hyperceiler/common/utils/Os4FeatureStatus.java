@@ -902,12 +902,10 @@ public final class Os4FeatureStatus {
             case "prefs_key_various_unlock_ime_show_all":
             case "prefs_key_various_unlock_ime_style":
             case "prefs_key_various_unlock_ime_ui_count":
-            case "prefs_key_custom_background_blur_enabled":
-            case "prefs_key_custom_background_blur_radius":
             case "prefs_key_voiceassist_remove_screen_trans_watermark":
             case "prefs_key_voiceassist_use_default_browser":
                 return AVAILABLE;
-            // 系统设置的单选弹窗未呈现背景色及圆角变化，保留自定义入口，其他宿主分别复核。
+            // 系统设置和下载管理的旧回调未呈现预期背景。保留颜色、圆角及面板模糊入口，按宿主复核。
             // 相册 5040314 的隐私水印输入框在原厂、32 字和 50 字设置下均只保留 14 位数字。
             // 保留开关和字数设置的正常入口，其他相册版本继续使用原有实现。
             default:

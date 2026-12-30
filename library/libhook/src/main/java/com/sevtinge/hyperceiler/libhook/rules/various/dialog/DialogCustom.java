@@ -32,6 +32,7 @@ import com.sevtinge.hyperceiler.libhook.utils.api.DisplayUtils;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 
 import io.github.lingqiqi5211.ezhooktool.xposed.common.HookParam;
 import io.github.lingqiqi5211.ezhooktool.xposed.java.IMethodHook;
@@ -129,9 +130,37 @@ public class DialogCustom extends BaseHook {
     }
 
     private static Method findPanelSetup(Class<?> controller) {
+        Method original = declared(controller, "setupDialogPanel", Configuration.class);
+        if (original != null) return original;
+
+        // 下载管理 1261008609 在四参数重载内装配面板。不要同时绑定无参入口。
+        Method modern = declared(controller, "setupView", boolean.class, boolean.class, boolean.class, float.class);
+        if (!isInstanceSetup(modern) || hasPanelUpdate(controller)) return null;
+
+        // 带外层裁剪的面板在装配完成后才决定圆角，配置变化时也会再次执行。
+        Method corner = declared(controller, "determineCornerRadius");
+        return isInstanceSetup(corner) ? corner : modern;
+    }
+
+    private static boolean isInstanceSetup(Method method) {
+        return method != null && method.getReturnType() == void.class && !Modifier.isStatic(method.getModifiers());
+    }
+
+    private static boolean hasPanelUpdate(Class<?> controller) {
         try {
-            // 只接收旧版的配置参数重载，复用查到的方法，避免枚举控制器全部成员。
-            return controller.getDeclaredMethod("setupDialogPanel", Configuration.class);
+            // 仅新版候选需要检查重叠。保留旧版所有 updateDialogPanel 重载的优先级。
+            for (Method method : controller.getDeclaredMethods()) {
+                if ("updateDialogPanel".equals(method.getName())) return true;
+            }
+            return false;
+        } catch (SecurityException | LinkageError ignored) {
+            return true;
+        }
+    }
+
+    private static Method declared(Class<?> controller, String name, Class<?>... types) {
+        try {
+            return controller.getDeclaredMethod(name, types);
         } catch (NoSuchMethodException | SecurityException | LinkageError ignored) {
             return null;
         }
