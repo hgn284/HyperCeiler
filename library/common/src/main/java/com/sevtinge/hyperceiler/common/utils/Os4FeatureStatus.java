@@ -677,9 +677,6 @@ public final class Os4FeatureStatus {
             case "prefs_key_home_layout_medium_folder_vertical_scale_enable":
             case "prefs_key_home_layout_widget_scale":
             case "prefs_key_home_layout_widget_scale_enable":
-            case "prefs_key_lbe_paste_toast_custom":
-            case "prefs_key_lbe_paste_toast_custom_close_button_text_custom":
-            case "prefs_key_lbe_paste_toast_custom_toast_opacity":
             case "prefs_key_mediaeditor_unlock_custom_photo_frames_v2":
             case "prefs_key_mi_settings_show_fps":
             case "prefs_key_mishare_use_default_browser":
