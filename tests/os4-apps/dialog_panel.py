@@ -49,7 +49,13 @@ public class View {
     public final ArrayList<OnAttachStateChangeListener> observers=new ArrayList<>();
     public final android.widget.FrameLayout.LayoutParams params=new android.widget.FrameLayout.LayoutParams();
     public Drawable background=new Drawable();
-    public int updates,layouts;
+    public int updates,layouts,materialWrites;
+    public boolean material,brokenMaterial;
+    public boolean getPassWindowBlurEnabled(){
+        if(brokenMaterial)throw new IllegalStateException();
+        return material;
+    }
+    public void setPassWindowBlurEnabled(boolean active){material=active;materialWrites++;}
     private boolean attached;
     public android.content.Context getContext(){return new android.content.Context();}
     public Object getLayoutParams(){return params;}
@@ -323,8 +329,51 @@ public class PanelTest {
         }
         BaseHook.model=null;
     }
+    // 新版材质延迟到面板挂载后绘制。通过模拟该顺序检查实色和模糊背景是否会被清空。
+    static void checkMaterial(){
+        BaseLoad.pkg="com.android.providers.downloads.ui";
+        BaseHook.model=BaseHook.Clipped.class;
+        PrefsBridge.tint=0xff2779b2;
+        int count=0;
+        for(boolean blur:new boolean[]{false,true})
+        for(boolean active:new boolean[]{false,true})
+        for(boolean modern:new boolean[]{false,true})
+        for(boolean broken:new boolean[]{false,true})
+        for(boolean attached:new boolean[]{false,true}){
+            hook(0,true,false);
+            PrefsBridge.frost=blur;
+            View v=modern?new miuix.appcompat.internal.widget.DialogParentPanel2():new View();
+            Drawable stock=v.background;
+            v.material=active;v.brokenMaterial=broken;
+            var c=new BaseHook.Clipped();c.mParentPanel=v;
+            var event=new HookParam(c);
+            if(attached)v.attach();
+            BaseHook.panel.after(event);
+            if(!attached)v.attach();
+            BaseHook.panel.after(event);
+            boolean switchOff=modern && active && !broken;
+            // 原厂任务在此时重新检查面板，仍启用原厂材质时会把当前背景设为透明。
+            if(modern && !broken && v.getPassWindowBlurEnabled())v.background.color=0;
+            assert v.background.color==PrefsBridge.tint:"自定义背景被材质覆盖";
+            assert v.material==(active && !switchOff) && v.materialWrites==(switchOff?1:0);
+            if(switchOff){
+                v.material=true;
+                BaseHook.panel.after(event);
+                assert !v.material && v.materialWrites==2;
+            }
+            if(attached)v.detach();
+            BaseHook.unload();
+            assert v.background==stock && v.material==active;
+            assert v.materialWrites==(switchOff?3:0);
+            count++;
+        }
+        PrefsBridge.frost=false;
+        BaseHook.model=null;
+        System.out.println("弹窗延迟材质、回调重入及还原 "+count+" 组通过");
+    }
     public static void main(String[] argv){
         checkModern();
+        checkMaterial();
         checkBackgrounds();
         BaseLoad.pkg="third.party";
         hook(0,true,false);assert BaseHook.panel==null;

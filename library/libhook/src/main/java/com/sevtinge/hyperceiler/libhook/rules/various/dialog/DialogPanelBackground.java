@@ -11,13 +11,13 @@ import com.sevtinge.hyperceiler.libhook.utils.hookapi.blur.BlurUtils;
 
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.WeakHashMap;
 
-/** One listener per panel and a single cleanup for the entire hook generation. */
+/** 每个面板仅保留一份监听器，热重载时统一还原。 */
 final class DialogPanelBackground {
     private final String key;
-    // The panel itself holds its listener. Neither the view nor its drawables should
-    // be kept alive by the reload queue after a dialog is dismissed.
+    // 面板持有监听器。热重载队列不应延长已关闭面板及其背景的生命周期。
     private final WeakHashMap<View, WeakReference<Binding>> bindings = new WeakHashMap<>();
     private volatile boolean closed;
 
@@ -55,16 +55,18 @@ final class DialogPanelBackground {
         bindings.clear();
     }
 
-    // 新版面板在绘制背景前裁剪整个画布。只有确认读写接口成对存在时才调整外层。
-    private record Corners(Method read, Method write) {
-        static Corners resolve(View panel) {
-            Class<?> type = panel.getClass();
-            if (!"miuix.appcompat.internal.widget.DialogParentPanel2".equals(type.getName())) return null;
+    // 系统视图的材质接口可以共用。圆角接口属于宿主类，只保留到面板分离。
+    private record Property(Method read, Method write) {
+        static final Property MATERIAL = resolve(View.class, "PassWindowBlurEnabled", boolean.class);
+
+        static Property resolve(Class<?> type, String name, Class<?> value) {
             try {
-                Method read = type.getMethod("getCornerRadius");
-                Method write = type.getMethod("setCornerRadius", float.class);
-                return read.getReturnType() == float.class && write.getReturnType() == void.class
-                    ? new Corners(read, write) : null;
+                Method read = type.getMethod("get" + name);
+                Method write = type.getMethod("set" + name, value);
+                if (read.getReturnType() != value || (value == float.class && write.getReturnType() != void.class)
+                    || Modifier.isStatic(read.getModifiers())
+                    || Modifier.isStatic(write.getModifiers())) return null;
+                return new Property(read, write);
             } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
                 return null;
             }
@@ -74,9 +76,26 @@ final class DialogPanelBackground {
     private final class Binding implements View.OnAttachStateChangeListener {
         private Drawable installed;
         private Drawable previous;
-        private Corners corners;
+        private Property corners;
+        private boolean restoreMaterial;
         private float radius;
         private Float originalRadius;
+
+        // 下载管理的延迟材质任务会把当前背景设为全透明。仅在新面板已装上
+        // 自定义背景时暂停它，弹窗后景模糊属于窗口，保持原设置。
+        private void updateMaterial(View panel, boolean restore) {
+            if (corners == null || (restore && !restoreMaterial)) return;
+            Property material = Property.MATERIAL;
+            if (material == null) return;
+            try {
+                boolean active = (boolean) material.read().invoke(panel);
+                if (active == restore) return;
+                material.write().invoke(panel, restore);
+                restoreMaterial = !restore;
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+                // 部分系统虽提供同名方法，调用时仍可能拒绝。圆角和普通背景继续工作。
+            }
+        }
 
         private void updateCorners(View panel, boolean restore) {
             if (corners == null || (restore && originalRadius == null)) return;
@@ -98,6 +117,7 @@ final class DialogPanelBackground {
         public void onViewAttachedToWindow(View panel) {
             if (closed) return;
             if (installed != null && panel.getBackground() == installed) {
+                updateMaterial(panel, false);
                 updateCorners(panel, false);
                 return;
             }
@@ -107,17 +127,23 @@ final class DialogPanelBackground {
                 previous = panel.getBackground();
                 panel.setBackground(style.background());
                 installed = style.background();
-                corners = Corners.resolve(panel);
+                Class<?> type = panel.getClass();
+                if ("miuix.appcompat.internal.widget.DialogParentPanel2".equals(type.getName())) {
+                    corners = Property.resolve(type, "CornerRadius", float.class);
+                }
                 radius = style.radius();
+                updateMaterial(panel, false);
                 updateCorners(panel, false);
             } catch (Exception | LinkageError ignored) {
-                // Some host builds lack the requested blur drawable. Preserve their panel.
+                // 创建模糊背景失败时保留原面板。
             }
         }
 
         @Override
         public void onViewDetachedFromWindow(View panel) {
             if (installed != null && panel.getBackground() == installed) panel.setBackground(previous);
+            updateMaterial(panel, true);
+            restoreMaterial = false;
             updateCorners(panel, true);
             originalRadius = null;
             corners = null;
