@@ -87,6 +87,8 @@ assert {k for k, state in groups.items() if state == 'HIDDEN_NATIVE_HOME'} == {
     'prefs_key_home_navigation_disable_full_screen_back_gesture',
     'prefs_key_home_navigation_predictive_progress',
     'prefs_key_home_gesture_back_haptic',
+    'prefs_key_home_widget_corner_radius',
+    'prefs_key_home_widget_resizable',
     'prefs_key_home_other_shortcut_background_blur_custom',
 }
 assert groups.get('prefs_key_home_folder_unlock_blur_supported') != 'NATIVE_HOME_BLUR'

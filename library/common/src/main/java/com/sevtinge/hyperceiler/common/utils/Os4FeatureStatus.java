@@ -528,6 +528,10 @@ public final class Os4FeatureStatus {
             case "prefs_key_home_navigation_predictive_progress":
             // 四代原生桌面未接入旧版触觉控制。实测禁用后仍振动，增强后每次滑返仍仅有一次桌面振动。
             case "prefs_key_home_gesture_back_haptic":
+            // 四代原生桌面仍按提供方声明限制调节。可调组件能拉伸一行，固定组件在打开解除限制并重启桌面后仍没有调节手柄。
+            case "prefs_key_home_widget_resizable":
+            // 四代原生桌面未使用旧版宿主圆角回调。两种安卓小部件依次设为 0、30、0 dp 并重启桌面，四角始终没有裁切。
+            case "prefs_key_home_widget_corner_radius":
                 return HIDDEN_NATIVE_HOME;
 
             // 已确认适配失败，隐藏对应入口。
