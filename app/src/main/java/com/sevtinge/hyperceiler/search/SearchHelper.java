@@ -19,6 +19,7 @@ import com.sevtinge.hyperceiler.common.utils.Os4FeatureStatus;
 import com.sevtinge.hyperceiler.dashboard.DashboardFragment;
 import com.sevtinge.hyperceiler.home.HomePageFragment;
 import com.sevtinge.hyperceiler.hooker.home.HomeOS4AdaptationGate;
+import com.sevtinge.hyperceiler.hooker.framework.VolumeSettings;
 import com.sevtinge.hyperceiler.hooker.home.HomeOS4EntryVisibility;
 import com.sevtinge.hyperceiler.libhook.utils.api.ThreadPoolManager;
 import com.sevtinge.hyperceiler.prefs.LayoutPreference;
@@ -229,8 +230,9 @@ public class SearchHelper {
 
                         // 只永久排除确定失败项。原生能力会随组件更新改变，查询时按当前设备重新过滤。
                         boolean blocked = Os4FeatureStatus.isExcludedFromIndex(keyAttr);
-                        boolean isHidden = blocked || HomeOS4EntryVisibility.isHidden(
-                            xmlResId, keyAttr, "false".equals(isVisibleAttr), os4);
+                        boolean isHidden = blocked || (VolumeSettings.STEPS.equals(keyAttr)
+                            ? !os4
+                            : HomeOS4EntryVisibility.isHidden(xmlResId, keyAttr, "false".equals(isVisibleAttr), os4));
                         String modTitle = isHidden || TextUtils.isEmpty(keyAttr) ? null : resolveStringRef(res, titleAttr);
 
                         // 只跳过明确停用的父入口，保留其他子页面原有的索引规则。
