@@ -43,8 +43,7 @@ public class NewClockIndicatorLayoutSettings extends DashboardFragment {
             return;
         }
 
-        // Fixed width takes precedence in StatusBarClockNew. Keep the saved
-        // switch value so it takes effect again when the user resets the width.
+        // 固定宽度优先，保留避让开关的原值，恢复自动宽度后重新启用。
         SeekBarPreferenceCompat width = findPreference("prefs_key_system_ui_statusbar_clock_fixedcontent_width_1");
         if (width == null) return;
         int automatic = width.getMinValue();

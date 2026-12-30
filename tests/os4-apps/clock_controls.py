@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Run the clock fragments against phone/tablet and width preference doubles."""
+"""用手机、平板与宽度偏好桩验证时钟设置联动。"""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -23,6 +23,7 @@ class R {
     static class xml {
         static final int system_ui_status_bar_new_clock_indicator = 1;
         static final int system_ui_status_bar_new_clock_indicator_1 = 2;
+        static final int system_ui_status_bar_new_clock_indicator_4 = 4;
     }
 }
 class Preference {
@@ -38,7 +39,29 @@ class SwitchPreference extends Preference {
     boolean checked;
     boolean isChecked() { return checked; }
 }
-class PreferenceCategory extends Preference {}
+class XmlPreference extends Preference {
+    String title = "布局", dependency = "日期时钟";
+    int getInflatedXml() { return R.xml.system_ui_status_bar_new_clock_indicator_4; }
+    void setDependency(String key) { dependency = key; }
+    String getTitle() { return title; }
+    void setTitle(String value) { title = value; }
+}
+class PreferenceCategory extends Preference {
+    final XmlPreference link = new XmlPreference();
+    int getPreferenceCount() { return 1; }
+    Preference getPreference(int i) { assert i == 0; return link; }
+}
+class Os4FeatureStatus {
+    static boolean unavailable;
+    static boolean isUnavailable(String key) {
+        assert key.equals("prefs_key_system_ui_statusbar_clock_pad_hide");
+        return unavailable;
+    }
+    static String label(String key, String title) {
+        assert isUnavailable(key);
+        return title + "（OS4不适用）";
+    }
+}
 class SeekBarPreferenceCompat extends Preference {
     int width;
     int getCurrentValue() { return width; }
@@ -78,31 +101,68 @@ class Check {
                 }
             }
         }
+        // 手机只读入口仍能进入布局页。平板沿用总开关，不套用手机的限制。
+        for (boolean tablet : new boolean[]{false, true}) {
+            Os4FeatureStatus.unavailable = !tablet;
+            var page = new NewClockIndicatorSettings();
+            var pad = new PreferenceCategory();
+            var master = new SwitchPreference();
+            page.tablet = tablet;
+            page.prefs.put(PREFIX + "pad_show", pad);
+            page.prefs.put(PREFIX + "all_status_enable", master);
+            page.initPrefs();
+            assert pad.visible == !tablet;
+            assert (pad.link.dependency == null) == !tablet;
+            assert pad.link.title.equals(tablet ? "布局" : "布局（OS4不适用）");
+            master.propose(true);
+            assert pad.visible && pad.link.enabled;
+            master.propose(false);
+            assert pad.visible == !tablet;
+        }
+
         for (boolean supported : new boolean[]{false, true}) {
-            for (int size : new int[]{30, 31, 56, 120}) {
-                var page = new NewClockIndicatorLayoutSettings();
-                var avoid = new SwitchPreference();
-                var width = new SeekBarPreferenceCompat();
-                page.islands = supported;
-                page.prefs.put(PREFIX + "avoid_island", avoid);
-                page.prefs.put(PREFIX + "fixedcontent_width_1", width);
-                width.width = size;
-                avoid.checked = true;
-                page.initPrefs();
-                assert avoid.visible == supported;
-                if (!supported) {
-                    assert width.listener == null;
-                    continue;
-                }
-                assert avoid.enabled == (size == 30);
-                for (int next : new int[]{31, 120, 30}) {
-                    width.propose(next);
-                    width.width = next;
-                    assert avoid.enabled == (next == 30) && avoid.checked;
+            for (boolean checked : new boolean[]{false, true}) {
+                // 覆盖滑杆的全部整数档位及低于当前下限的旧值。
+                for (int size = 29; size <= 120; size++) {
+                    checkWidth(supported, checked, size);
                 }
             }
         }
-        System.out.println("PASS phone and tablet master changes, island support, automatic/fixed width and persistence");
+        var missing = new NewClockIndicatorLayoutSettings();
+        missing.islands = true;
+        missing.initPrefs();
+        var avoid = new SwitchPreference();
+        missing.prefs.put(PREFIX + "avoid_island", avoid);
+        missing.initPrefs();
+        assert avoid.enabled && !avoid.checked;
+        System.out.println("手机、平板、缺失控件、全部宽度档位及避让开关原值保留测试通过");
+    }
+
+    static void checkWidth(boolean supported, boolean checked, int size) {
+        var page = new NewClockIndicatorLayoutSettings();
+        var avoid = new SwitchPreference();
+        var width = new SeekBarPreferenceCompat();
+        page.islands = supported;
+        page.prefs.put(PREFIX + "avoid_island", avoid);
+        page.prefs.put(PREFIX + "fixedcontent_width_1", width);
+        width.width = size;
+        avoid.checked = checked;
+        page.initPrefs();
+        assert avoid.visible == supported && avoid.checked == checked;
+        if (!supported) {
+            assert width.listener == null;
+            return;
+        }
+        assert avoid.enabled == (size <= 30);
+        // 只有整数档位可改变联动状态，调节宽度时不得修改开关的存储值。
+        width.propose(null);
+        width.propose("30");
+        assert avoid.enabled == (size <= 30) && avoid.checked == checked;
+        for (int next : new int[]{31, 120, 30, 29, 56, 30}) {
+            width.propose(next);
+            width.width = next;
+            assert avoid.enabled == (next <= 30) && avoid.checked == checked;
+        }
     }
 }
 """
