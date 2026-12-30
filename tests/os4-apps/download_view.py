@@ -259,7 +259,12 @@ def main():
     import argparse
     p=argparse.ArgumentParser()
     p.add_argument('--source-root',type=P,default=P(__file__).resolve().parents[2])
-    real=p.parse_args().source_root.resolve()/'library/libhook/src/main/java/com/sevtinge/hyperceiler/libhook/rules/downloadsui/AlwaysShowDownloadLink.java'
+    p.add_argument('--dexkit-classpath',help='当前 DexKit 的 classes.jar 和 Kotlin 标准库组成的类路径，用于核对私有字段访问')
+    args=p.parse_args()
+    if args.dexkit_classpath:
+        test=P(__file__).resolve().with_name('DownloadFieldAccess.java')
+        subprocess.run(['java','-Dstdout.encoding=UTF-8','--class-path',args.dexkit_classpath,test],check=True,timeout=30)
+    real=args.source_root.resolve()/'library/libhook/src/main/java/com/sevtinge/hyperceiler/libhook/rules/downloadsui/AlwaysShowDownloadLink.java'
     src=real.read_text('utf8')
     for forbidden in ('XposedLog','setObjectField','setVisibility(','setOnClickListener','getClipboard','setPrimaryClip'):
         if forbidden in src:raise AssertionError('检测到改写原任务、记录日志或更改交互')
