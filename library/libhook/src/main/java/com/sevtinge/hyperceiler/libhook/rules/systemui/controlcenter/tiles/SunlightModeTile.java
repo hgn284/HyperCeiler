@@ -67,9 +67,9 @@ public class SunlightModeTile extends TileUtils {
     private static final String SETTING_SUNLIGHT_MODE = "sunlight_mode";
 
     // 附加字段键
-    private static final String FIELD_BROADCAST_RECEIVER = "sunlight_broadcast_receiver";
     private static final String FIELD_CONTENT_OBSERVER = "sunlight_content_observer";
-    private static final String FIELD_TILE_INSTANCE = "sunlight_tile_instance";
+    // 亮度 0 是有效读数，不能用它代表读取失败或未保存。
+    private static final int UNKNOWN_BRIGHTNESS = -1;
 
     // ==================== 运行模式枚举 ====================
 
@@ -91,14 +91,15 @@ public class SunlightModeTile extends TileUtils {
 
     private Mode mMode = Mode.SYSTEM_SUNLIGHT;
     private String mBrightnessPath = null;
-    private boolean mUseSystemApi = false;
+    private ScreenOffReceiver mScreenOffReceiver;
     private int mCustomBrightness = 2048;
 
     // 运行时状态（使用 volatile 保证多线程可见性）
-    private volatile int mLastBrightness = 0;
-    private volatile int mTargetBrightness = 0;
+    private volatile int mLastBrightness = UNKNOWN_BRIGHTNESS;
+    private volatile int mTargetBrightness = UNKNOWN_BRIGHTNESS;
     private volatile boolean mIsListeningBroadcast = false;
     private volatile boolean mIsSunlightActive = false;
+    private volatile boolean mRestoreAutoBrightness;
 
     // 磁贴实例引用（用于从广播接收器刷新状态）
     private WeakReference<Object> mTileInstanceRef;
@@ -108,7 +109,8 @@ public class SunlightModeTile extends TileUtils {
     @Override
     public void init() {
         initMode();
-        initBrightnessPath();
+        // 系统档只切换系统设置，自定义档沿用原有封装。只有直接写入档需要探测节点。
+        if (mMode == Mode.FORCE_MAX_BRIGHTNESS) initBrightnessPath();
         super.init();
     }
 
@@ -116,56 +118,31 @@ public class SunlightModeTile extends TileUtils {
      * 初始化运行模式
      */
     private void initMode() {
-        // 优先检查高级模式设置
         int highMode = PrefsBridge.getStringAsInt("system_control_center_sunshine_new_mode_high", 0);
-        if (highMode > 0) {
-            switch (highMode) {
-                case 1 -> mMode = Mode.SYSTEM_SUNLIGHT;
-                case 2 -> mMode = Mode.FORCE_MAX_BRIGHTNESS;
-                case 3 -> mMode = Mode.CUSTOM_BRIGHTNESS_SHELL;
-            }
+        int mode = highMode > 0 ? highMode
+            : PrefsBridge.getStringAsInt("system_control_center_sunshine_new_mode", 0);
+        if (highMode == 3) {
+            mMode = Mode.CUSTOM_BRIGHTNESS_SHELL;
             mCustomBrightness = PrefsBridge.getInt("system_control_center_sunshine_mode_brightness", 2048);
         } else {
-            // 普通模式设置
-            int normalMode = PrefsBridge.getStringAsInt("system_control_center_sunshine_new_mode", 0);
-            switch (normalMode) {
-                case 1 -> mMode = Mode.SYSTEM_SUNLIGHT;
-                case 2 -> mMode = Mode.FORCE_MAX_BRIGHTNESS;
-            }
+            mMode = mode == 2 ? Mode.FORCE_MAX_BRIGHTNESS : Mode.SYSTEM_SUNLIGHT;
         }
-
-        XposedLog.d(TAG, "SunlightMode initialized with mode: " + mMode);
     }
 
-    /**
-     * 初始化亮度文件路径
-     */
     private void initBrightnessPath() {
-        // 根据设置选择路径优先级
         int writeMode = PrefsBridge.getStringAsInt("system_control_center_sunshine_new_mode_write", 1);
-
-        if (writeMode == 1) {
-            // 优先使用 mi_display 路径
-            if (new File(BRIGHTNESS_FILE_PRIMARY).exists()) {
-                mBrightnessPath = BRIGHTNESS_FILE_PRIMARY;
-            } else if (new File(BRIGHTNESS_FILE_SECONDARY).exists()) {
-                mBrightnessPath = BRIGHTNESS_FILE_SECONDARY;
+        try {
+            // 保持原有节点优先级。节点存在但无权访问时交由系统处理，不改变文件权限。
+            File file = new File(writeMode == 1 ? BRIGHTNESS_FILE_PRIMARY : BRIGHTNESS_FILE_SECONDARY);
+            if (writeMode == 1 && !file.exists()) file = new File(BRIGHTNESS_FILE_SECONDARY);
+            if (file.canRead() && file.canWrite()) {
+                mBrightnessPath = file.getPath();
+                return;
             }
-        } else {
-            // 优先使用 backlight 路径
-            if (new File(BRIGHTNESS_FILE_SECONDARY).exists()) {
-                mBrightnessPath = BRIGHTNESS_FILE_SECONDARY;
-            }
+        } catch (SecurityException e) {
+            XposedLog.w(TAG, "无法检查背光节点权限，使用系统亮度接口");
         }
-
-        if (mBrightnessPath == null) {
-            mUseSystemApi = true;
-            XposedLog.w(TAG, "Brightness file not found, falling back to system API");
-        } else {
-            // 设置文件权限
-            ShellUtils.rootExecCmd("chmod 777 " + mBrightnessPath);
-            XposedLog.d(TAG, "Using brightness path: " + mBrightnessPath);
-        }
+        mMode = Mode.SYSTEM_API_MAX_BRIGHTNESS;
     }
 
     // ==================== TileUtils 实现 ====================
@@ -197,9 +174,8 @@ public class SunlightModeTile extends TileUtils {
         try {
             switch (mMode) {
                 case SYSTEM_SUNLIGHT -> toggleSystemSunlightMode(context);
-                case FORCE_MAX_BRIGHTNESS -> toggleForceBrightness(ctx, context, Integer.MAX_VALUE);
-                case CUSTOM_BRIGHTNESS_SHELL -> toggleForceBrightness(ctx, context, mCustomBrightness);
-                case SYSTEM_API_MAX_BRIGHTNESS -> toggleSystemApiBrightness(ctx, context);
+                case FORCE_MAX_BRIGHTNESS, CUSTOM_BRIGHTNESS_SHELL, SYSTEM_API_MAX_BRIGHTNESS ->
+                    toggleBrightness(context);
             }
         } catch (Exception e) {
             XposedLog.e(TAG, "Error handling tile click", e);
@@ -235,11 +211,11 @@ public class SunlightModeTile extends TileUtils {
     protected TileState onUpdateState(TileContext ctx) {
         saveTileInstance(ctx);
 
-        boolean isEnabled = checkIsEnabled(ctx.getContext());
-
-
-        if (!isEnabled && mIsSunlightActive) {
-            cleanupOnExternalDisable(ctx);
+        Context context = ctx.getContext();
+        boolean isEnabled = checkIsEnabled(context);
+        if (!isEnabled && mIsSunlightActive && mMode != Mode.SYSTEM_SUNLIGHT) {
+            // 外部调节优先，结束临时高亮时不覆盖用户刚设置的亮度。
+            finishBrightness(context);
         }
 
         mIsSunlightActive = isEnabled;
@@ -253,7 +229,10 @@ public class SunlightModeTile extends TileUtils {
      * 保存磁贴实例引用
      */
     private void saveTileInstance(TileContext ctx) {
-        mTileInstanceRef = new WeakReference<>(ctx.getTileInstance());
+        Object tile = ctx.getTileInstance();
+        if (mTileInstanceRef == null || mTileInstanceRef.get() != tile) {
+            mTileInstanceRef = new WeakReference<>(tile);
+        }
     }
 
     /**
@@ -278,146 +257,94 @@ public class SunlightModeTile extends TileUtils {
      * 切换系统阳光模式
      */
     private void toggleSystemSunlightMode(Context context) {
-        try {
-            int currentMode = Settings.System.getInt(context.getContentResolver(), SETTING_SUNLIGHT_MODE);
-            int newMode = (currentMode == 1) ? 0 : 1;
-            Settings.System.putInt(context.getContentResolver(), SETTING_SUNLIGHT_MODE, newMode);
-            mIsSunlightActive = (newMode == 1);
-        } catch (Settings.SettingNotFoundException e) {
-            XposedLog.e(TAG, "sunlight_mode setting not found", e);
-        }
+        var resolver = context.getContentResolver();
+        int mode = Settings.System.getInt(resolver, SETTING_SUNLIGHT_MODE, -1);
+        if (mode < 0) return;
+        Settings.System.putInt(resolver, SETTING_SUNLIGHT_MODE, mode == 1 ? 0 : 1);
     }
 
-    /**
-     * 切换强制亮度模式
-     */
-    private void toggleForceBrightness(TileContext ctx, Context context, int targetBrightness) {
-        if (mUseSystemApi) {
-            toggleSystemApiBrightness(ctx, context);
+    private void toggleBrightness(Context context) {
+        if (mIsSunlightActive) {
+            restoreBrightness(context);
             return;
         }
 
-        int currentBrightness = readBrightness();
-
-        if (!mIsSunlightActive) {
-            // 开启高亮模式
-            enableSunlightMode(ctx, context, currentBrightness, targetBrightness);
-        } else {
-            // 关闭高亮模式
-            disableSunlightMode(ctx, context);
-        }
-    }
-
-    /**
-     * 启用阳光模式
-     */
-    private void enableSunlightMode(TileContext ctx, Context context, int currentBrightness, int targetBrightness) {
-        handleAutoBrightnessOnEnable(context);
-        registerBroadcastReceiver(ctx, context);
-
-        mLastBrightness = currentBrightness;
-        writeBrightness(targetBrightness);
-        mTargetBrightness = readBrightness();mIsSunlightActive = true;
-
-        XposedLog.d(TAG, "Sunlight mode enabled, last=" + mLastBrightness + ", target=" + mTargetBrightness);
-    }
-
-    /**
-     * 禁用阳光模式
-     */
-    private void disableSunlightMode(TileContext ctx, Context context) {
-        handleAutoBrightnessOnDisable(context);
-        unregisterBroadcastReceiver(ctx, context);
-
-        if (mLastBrightness > 0) {
-            writeBrightness(mLastBrightness);
+        if (mMode != Mode.SYSTEM_API_MAX_BRIGHTNESS) {
+            int current = readBrightness();
+            if (current >= 0) {
+                int target = mMode == Mode.CUSTOM_BRIGHTNESS_SHELL ? mCustomBrightness : Integer.MAX_VALUE;
+                if (enableBrightness(context, current, target)) return;
+            }
+            // 节点权限可能在初始化之后变化。自定义档读取失败时不能替换为最高亮度。
+            if (mMode == Mode.CUSTOM_BRIGHTNESS_SHELL) return;
+            mMode = Mode.SYSTEM_API_MAX_BRIGHTNESS;
         }
 
-        resetState();
-
-        XposedLog.d(TAG, "Sunlight mode disabled");
+        int current = Settings.System.getInt(context.getContentResolver(), SETTING_SCREEN_BRIGHTNESS, UNKNOWN_BRIGHTNESS);
+        if (current >= 0) enableBrightness(context, current, Integer.MAX_VALUE);
     }
 
-    /**
-     * 切换系统 API 最高亮度模式
-     */
-    private void toggleSystemApiBrightness(TileContext ctx, Context context) {
+    // 返回值表示写入路径已处理，是否保持高亮由后续读回值决定。
+    private boolean enableBrightness(Context context, int current, int target) {
+        // 先准备恢复路径，无法保存原值或注册息屏监听时不写入亮度。
+        registerBroadcastReceiver(context);
+        boolean changed = false;
         try {
-            if (!mIsSunlightActive) {
-                // 开启
-                handleAutoBrightnessOnEnable(context);
-                registerBroadcastReceiver(ctx, context);
-
-                mLastBrightness = Settings.System.getInt(context.getContentResolver(), SETTING_SCREEN_BRIGHTNESS);
-                Settings.System.putInt(context.getContentResolver(), SETTING_SCREEN_BRIGHTNESS, Integer.MAX_VALUE);
-                Settings.System.putInt(context.getContentResolver(), SETTING_SCREEN_BRIGHTNESS_ENABLE, 1);
-                mIsSunlightActive = true;
+            handleAutoBrightnessOnEnable(context);
+            mLastBrightness = current;
+            if (mMode == Mode.SYSTEM_API_MAX_BRIGHTNESS) {
+                var resolver = context.getContentResolver();
+                changed = Settings.System.putInt(resolver, SETTING_SCREEN_BRIGHTNESS, target);
+                if (!changed || !Settings.System.putInt(resolver, SETTING_SCREEN_BRIGHTNESS_ENABLE, 1)) return false;
             } else {
-                // 关闭
-                handleAutoBrightnessOnDisable(context);
-                unregisterBroadcastReceiver(ctx, context);
-
-                Settings.System.putInt(context.getContentResolver(), SETTING_SCREEN_BRIGHTNESS, mLastBrightness);
-                Settings.System.putInt(context.getContentResolver(), SETTING_SCREEN_BRIGHTNESS_ENABLE, 0);
-
-                resetState();
+                changed = writeBrightness(target);
+                if (!changed) return false;
+                // 驱动可能限制最大值，必须使用写入后的实际读数。读回失败时先还原。
+                mTargetBrightness = readBrightness();
+                if (mTargetBrightness < 0) return true; // 已写过节点，不能再用另一套量程继续写入。
             }
-        } catch (Settings.SettingNotFoundException e) {
-            XposedLog.e(TAG, "Brightness setting not found", e);
+            mIsSunlightActive = true;
+            return true;
+        } finally {
+            if (!mIsSunlightActive) {
+                if (changed) restoreBrightness(context);
+                else finishBrightness(context);
+            }
         }
     }
 
-    /**
-     * 重置内部状态
-     */
-    private void resetState() {
-        mLastBrightness = 0;
-        mTargetBrightness = 0;
+    private void restoreBrightness(Context context) {
+        // 系统值与背光节点数值范围不同，始终沿原写入路径恢复。
+        int previous = mLastBrightness;
+        if (mMode == Mode.SYSTEM_API_MAX_BRIGHTNESS) {
+            var resolver = context.getContentResolver();
+            if (previous >= 0 && !Settings.System.putInt(resolver, SETTING_SCREEN_BRIGHTNESS, previous)) return;
+            if (mIsSunlightActive && !Settings.System.putInt(resolver, SETTING_SCREEN_BRIGHTNESS_ENABLE, 0)) return;
+        } else if (previous >= 0 && !writeBrightness(previous)) {
+            return;
+        }
+        finishBrightness(context);
+    }
+
+    private void finishBrightness(Context context) {
+        mLastBrightness = UNKNOWN_BRIGHTNESS;
+        mTargetBrightness = UNKNOWN_BRIGHTNESS;
         mIsSunlightActive = false;
+        unregisterBroadcastReceiver(context);
+        handleAutoBrightnessOnDisable(context);
     }
 
-    /**
-     * 外部关闭时清理状态
-     */
-    private void cleanupOnExternalDisable(TileContext ctx) {
-        XposedLog.d(TAG, "Sunlight mode externally disabled, cleaning up");
-
-        if (mIsListeningBroadcast) {
-            unregisterBroadcastReceiver(ctx, ctx.getContext());
-        }
-
-        resetState();
-    }
-
-    // ==================== 状态检查 ====================
-
-    /**
-     * 检查当前是否启用
-     */
     private boolean checkIsEnabled(Context context) {
-        try {
-            switch (mMode) {
-                case SYSTEM_SUNLIGHT -> {
-                    return Settings.System.getInt(context.getContentResolver(), SETTING_SUNLIGHT_MODE) == 1;
-                }
-                case FORCE_MAX_BRIGHTNESS, CUSTOM_BRIGHTNESS_SHELL -> {
-                    if (mUseSystemApi) {
-                        return Settings.System.getInt(context.getContentResolver(), SETTING_SCREEN_BRIGHTNESS_ENABLE) == 1;
-                    }
-                    if (mTargetBrightness == 0) {
-                        return false;
-                    }
-                    int currentBrightness = readBrightness();
-                    return currentBrightness == mTargetBrightness;
-                }
-                case SYSTEM_API_MAX_BRIGHTNESS -> {
-                    return Settings.System.getInt(context.getContentResolver(), SETTING_SCREEN_BRIGHTNESS_ENABLE) == 1;
-                }
-            }
-        } catch (Settings.SettingNotFoundException e) {
-            XposedLog.e(TAG, "Setting not found while checking state", e);
+        if (mMode == Mode.SYSTEM_SUNLIGHT) {
+            return Settings.System.getInt(context.getContentResolver(), SETTING_SUNLIGHT_MODE, 0) == 1;
         }
-        return false;
+        if (mMode == Mode.SYSTEM_API_MAX_BRIGHTNESS) {
+            return Settings.System.getInt(context.getContentResolver(), SETTING_SCREEN_BRIGHTNESS_ENABLE, 0) == 1;
+        }
+        if (mTargetBrightness < 0) return false;
+        int current = readBrightness();
+        // 短暂读失败不能丢弃原值，否则息屏后无法还原。
+        return current < 0 ? mIsSunlightActive : current == mTargetBrightness;
     }
 
     // ==================== 亮度文件操作 ====================
@@ -426,42 +353,32 @@ public class SunlightModeTile extends TileUtils {
      * 读取当前亮度
      */
     private int readBrightness() {
-        if (mMode == Mode.CUSTOM_BRIGHTNESS_SHELL) {
-            String result = ShellUtils.rootExecCmd("cat " + BRIGHTNESS_FILE_SECONDARY);
-            try {
-                return Integer.parseInt(result.trim());
-            } catch (NumberFormatException e) {
-                XposedLog.e(TAG, "Failed to parse brightness: " + result, e);
-                return 0;
+        try {
+            String line;
+            if (mMode == Mode.CUSTOM_BRIGHTNESS_SHELL) {
+                line = ShellUtils.rootExecCmd("cat " + BRIGHTNESS_FILE_SECONDARY);
+            } else {
+                try (BufferedReader reader = new BufferedReader(new FileReader(mBrightnessPath))) {
+                    line = reader.readLine();
+                }
             }
-        }
-
-        if (mBrightnessPath == null) return 0;
-
-        try (BufferedReader reader = new BufferedReader(new FileReader(mBrightnessPath))) {
-            String line = reader.readLine();
-            return line != null ? Integer.parseInt(line.trim()) : 0;
-        } catch (IOException | NumberFormatException e) {
-            XposedLog.e(TAG, "Failed to read brightness from: " + mBrightnessPath, e);
-            return 0;
+            return line == null ? UNKNOWN_BRIGHTNESS : Integer.parseInt(line.trim());
+        } catch (IOException | NumberFormatException | SecurityException e) {
+            XposedLog.e(TAG, "无法读取背光亮度", e);
+            return UNKNOWN_BRIGHTNESS;
         }
     }
 
-    /**
-     * 写入亮度值
-     */
-    private void writeBrightness(int brightness) {
+    private boolean writeBrightness(int brightness) {
         if (mMode == Mode.CUSTOM_BRIGHTNESS_SHELL) {
-            ShellUtils.rootExecCmd("echo " + brightness + " > " + BRIGHTNESS_FILE_SECONDARY);
-            return;
+            return ShellUtils.rootExecCmd("echo " + brightness + " > " + BRIGHTNESS_FILE_SECONDARY).isEmpty();
         }
-
-        if (mBrightnessPath == null) return;
-
         try (BufferedWriter writer = new BufferedWriter(new FileWriter(mBrightnessPath, false))) {
             writer.write(String.valueOf(brightness));
-        } catch (IOException e) {
-            XposedLog.e(TAG, "Failed to write brightness to: " + mBrightnessPath, e);
+            return true;
+        } catch (IOException | SecurityException e) {
+            XposedLog.e(TAG, "无法写入背光亮度", e);
+            return false;
         }
     }
 
@@ -471,110 +388,52 @@ public class SunlightModeTile extends TileUtils {
      * 启用高亮时处理自动亮度
      */
     private void handleAutoBrightnessOnEnable(Context context) {
-        if (getBrightnessMode(context) == 1) {
-            setCustomBrightnessMode(context, 1);
+        var resolver = context.getContentResolver();
+        if (Settings.System.getInt(resolver, SETTING_SCREEN_BRIGHTNESS_MODE, 0) == 1) {
+            mRestoreAutoBrightness = Settings.System.putInt(resolver, SETTING_SCREEN_BRIGHTNESS_MODE, 0);
+            if (mRestoreAutoBrightness) Settings.System.putInt(resolver, SETTING_SCREEN_BRIGHTNESS_CUSTOM_MODE, 1);
         }
     }
 
-    /**
-     * 禁用高亮时恢复自动亮度
-     */
     private void handleAutoBrightnessOnDisable(Context context) {
-        if (getCustomBrightnessMode(context) == 1) {
-            setCustomBrightnessMode(context, 0);
+        // 息屏时控制中心通常已停止监听，只恢复本次实际关闭的自动亮度。
+        if (!mRestoreAutoBrightness) return;
+        var resolver = context.getContentResolver();
+        if (Settings.System.putInt(resolver, SETTING_SCREEN_BRIGHTNESS_MODE, 1)) {
+            mRestoreAutoBrightness = false;
+            Settings.System.putInt(resolver, SETTING_SCREEN_BRIGHTNESS_CUSTOM_MODE, 0);
         }
-    }
-
-    private int getBrightnessMode(Context context) {
-        try {
-            return Settings.System.getInt(context.getContentResolver(), SETTING_SCREEN_BRIGHTNESS_MODE);
-        } catch (Settings.SettingNotFoundException e) {
-            return -1;
-        }
-    }
-
-    private void setBrightnessMode(Context context, int value) {
-        Settings.System.putInt(context.getContentResolver(), SETTING_SCREEN_BRIGHTNESS_MODE, value);
-    }
-
-    private int getCustomBrightnessMode(Context context) {
-        try {
-            return Settings.System.getInt(context.getContentResolver(), SETTING_SCREEN_BRIGHTNESS_CUSTOM_MODE);
-        } catch (Settings.SettingNotFoundException e) {
-            setCustomBrightnessMode(context, 0);
-            return 0;
-        }
-    }
-
-    private void setCustomBrightnessMode(Context context, int value) {
-        Settings.System.putInt(context.getContentResolver(), SETTING_SCREEN_BRIGHTNESS_CUSTOM_MODE, value);
     }
 
     // ==================== 广播接收器 ====================
 
-    /**
-     * 注册息屏广播接收器
-     */
-    private void registerBroadcastReceiver(TileContext ctx, Context context) {
+    private void registerBroadcastReceiver(Context context) {
         if (mIsListeningBroadcast) return;
-
-        ScreenOffReceiver receiver = new ScreenOffReceiver(context, this);
-        IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
-        context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
-        registerReceiverHotReloadCleanup(context, receiver);
-
-        ctx.setAdditionalField(FIELD_BROADCAST_RECEIVER, receiver);
+        boolean first = mScreenOffReceiver == null;
+        ScreenOffReceiver receiver = first ? new ScreenOffReceiver(context, this) : mScreenOffReceiver;
+        context.registerReceiver(receiver, new IntentFilter(Intent.ACTION_SCREEN_OFF), Context.RECEIVER_EXPORTED);
+        mScreenOffReceiver = receiver;
         mIsListeningBroadcast = true;
-
-        XposedLog.d(TAG, "Registered screen off receiver");
+        if (first) registerReceiverHotReloadCleanup(context, receiver);
     }
 
-    /**
-     * 注销息屏广播接收器
-     */
-    private void unregisterBroadcastReceiver(TileContext ctx, Context context) {
+    private void unregisterBroadcastReceiver(Context context) {
         if (!mIsListeningBroadcast) return;
-
-        BroadcastReceiver receiver = ctx.getAdditionalField(FIELD_BROADCAST_RECEIVER);
-        if (receiver != null) {
-            try {
-                context.unregisterReceiver(receiver);
-            } catch (IllegalArgumentException e) {
-                // 已经注销
-            }
-            ctx.removeAdditionalField(FIELD_BROADCAST_RECEIVER);
+        try {
+            context.unregisterReceiver(mScreenOffReceiver);
+        } catch (IllegalArgumentException ignored) {
+            // 热重载时可能已经注销。
         }
         mIsListeningBroadcast = false;
-
-        XposedLog.d(TAG, "Unregistered screen off receiver");
     }
 
-    /**
-     * 息屏时恢复亮度并刷新磁贴状态
-     */
     private void onScreenOff(Context context) {
-        if (mLastBrightness == 0) return;
-
-        XposedLog.d(TAG, "Screen off, restoring brightness and refreshing tile");
-
-        // 恢复亮度
-        if (!mUseSystemApi && mBrightnessPath != null) {
-            writeBrightness(mLastBrightness);
-        } else {
-            Settings.System.putInt(context.getContentResolver(), SETTING_SCREEN_BRIGHTNESS, mLastBrightness);
-            Settings.System.putInt(context.getContentResolver(), SETTING_SCREEN_BRIGHTNESS_ENABLE, 0);
+        if (mLastBrightness < 0) return;
+        try {
+            restoreBrightness(context);
+        } catch (SecurityException e) {
+            XposedLog.e(TAG, "息屏时未获准恢复亮度", e);
         }
-
-        // 恢复自动亮度
-        if (getCustomBrightnessMode(context) == 1) {
-            setBrightnessMode(context, 1);
-            setCustomBrightnessMode(context, 0);
-        }
-
-        // 重置状态
-        resetState();
-
-        // 刷新磁贴状态
         refreshTileState();
     }
 
@@ -611,40 +470,21 @@ public class SunlightModeTile extends TileUtils {
     private void registerContentObserver(TileContext ctx, Context context) {
         unregisterContentObserver(ctx, context);
 
-        // 确保自定义亮度模式设置存在
-        getCustomBrightnessMode(context);
-
+        var resolver = context.getContentResolver();
         ContentObserver observer = new ContentObserver(new Handler(context.getMainLooper())) {
             @Override
             public void onChange(boolean selfChange, @Nullable Uri uri) {
-                super.onChange(selfChange, uri);
-
-                if (uri != null) {
-                    String uriString = uri.toString();
-                    String customModeUri = Settings.System.getUriFor(SETTING_SCREEN_BRIGHTNESS_CUSTOM_MODE).toString();
-
-                    if (uriString.equals(customModeUri)) {
-                        // 同步自动亮度模式
-                        syncAutoBrightnessMode(context);
-                    }
-                }
-
-                // 刷新磁贴状态
                 ctx.refreshState();
             }
         };
 
-        context.getContentResolver().registerContentObserver(
-            Settings.System.getUriFor(SETTING_SCREEN_BRIGHTNESS), false, observer);context.getContentResolver().registerContentObserver(
-            Settings.System.getUriFor(SETTING_SCREEN_BRIGHTNESS_CUSTOM_MODE), false, observer);
-
-        // 对于系统阳光模式，也监听 sunlight_mode
-        if (mMode == Mode.SYSTEM_SUNLIGHT) {
-            context.getContentResolver().registerContentObserver(
-                Settings.System.getUriFor(SETTING_SUNLIGHT_MODE), false, observer);
+        // 系统档仅关心阳光模式，避免每次屏幕亮度变化时重复刷新。
+        String setting = mMode == Mode.SYSTEM_SUNLIGHT ? SETTING_SUNLIGHT_MODE : SETTING_SCREEN_BRIGHTNESS;
+        resolver.registerContentObserver(Settings.System.getUriFor(setting), false, observer);
+        if (mMode == Mode.SYSTEM_API_MAX_BRIGHTNESS || mMode == Mode.FORCE_MAX_BRIGHTNESS) {
+            resolver.registerContentObserver(Settings.System.getUriFor(SETTING_SCREEN_BRIGHTNESS_ENABLE), false, observer);
         }
-
-        registerContentObserverHotReloadCleanup(context.getContentResolver(), observer);
+        registerContentObserverHotReloadCleanup(resolver, observer);
         ctx.setAdditionalField(FIELD_CONTENT_OBSERVER, observer);
     }
 
@@ -660,20 +500,6 @@ public class SunlightModeTile extends TileUtils {
                 // 已在热重载清理阶段注销。
             }
             ctx.removeAdditionalField(FIELD_CONTENT_OBSERVER);
-        }
-    }
-
-    /**
-     * 同步自动亮度模式
-     */
-    private void syncAutoBrightnessMode(Context context) {
-        int brightnessMode = getBrightnessMode(context);
-        int customMode = getCustomBrightnessMode(context);
-
-        if (brightnessMode == 0 && customMode == 0) {
-            setBrightnessMode(context, 1);
-        } else if (brightnessMode == 1 && customMode == 1) {
-            setBrightnessMode(context, 0);
         }
     }
 }
