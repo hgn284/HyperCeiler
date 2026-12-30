@@ -17,10 +17,12 @@ import com.sevtinge.hyperceiler.core.R;
 import com.sevtinge.hyperceiler.model.adapter.AppDataAdapter.AppViewHolder;
 import com.sevtinge.hyperceiler.model.data.AppData;
 import com.sevtinge.hyperceiler.model.data.AppEditManager;
+import com.sevtinge.hyperceiler.model.data.MenuSelection;
 import com.sevtinge.hyperceiler.sub.SubPickerActivity;
 import com.sevtinge.hyperceiler.utils.AppIconCache;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -108,11 +110,11 @@ public class AppDataAdapter extends CardGroupAdapter<AppViewHolder> {
     public void refreshSelections() {
         Set<String> selectedApps;
         if (mDeferredSelectionMode) {
-            selectedApps = new LinkedHashSet<>(mSelectedPackages);
+            selectedApps = mSelectedPackages;
         } else if (mKey != null) {
-            selectedApps = new LinkedHashSet<>(PrefsBridge.getStringSet(mKey));
+            selectedApps = MenuSelection.forDisplay(mKey, PrefsBridge.getStringSet(mKey));
         } else {
-            selectedApps = new LinkedHashSet<>();
+            selectedApps = Collections.emptySet();
         }
 
         // 更新所有项目的选中状态
@@ -141,16 +143,8 @@ public class AppDataAdapter extends CardGroupAdapter<AppViewHolder> {
                 mSelectedPackages.remove(appData.packageName);
             }
         } else if (mKey != null) {
-            // 更新 SharedPreferences
-            Set<String> selectedApps = new LinkedHashSet<>(
-                PrefsBridge.getStringSet(mKey));
-
-            if (appData.isSelected) {
-                selectedApps.add(appData.packageName);
-            } else {
-                selectedApps.remove(appData.packageName);
-            }
-
+            Set<String> selectedApps = MenuSelection.updated(mKey, PrefsBridge.getStringSet(mKey),
+                appData.packageName, appData.isSelected);
             PrefsBridge.putByApp(mKey, selectedApps);
         }
 

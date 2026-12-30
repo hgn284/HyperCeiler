@@ -84,6 +84,7 @@ PICKER = '''
 import java.util.*;
 import java.text.Collator;
 import com.sevtinge.hyperceiler.model.data.AppData;
+import com.sevtinge.hyperceiler.model.data.MenuSelection;
 public class SubPickerActivity {
     public static final int APP_OPEN_MODE=0, LAUNCHER_MODE=1, CALLBACK_MODE=2, INPUT_MODE=3, PROCESS_TEXT_MODE=4,
         ALL_APPS_MODE=5, SCOPE_MODE=6, LAUNCHER_PICK_MODE=7, IME_MODE=8;
@@ -143,6 +144,32 @@ public class Trial {
         }
         assert loader.getAppInfo(-1).isEmpty();
         assert loader.getAppInfo(0).isEmpty();
+        if(args.length==0){
+            picker.mModeSelection=0;
+            for(String menu:List.of("open","share","process_text")){
+                String key="prefs_key_system_framework_clean_"+menu+"_apps";
+                picker.mKey=key;
+                Set<String> saved=Set.of("app.1|0","app.1|999","app.2|999","app.3","app.4|0","app.4");
+                picker.selected=saved;
+                var rows=picker.sort(loader.getAppInfo(1));
+                var selected=Set.of("app.1","app.3","app.4");
+                assert rows.size()==n;
+                for(int i=0;i<n;i++){
+                    assert rows.get(i).isSelected==(i<3);
+                    assert rows.get(i).isSelected==selected.contains(rows.get(i).packageName);
+                }
+                var changed=MenuSelection.updated(key,saved,"app.1",false);
+                assert changed.equals(Set.of("app.1|999","app.2|999","app.3","app.4|0","app.4"));
+                assert !MenuSelection.forDisplay(key,changed).contains("app.1");
+                changed=MenuSelection.updated(key,changed,"app.4",false);
+                assert changed.equals(Set.of("app.1|999","app.2|999","app.3"));
+                assert MenuSelection.forDisplay(key,changed)==changed;
+                assert MenuSelection.updated(key,changed,"app.2",true).equals(Set.of("app.1|999","app.2|999","app.3","app.2"));
+                assert MenuSelection.forDisplay("other",saved)==saved;
+                assert MenuSelection.updated("other",saved,"app.1",false).equals(saved);
+            }
+            System.out.println("三种菜单通过主用户旧格式、撤选、分身隔离与排序测试");
+        }
         apps.clear();
         for(int mode=1;mode<=8;mode++)assert picker.sort(loader.getAppInfo(mode)).isEmpty();
         System.out.println("PASS 8 modes x 4 selections, duplicate package, equal labels, tag and launcher order, empty input");
@@ -161,6 +188,7 @@ def check(before=None):
     order = order[:order.index('\n    }')+6]
     manager = read('model/data/AppDataManager.java')
     sources = dict(STUBS)
+    sources[HC+'model.data.MenuSelection'] = (CORE/'model/data/MenuSelection.java').read_text('utf8').partition(';')[2]
     sources[HC+'sub.SubPickerActivity'] = PICKER + order + '\n}\n'
     sources[HC+'model.data.AppDataManager'] = manager.partition(';')[2]
     if before is None:
