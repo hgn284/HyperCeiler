@@ -32,6 +32,8 @@ import android.text.format.DateFormat;
 import com.sevtinge.hyperceiler.common.log.XposedLog;
 import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
 import com.sevtinge.hyperceiler.libhook.base.BaseHook;
+import com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper;
+
 import io.github.lingqiqi5211.ezhooktool.xposed.java.IMethodHook;
 
 import java.text.SimpleDateFormat;
@@ -48,9 +50,12 @@ public class SelectiveHideIconForAlarmClock extends BaseHook {
     private static final String STATE_CONTEXT = "SelectiveHideIconForAlarmClock.context";
     private static final String STATE_ALARM_STATE = "SelectiveHideIconForAlarmClock.alarmState";
     private boolean lastAlarmState = false;
+    private boolean os4;
+    private long systemAlarmTime;
 
     @Override
     public void init() {
+        os4 = DeviceHelper.System.isMoreHyperOSVersion(4f);
         Boolean restoredAlarmState = getHotReloadRuntimeState(STATE_ALARM_STATE, Boolean.class);
         if (restoredAlarmState != null) {
             lastAlarmState = restoredAlarmState;
@@ -59,6 +64,7 @@ public class SelectiveHideIconForAlarmClock extends BaseHook {
         Context restoredContext = getHotReloadRuntimeState(STATE_CONTEXT, Context.class);
         if (restoredPolicy != null && restoredContext != null) {
             setupPolicy(restoredPolicy, restoredContext);
+            if (os4) updateAlarmVisibility(restoredPolicy, lastAlarmState);
         }
 
         Class<?> miuiPolicy = findClassIfExists("com.android.systemui.statusbar.phone.MiuiPhoneStatusBarPolicy");
@@ -91,6 +97,7 @@ public class SelectiveHideIconForAlarmClock extends BaseHook {
     private void setupPolicy(Object policy, Context context) {
         if (policy == null || context == null) return;
         initAlarmTime(policy, context);
+        if (os4) refreshSystemAlarm(context);
         registerAlarmObserver(policy, context);
         registerTimeReceiver(policy, context);
         putHotReloadRuntimeState(STATE_POLICY, policy);
@@ -126,9 +133,18 @@ public class SelectiveHideIconForAlarmClock extends BaseHook {
         filter.addAction("android.intent.action.TIME_SET");
         filter.addAction("android.intent.action.TIMEZONE_CHANGED");
         filter.addAction("android.intent.action.LOCALE_CHANGED");
+        // 澎湃 OS4 的小米闹钟标记可能为空。普通应用改期或取消时，系统仍会发出这个广播。
+        if (os4) filter.addAction(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED);
         BroadcastReceiver receiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context receiverContext, Intent intent) {
+                // 每分钟只判断缓存的时间，避免反复跨进程读取闹钟。
+                if (os4 && !Intent.ACTION_TIME_TICK.equals(intent.getAction())) {
+                    refreshSystemAlarm(context);
+                    if (!AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED.equals(intent.getAction())) {
+                        initAlarmTime(policy, context);
+                    }
+                }
                 updateAlarmVisibility(policy, lastAlarmState);
             }
         };
@@ -140,19 +156,31 @@ public class SelectiveHideIconForAlarmClock extends BaseHook {
         try {
             Object iconController = getObjectField(policy, "mIconController");
 
-            if (!hasAlarm) {
-                callMethod(iconController, "setIconVisibility", "alarm_clock", false);
-                return;
+            // OS4 的 onAlarmChanged 只表示小米时钟的状态，不能用它否决标准闹钟。
+            boolean shouldShow = os4 && withinThreshold(systemAlarmTime, System.currentTimeMillis());
+            if (!shouldShow && hasAlarm) {
+                Context context = (Context) getObjectField(policy, "mContext");
+                shouldShow = shouldShowAlarmIcon(getNextAlarmTime(policy, context));
             }
-
-            Context context = (Context) getObjectField(policy, "mContext");
-            long nextAlarmTime = getNextAlarmTime(policy, context);
-            boolean shouldShow = shouldShowAlarmIcon(nextAlarmTime);
-
             callMethod(iconController, "setIconVisibility", "alarm_clock", shouldShow);
         } catch (Throwable t) {
             XposedLog.e(TAG, getPackageName(), "updateAlarmVisibility failed", t);
         }
+    }
+
+    private void refreshSystemAlarm(Context context) {
+        try {
+            systemAlarmTime = getNextStockAlarmTime(context);
+        } catch (RuntimeException ignored) {
+            // 无法获得标准闹钟时继续使用小米时钟，避免沿用已取消的旧时间。
+            systemAlarmTime = 0;
+        }
+    }
+
+    private boolean withinThreshold(long triggerTime, long now) {
+        if (triggerTime <= now) return false;
+        int hours = PrefsBridge.getInt("system_ui_status_bar_icon_alarm_clock_n", 0);
+        return triggerTime - now <= hours * 3_600_000L;
     }
 
     private long getNextAlarmTime(Object policy, Context context) {

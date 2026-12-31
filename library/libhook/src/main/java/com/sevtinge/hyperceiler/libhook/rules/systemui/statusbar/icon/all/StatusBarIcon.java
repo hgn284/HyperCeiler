@@ -59,7 +59,13 @@ public class StatusBarIcon extends BaseHook {
 
     private void hyperIconShowManager(List<String> statusBarList, List<String> ctrlCenterList, boolean os4) {
         setIcon(PrefsBridge.getStringAsInt("system_ui_status_bar_icon_vpn", 0), "vpn", statusBarList, ctrlCenterList);
-        setIcon(PrefsBridge.getStringAsInt("system_ui_status_bar_icon_alarm_clock", 0), "alarm_clock", statusBarList, ctrlCenterList);
+        int alarmMode = PrefsBridge.getStringAsInt("system_ui_status_bar_icon_alarm_clock", 0);
+        if (os4 && alarmMode == 3 && PrefsBridge.getInt("system_ui_status_bar_icon_alarm_clock_n", 0) > 0) {
+            // 限时模式只放开状态栏的图标位置，实际显隐由闹钟时间决定，保留控制中心原设置。
+            statusBarList.remove("alarm_clock");
+        } else {
+            setIcon(alarmMode, "alarm_clock", statusBarList, ctrlCenterList);
+        }
         setIcon(PrefsBridge.getStringAsInt("system_ui_status_bar_icon_nfc", 0), "nfc", statusBarList, ctrlCenterList);
         setIcon(PrefsBridge.getStringAsInt("system_ui_status_bar_icon_zen", 0), "zen", statusBarList, ctrlCenterList);
         setIcon(PrefsBridge.getStringAsInt("system_ui_status_bar_icon_volume", 0), "volume", statusBarList, ctrlCenterList);
