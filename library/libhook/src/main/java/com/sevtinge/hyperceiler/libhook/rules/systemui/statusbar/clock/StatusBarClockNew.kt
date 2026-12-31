@@ -20,6 +20,7 @@ package com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.clock
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.graphics.Paint
 import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
@@ -34,6 +35,8 @@ import com.sevtinge.hyperceiler.libhook.base.BaseHook
 import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.StatusBarRefreshClock
 import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.clock.support.ClockFormatSession
 import com.sevtinge.hyperceiler.libhook.rules.systemui.statusbar.clock.support.ClockIslandAvoidanceController
+import com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.Miui.isPad
+import com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isHyperOSVersion
 import com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isMoreAndroidVersion
 import com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isMoreHyperOSVersion
 import com.sevtinge.hyperceiler.libhook.utils.api.DisplayUtils.dp2px
@@ -75,6 +78,26 @@ object StatusBarClockNew : BaseHook() {
     }
     private val clockLineAlignment = ClockLineAlignment()
     private val clockTypography = ClockTypography()
+    private val useHeaderWeight by lazy { isHyperOSVersion(4f) && !isPad() }
+    private val weightedHeaders = Collections.newSetFromMap(WeakHashMap<TextView, Boolean>())
+
+    // 仅标记模块实际添加的字重。系统已有的加粗、字体、字号及其他绘制标志都保留。
+    private fun setHeaderWeight(text: TextView, enabled: Boolean) {
+        val flags = text.paintFlags
+        val bold = Paint.FAKE_BOLD_TEXT_FLAG
+        if (enabled) {
+            if (flags and bold == 0) {
+                weightedHeaders.add(text)
+                text.paintFlags = flags or bold
+            }
+        } else if (weightedHeaders.remove(text) && flags and bold != 0) {
+            text.paintFlags = flags and bold.inv()
+        }
+    }
+
+    private fun clearHeaderWeight() {
+        weightedHeaders.toList().forEach { setHeaderWeight(it, false) }
+    }
 
     private val updateTimeMethodCache = ConcurrentHashMap<Class<*>, Method>()
     private val clockEntryNameCache = ConcurrentHashMap<Int, String>()
@@ -297,6 +320,8 @@ object StatusBarClockNew : BaseHook() {
             lastMainFormatSec = Long.MIN_VALUE
             mainFormatCache.clear()
             minuteTemplateCache.clear()
+            if (Looper.myLooper() === Looper.getMainLooper()) clearHeaderWeight()
+            else Handler(Looper.getMainLooper()).post { clearHeaderWeight() }
         }
         if (PrefsBridge.getBoolean("system_ui_statusbar_clock_transition_anim", false)) {
             StatusBarClockTransition.init(lpparam.classLoader, lpparam.packageName)
@@ -608,7 +633,11 @@ object StatusBarClockNew : BaseHook() {
             else -> if (nClockVerticalOffset != 12) dp2px((nClockVerticalOffset - 12) * 0.5f) else 0
         }
 
-        clockTypography.applyBold(text, shouldUseBold)
+        if (name == "big_time" && useHeaderWeight) {
+            setHeaderWeight(text, shouldUseBold)
+        } else {
+            clockTypography.applyBold(text, shouldUseBold)
+        }
 
         clockTextSize.apply(text, expectedTextSize)
 
