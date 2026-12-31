@@ -51,6 +51,7 @@ public class SelectiveHideIconForAlarmClock extends BaseHook {
     private static final String STATE_ALARM_STATE = "SelectiveHideIconForAlarmClock.alarmState";
     private boolean lastAlarmState = false;
     private boolean os4;
+    private Object boundPolicy;
     private long systemAlarmTime;
 
     @Override
@@ -67,11 +68,15 @@ public class SelectiveHideIconForAlarmClock extends BaseHook {
             if (os4) updateAlarmVisibility(restoredPolicy, lastAlarmState);
         }
 
-        Class<?> miuiPolicy = findClassIfExists("com.android.systemui.statusbar.phone.MiuiPhoneStatusBarPolicy");
         Class<?> phonePolicy = findClassIfExists("com.android.systemui.statusbar.phone.PhoneStatusBarPolicy$4");
-
-        hookAllConstructors(miuiPolicy, new ConstructorHook());
         findAndHookMethod(phonePolicy, "onAlarmChanged", boolean.class, new AlarmChangedHook());
+
+        // OS4 的部分系统界面已将构造过程内联，策略类没有独立构造方法。
+        // 首次分发闹钟状态时图标槽和上下文均已就绪，旧版保留构造时初始化。
+        if (!os4) {
+            Class<?> miuiPolicy = findClassIfExists("com.android.systemui.statusbar.phone.MiuiPhoneStatusBarPolicy");
+            hookAllConstructors(miuiPolicy, new ConstructorHook());
+        }
     }
 
     private class ConstructorHook implements IMethodHook {
@@ -87,21 +92,25 @@ public class SelectiveHideIconForAlarmClock extends BaseHook {
         @Override
         public void after(HookParam param) {
             Object policy = getObjectField(param.getThisObject(), "this$0");
-            lastAlarmState = (boolean) getObjectField(policy, "mHasAlarm");
+            if (os4 && policy != null && policy != boundPolicy) {
+                setupPolicy(policy, (Context) getObjectField(policy, "mContext"));
+            }
+            lastAlarmState = os4 ? (boolean) param.getArgs()[0] : (boolean) getObjectField(policy, "mHasAlarm");
             putHotReloadRuntimeState(STATE_ALARM_STATE, lastAlarmState);
             updateAlarmVisibility(policy, lastAlarmState);
-            param.setResult(null);
         }
     }
 
     private void setupPolicy(Object policy, Context context) {
-        if (policy == null || context == null) return;
+        if (policy == null || context == null || policy == boundPolicy) return;
         initAlarmTime(policy, context);
         if (os4) refreshSystemAlarm(context);
         registerAlarmObserver(policy, context);
         registerTimeReceiver(policy, context);
+        boundPolicy = policy;
         putHotReloadRuntimeState(STATE_POLICY, policy);
         putHotReloadRuntimeState(STATE_CONTEXT, context);
+        if (os4) XposedLog.d(TAG, getPackageName(), "已注册限时闹钟监听");
     }
 
     private void initAlarmTime(Object policy, Context context) {
@@ -141,7 +150,9 @@ public class SelectiveHideIconForAlarmClock extends BaseHook {
                 // 每分钟只判断缓存的时间，避免反复跨进程读取闹钟。
                 if (os4 && !Intent.ACTION_TIME_TICK.equals(intent.getAction())) {
                     refreshSystemAlarm(context);
-                    if (!AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED.equals(intent.getAction())) {
+                    if (AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED.equals(intent.getAction())) {
+                        XposedLog.d(TAG, getPackageName(), "已刷新标准闹钟图标状态");
+                    } else {
                         initAlarmTime(policy, context);
                     }
                 }
