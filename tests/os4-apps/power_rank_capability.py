@@ -10,6 +10,7 @@ source = (root / 'app/src/main/java/com/sevtinge/hyperceiler/Os4AppCapabilities.
 assert 'case NATIVE_SETTINGS_ENTRIES -> nativeSettingsEntries(pm);' in source
 assert 'case NATIVE_POWER_RANK -> nativePowerRank(pm);' in source
 assert 'new long[CAPABILITY_LIMIT]' in source
+assert 'case HIDDEN_OPEN_CONFIRMATION -> failedOpenConfirmation(pm);' in source
 
 
 def method(signature):
@@ -19,13 +20,14 @@ def method(signature):
 
 
 methods = '\n'.join(method(signature) for signature in (
+    'private static boolean matchesSecurityCenter(', 'private static boolean failedOpenConfirmation(',
     'public synchronized boolean test(', 'private static boolean nativePowerRank(',
     'private static boolean nativeSettingsEntries(', 'private static boolean active(', 'private static boolean availableBase('))
 
 # 只模拟包管理器和文件长度，不创建安装包，也不启动手机管家。
 test = '''import java.util.function.Consumer;
 class Check {
-    static final int GALLERY_NATIVE=6, NATIVE_POWER_RANK=20, NATIVE_SETTINGS_ENTRIES=21, CAPABILITY_LIMIT=NATIVE_SETTINGS_ENTRIES+1;
+    static final int GALLERY_NATIVE=6, NATIVE_POWER_RANK=20, NATIVE_SETTINGS_ENTRIES=21, HIDDEN_OPEN_CONFIRMATION=25, CAPABILITY_LIMIT=HIDDEN_OPEN_CONFIRMATION+1;
     static class SystemClock {
         static long now=1;
         static long elapsedRealtime() { return now; }
@@ -88,6 +90,7 @@ class Check {
     int available;
     boolean query(int state) throws ReflectiveOperationException, PackageManager.NameNotFoundException {
         if (state==NATIVE_SETTINGS_ENTRIES) return nativeSettingsEntries(pm);
+        if (state==HIDDEN_OPEN_CONFIRMATION) return failedOpenConfirmation(pm);
         assert state==NATIVE_POWER_RANK;
         return nativePowerRank(pm);
     }
@@ -103,6 +106,22 @@ class Check {
         assert app.pm.packages==(Build.VERSION.SDK_INT==37 ? 1 : 0) : cases;
         assert File.reads<=1 && app.pm.pages<=1 : cases;
         if (expected) assert File.reads==1 && app.pm.pages==1 : cases;
+    }
+    static void checkConfirmation(boolean expected, Consumer<PackageManager> setup) {
+        Check app=new Check();
+        Build.VERSION.SDK_INT=37;
+        Build.VERSION.INCREMENTAL="OS4.0.2.0.XNBCNXM";
+        File.reads=0;
+        setup.accept(app.pm);
+        for (int i=0;i<100;i++) assert app.test(HIDDEN_OPEN_CONFIRMATION)==expected;
+        assert app.pm.packages<=1 && File.reads<=1 && app.pm.pages==0;
+        if (expected) {
+            app.pm.version++;
+            SystemClock.now+=9999;
+            assert app.test(HIDDEN_OPEN_CONFIRMATION);
+            SystemClock.now++;
+            assert !app.test(HIDDEN_OPEN_CONFIRMATION);
+        }
     }
     static void checkSettings(boolean expected, Consumer<PackageManager> setup) {
         Check app=new Check();
@@ -146,6 +165,18 @@ class Check {
         checkSettings(false,p->p.pageMissing=true);
         checkSettings(false,p->p.pageDenied=true);
         System.out.println("原生设置入口正反例通过。两项共用缓存，百次读取仅查一次安装包，各核对一次页面。");
+        checkConfirmation(true,p->{});
+        checkConfirmation(true,p->p.pageMissing=true);
+        checkConfirmation(false,p->Build.VERSION.INCREMENTAL="OS4.0.3.0.XNBCNXM");
+        checkConfirmation(false,p->Build.VERSION.SDK_INT=36);
+        checkConfirmation(false,p->p.version++);
+        checkConfirmation(false,p->p.versionName=null);
+        checkConfirmation(false,p->p.applicationInfo.enabled=false);
+        checkConfirmation(false,p->p.applicationInfo.splitSourceDirs=new String[]{"分包"});
+        checkConfirmation(false,p->p.applicationInfo.sourceDir="other.apk");
+        checkConfirmation(false,p->p.applicationInfo.sourceDir="denied.apk");
+        checkConfirmation(false,p->p.missing=true);
+        System.out.println("链式启动弹窗版本、回退及缓存更新校验通过。");
         run(true,p->{});
         run(true,p->p.applicationInfo.flags=2|8);
         run(true,p->p.applicationInfo.splitSourceDirs=new String[0]);

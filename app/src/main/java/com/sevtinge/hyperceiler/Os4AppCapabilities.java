@@ -86,6 +86,7 @@ public final class Os4AppCapabilities implements IntPredicate {
             case NATIVE_WALLPAPER -> nativeWallpaper(pm);
             case NATIVE_VOLUME_BLUR -> nativeVolumeBlur(pm);
             case NATIVE_POWER_RANK -> nativePowerRank(pm);
+            case HIDDEN_OPEN_CONFIRMATION -> failedOpenConfirmation(pm);
             case NATIVE_SETTINGS_ENTRIES -> nativeSettingsEntries(pm);
             case LEGACY_USB -> missingUsbChooser(pm);
             case LEGACY_RESIZE -> missingResizeClasses(pm);
@@ -114,16 +115,26 @@ public final class Os4AppCapabilities implements IntPredicate {
             && pm.getActivityInfo(new ComponentName(pkg, pkg + ".Settings$DevelopmentSettingsActivity"), 0).enabled;
     }
 
-    private static boolean nativePowerRank(PackageManager pm) throws PackageManager.NameNotFoundException {
+    private static boolean matchesSecurityCenter(PackageManager pm) throws PackageManager.NameNotFoundException {
         if (Build.VERSION.SDK_INT != 37) return false;
         String pkg = "com.miui.securitycenter";
         var center = pm.getPackageInfo(pkg, 0);
         var info = center.applicationInfo;
-        // 仅匹配实测自带排行的原厂单包。不同渠道的同名版本、分包或停用的电池页保留开关。
-        if (center.getLongVersionCode() != 40001381L || !"13.8.1-261023.0.1".equals(center.versionName)
-            || !active(info) || !availableBase(info) || info.sourceDir == null
-            || new File(info.sourceDir).length() != 66_791_459L) return false;
-        var page = pm.getActivityInfo(new ComponentName(pkg, "com.miui.powercenter.PowerMainActivity"), 0);
+        // 只匹配本机实测的原厂单包。版本、渠道或分包变化时保留入口。
+        return center.getLongVersionCode() == 40001381L && "13.8.1-261023.0.1".equals(center.versionName)
+            && active(info) && availableBase(info) && info.sourceDir != null
+            && new File(info.sourceDir).length() == 66_791_459L;
+    }
+
+    private static boolean failedOpenConfirmation(PackageManager pm) throws PackageManager.NameNotFoundException {
+        // 本版系统开启后仍要求手动确认，其他固件不沿用这一结论。
+        return "OS4.0.2.0.XNBCNXM".equals(Build.VERSION.INCREMENTAL) && matchesSecurityCenter(pm);
+    }
+
+    private static boolean nativePowerRank(PackageManager pm) throws PackageManager.NameNotFoundException {
+        if (!matchesSecurityCenter(pm)) return false;
+        var page = pm.getActivityInfo(new ComponentName(
+            "com.miui.securitycenter", "com.miui.powercenter.PowerMainActivity"), 0);
         return page != null && page.enabled && page.exported;
     }
 

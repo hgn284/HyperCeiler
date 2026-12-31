@@ -44,7 +44,8 @@ public final class Os4FeatureStatus {
     public static final int NATIVE_HOME_BLUR = 22;
     public static final int NATIVE_HOME_NO_WORD = 23;
     public static final int HIDDEN_NATIVE_HOME = 24;
-    public static final int CAPABILITY_LIMIT = HIDDEN_NATIVE_HOME + 1;
+    public static final int HIDDEN_OPEN_CONFIRMATION = 25;
+    public static final int CAPABILITY_LIMIT = HIDDEN_OPEN_CONFIRMATION + 1;
     private static final int HIDDEN_PHONE = CAPABILITY_LIMIT;
     private static final String UNAVAILABLE = "（OS4不适用）";
     private static volatile boolean enabled;
@@ -94,7 +95,8 @@ public final class Os4FeatureStatus {
         if (state == NATIVE_HAPTIC) return nativeHaptic.getAsBoolean();
         if (state == NATIVE_WALLPAPER || state == NATIVE_VOLUME_BLUR) return capabilities.test(state);
         if (state == NATIVE_POWER_RANK || state == NATIVE_SETTINGS_ENTRIES
-            || state == NATIVE_HOME_BLUR || state == NATIVE_HOME_NO_WORD || state == HIDDEN_NATIVE_HOME) {
+            || state == NATIVE_HOME_BLUR || state == NATIVE_HOME_NO_WORD || state == HIDDEN_NATIVE_HOME
+            || state == HIDDEN_OPEN_CONFIRMATION) {
             return !tablet.getAsBoolean() && !foldable.getAsBoolean() && capabilities.test(state);
         }
         if (state < NATIVE_DOUBLE_PRESS || state > NATIVE_THEME_IMPORT) return false;
@@ -541,6 +543,11 @@ public final class Os4FeatureStatus {
             // 四代原生桌面未使用旧版宿主圆角回调。两种安卓小部件依次设为 0、30、0 dp 并重启桌面，四角始终没有裁切。
             case "prefs_key_home_widget_corner_radius":
                 return HIDDEN_NATIVE_HOME;
+
+            // 四代手机管家 13.8.1 在跨应用启动时仍弹出确认框，开关各档重启后均无变化。
+            // 仅隐藏实测失败组合的入口，保留用户配置和其他版本原有实现。
+            case "prefs_key_security_center_remove_open_app_confirmation_popup":
+                return HIDDEN_OPEN_CONFIRMATION;
 
             // 已确认适配失败，隐藏对应入口。
             // 四代桌面把原搜索栏的两个参数位改给页面指示器，开启旧宽度开关不会改变搜索栏。
