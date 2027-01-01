@@ -26,6 +26,7 @@ import com.hchen.database.HookBase;
 import com.sevtinge.hyperceiler.common.log.XposedLog;
 import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
 import com.sevtinge.hyperceiler.libhook.base.BaseLoad;
+import com.sevtinge.hyperceiler.libhook.rules.lbe.PasteToast;
 import com.sevtinge.hyperceiler.libhook.rules.securitycenter.AppLockPinScramble;
 import com.sevtinge.hyperceiler.libhook.rules.securitycenter.BypassAdbInstallVerify;
 import com.sevtinge.hyperceiler.libhook.rules.securitycenter.DisableAutoTurnAccessibilityOff;
@@ -122,6 +123,10 @@ public class SecurityCenter extends BaseLoad {
         initHook(SidebarLineCustom.INSTANCE, PrefsBridge.getBoolean("security_center_sidebar_line_color"));
         initHook(new AddSideBarExpandReceiver(), PrefsBridge.getBoolean("security_center_hide_sidebar"));
         String processName = Application.getProcessName();
+        // 澎湃 OS4 的剪贴板读取提示由手机管家远程进程绘制。
+        if ("com.miui.securitycenter.remote".equals(processName)) {
+            initHook(new PasteToast(), PrefsBridge.getBoolean("lbe_paste_toast_custom"));
+        }
         if (HideSidebarSuggestions.supported(processName) && PrefsBridge.getBoolean(HideSidebarSuggestions.KEY)) {
             initHook(new HideSidebarSuggestions(), true);
         }
