@@ -47,7 +47,8 @@ public final class Os4FeatureStatus {
     public static final int HIDDEN_OPEN_CONFIRMATION = 25;
     public static final int NATIVE_FILE_PARSE = 26;
     public static final int NATIVE_VIDEO_BEAUTY = 27;
-    public static final int CAPABILITY_LIMIT = NATIVE_VIDEO_BEAUTY + 1;
+    public static final int NATIVE_MEMC = 28;
+    public static final int CAPABILITY_LIMIT = NATIVE_MEMC + 1;
     private static final int HIDDEN_PHONE = CAPABILITY_LIMIT;
     private static final String UNAVAILABLE = "（OS4不适用）";
     private static volatile boolean enabled;
@@ -96,7 +97,7 @@ public final class Os4FeatureStatus {
         if (state == HIDDEN_PHONE) return !tablet.getAsBoolean() && !foldable.getAsBoolean();
         if (state == NATIVE_HAPTIC) return nativeHaptic.getAsBoolean();
         if (state == NATIVE_WALLPAPER || state == NATIVE_VOLUME_BLUR) return capabilities.test(state);
-        if (state == NATIVE_POWER_RANK || state == NATIVE_SETTINGS_ENTRIES
+        if (state == NATIVE_POWER_RANK || state == NATIVE_SETTINGS_ENTRIES || state == NATIVE_MEMC
             || state == NATIVE_HOME_BLUR || state == NATIVE_HOME_NO_WORD || state == HIDDEN_NATIVE_HOME
             || state == HIDDEN_OPEN_CONFIRMATION || state == NATIVE_FILE_PARSE || state == NATIVE_VIDEO_BEAUTY) {
             return !tablet.getAsBoolean() && !foldable.getAsBoolean() && capabilities.test(state);
@@ -318,6 +319,10 @@ public final class Os4FeatureStatus {
             // 系统录屏已按原厂默认值启用播放音频支持，模块只重复设置同一属性，不代表每个应用都能录音。
             case "prefs_key_screenrecorder_force_support_playback_capture":
                 return NATIVE_RECORDER;
+
+            // 仅在系统设置原生提供动态画面补偿时隐藏重复的入口解锁。视频工具箱和插帧效果单独判断。
+            case "prefs_key_system_settings_ai_image_unlock_memc":
+                return NATIVE_MEMC;
 
             // 原厂视频通话美颜可独立开关且重启后保留设置时，无需重复解锁。补光、居中和隐私拍摄单独判断。
             case "prefs_key_security_center_beauty_face":

@@ -90,6 +90,7 @@ public final class Os4AppCapabilities implements IntPredicate {
             case NATIVE_VIDEO_BEAUTY -> nativeVideoBeauty(pm);
             case HIDDEN_OPEN_CONFIRMATION -> failedOpenConfirmation(pm);
             case NATIVE_SETTINGS_ENTRIES -> nativeSettingsEntries(pm);
+            case NATIVE_MEMC -> nativeMemc(pm);
             case LEGACY_USB -> missingUsbChooser(pm);
             case LEGACY_RESIZE -> missingResizeClasses(pm);
             case LEGACY_HOME, NATIVE_HOME_BLUR, NATIVE_HOME_NO_WORD, HIDDEN_NATIVE_HOME -> homeCapability(pm, state);
@@ -130,15 +131,31 @@ public final class Os4AppCapabilities implements IntPredicate {
         }
     }
 
-    private static boolean nativeSettingsEntries(PackageManager pm) throws PackageManager.NameNotFoundException {
-        // 同版设置可能因系统定制而裁剪入口。仅对原厂两项都经过关闭、开启和恢复实测的组合隐藏。
+    private static boolean matchesSettings(PackageManager pm) throws PackageManager.NameNotFoundException {
+        // 系统定制可能裁剪入口。只匹配已验证的固件和原厂设置包，再分别核对各自的组件。
         if (Build.VERSION.SDK_INT != 37 || !"OS4.0.2.0.XNBCNXM".equals(Build.VERSION.INCREMENTAL)) return false;
         String pkg = "com.android.settings";
         var settings = pm.getPackageInfo(pkg, 0);
         var info = settings.applicationInfo;
-        if (settings.getLongVersionCode() != 37L || !"17".equals(settings.versionName)
-            || !active(info) || !availableBase(info) || info.sourceDir == null
-            || new File(info.sourceDir).length() != 118_401_818L) return false;
+        return settings.getLongVersionCode() == 37L && "17".equals(settings.versionName)
+            && active(info) && availableBase(info) && info.sourceDir != null
+            && new File(info.sourceDir).length() == 118_401_818L;
+    }
+
+    private static boolean nativeMemc(PackageManager pm)
+            throws PackageManager.NameNotFoundException, ReflectiveOperationException {
+        // 实测关闭三项解锁后，原厂设置仍可切换并在重启设置后保留状态。只读出厂能力，不读用户开关。
+        if (!matchesSettings(pm) || !feature("support_screen_enhance_engine")
+            || !"true".equals(PropUtils.getProp("ro.vendor.media.video.frc.support", ""))) return false;
+        String pkg = "com.android.settings";
+        String base = pkg + ".display.ScreenEnhanceEngine";
+        return pm.getActivityInfo(new ComponentName(pkg, base + "Activity"), 0).enabled
+            && pm.getActivityInfo(new ComponentName(pkg, base + "MemcActivity"), 0).enabled;
+    }
+
+    private static boolean nativeSettingsEntries(PackageManager pm) throws PackageManager.NameNotFoundException {
+        if (!matchesSettings(pm)) return false;
+        String pkg = "com.android.settings";
         // 两项共用十秒缓存。若任一目标页已被禁用或不可查询，保留两个开关供用户选择。
         return pm.getActivityInfo(new ComponentName(pkg, pkg + ".SubSettings"), 0).enabled
             && pm.getActivityInfo(new ComponentName(pkg, pkg + ".Settings$DevelopmentSettingsActivity"), 0).enabled;
