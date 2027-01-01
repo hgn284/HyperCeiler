@@ -112,13 +112,21 @@ public final class Os4AppCapabilities implements IntPredicate {
             || info.sourceDir == null
             || new File(info.sourceDir).length() != 22_522_561L) return false;
 
-        // 文件管理按国际版、精简版和原生安卓模式决定是否提供超级文档。任一条件未知时保留开关。
         String device = PropUtils.getProp("ro.product.mod_device", "");
-        return device != null && !device.isBlank() && !device.contains("_global")
-            && Boolean.FALSE.equals(Class.forName("miui.os.Build").getField("IS_MIUI_LITE_VERSION").get(null))
-            && Boolean.FALSE.equals(android.app.ActivityManager.class.getMethod("isNativeAndroidStatic").invoke(null))
-            && pm.getActivityInfo(new ComponentName(pkg, pkg + ".activity.SettingActivity"), 0).enabled
-            && pm.getActivityInfo(new ComponentName(pkg, pkg + ".activity.fileparse.FileParsePreviewActivity"), 0).enabled;
+        if (device == null || device.isBlank() || device.contains("_global")
+            || !pm.getActivityInfo(new ComponentName(pkg, pkg + ".activity.SettingActivity"), 0).enabled
+            || !pm.getActivityInfo(new ComponentName(pkg, pkg + ".activity.fileparse.FileParsePreviewActivity"), 0).enabled) {
+            return false;
+        }
+        // 原厂文件管理能读取的系统标记，普通应用未必可读。缺失时只认实测的预装组合。
+        try {
+            return Boolean.FALSE.equals(Class.forName("miui.os.Build").getField("IS_MIUI_LITE_VERSION").get(null))
+                && Boolean.FALSE.equals(android.app.ActivityManager.class.getMethod("isNativeAndroidStatic").invoke(null));
+        } catch (ReflectiveOperationException | LinkageError | SecurityException ignored) {
+            return Build.VERSION.SDK_INT == 37 && "OS4.0.2.0.XNBCNXM".equals(Build.VERSION.INCREMENTAL)
+                && "/product/app/MIUIFileExplorer/MIUIFileExplorer.apk".equals(info.sourceDir)
+                && (info.flags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0;
+        }
     }
 
     private static boolean nativeSettingsEntries(PackageManager pm) throws PackageManager.NameNotFoundException {

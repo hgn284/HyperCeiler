@@ -31,7 +31,7 @@ class Check {
     static final int GALLERY_NATIVE=6, NATIVE_FILE_PARSE=26;
     static final String PKG="com.android.fileexplorer";
     static class SystemClock { static long now; static long elapsedRealtime(){return now;} }
-    static class Build { static class VERSION { static int SDK_INT=37; } }
+    static class Build { static class VERSION { static int SDK_INT=37; static String INCREMENTAL="unknown"; } }
     static class PropUtils {
         static String mod="shennong";
         static String getProp(String key,String fallback) {
@@ -46,7 +46,8 @@ class Check {
         String[] splitSourceDirs;
         String sourceDir="base.apk";
     }
-    record File(String path) { long length(){return "base.apk".equals(path) ? 22522561L : 22522560L;} }
+    static final String FACTORY="/product/app/MIUIFileExplorer/MIUIFileExplorer.apk";
+    record File(String path) { long length(){return "base.apk".equals(path) || FACTORY.equals(path) ? 22522561L : 22522560L;} }
     record ComponentName(String pkg,String name) {}
     static class Page { boolean enabled=true; }
     static class PackageManager {
@@ -97,6 +98,14 @@ class Check {
     public static void main(String[] args) {
         if (args.length!=0) {
             assert !new Check().test(NATIVE_FILE_PARSE) : args[0];
+            run(false,p->p.applicationInfo.sourceDir=FACTORY);
+            Build.VERSION.INCREMENTAL="OS4.0.2.0.XNBCNXM";
+            run(false,p->{});
+            run(true,p->p.applicationInfo.sourceDir=FACTORY);
+            run(false,p->{p.applicationInfo.sourceDir=FACTORY;p.preview.enabled=false;});
+            run(false,p->{p.applicationInfo.sourceDir=FACTORY;p.applicationInfo.flags|=ApplicationInfo.FLAG_UPDATED_SYSTEM_APP;});
+            Build.VERSION.SDK_INT=36;
+            run(false,p->p.applicationInfo.sourceDir=FACTORY);
             return;
         }
         run(true,p->{});
@@ -162,4 +171,4 @@ with tempfile.TemporaryDirectory() as tmp:
             subprocess.run([*command, filename], cwd=tmp, check=True)
         finally:
             hidden.rename(path)
-print(f'超级文档 {cases} 组判定及缓存刷新通过。精简版或原生安卓标记缺失时均保留入口。')
+print(f'超级文档 {cases} 组判定及缓存刷新通过。系统标记缺失时仅匹配实测预装组合。')
