@@ -72,10 +72,16 @@ public class TileSettings extends DashboardFragment implements Preference.OnPref
         mSunshineModeHighBrightness = findPreference("prefs_key_system_control_center_sunshine_mode_brightness");
         handler = new Handler(Looper.getMainLooper());
 
+        boolean useSystemBrightness = android.os.Build.VERSION.SDK_INT >= 37
+            && com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isHyperOSVersion(4f);
         int maxBrightness = 0;
-        try {
-            maxBrightness = Integer.parseInt(rootExecCmd("cat /sys/class/backlight/panel0-backlight/max_brightness"));
-        } catch (Exception ignore) {}
+        if (!useSystemBrightness) {
+            try {
+                maxBrightness = Integer.parseInt(rootExecCmd("cat /sys/class/backlight/panel0-backlight/max_brightness"));
+            } catch (NumberFormatException ignored) {
+                // 旧系统读取不到量程时仅显示基础模式。
+            }
+        }
 
         if (!isMoreHyperOSVersion(3f) || (com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.isHyperOSVersion(4f)
             && android.os.Build.VERSION.SDK_INT >= 36)) {
@@ -89,11 +95,25 @@ public class TileSettings extends DashboardFragment implements Preference.OnPref
             setFuncHint(mTaplus, 1);
         }
 
-        if ("root".equals(getWhoAmI()) && maxBrightness > 2048) {
+        if (useSystemBrightness || (maxBrightness > 2048 && "root".equals(getWhoAmI()))) {
             mSunshineModeHigh.setVisible(true);
             mSunshineMode.setVisible(false);
             mSunshineModeHigh.setOnPreferenceChangeListener(this);
-            mSunshineModeHighBrightness.setMaxValue(maxBrightness);
+            if (useSystemBrightness) {
+                // 系统界面与设置页权限不同。澎湃 OS 4 使用系统亮度值，不再要求背光节点权限。
+                CharSequence[] entries = mSunshineModeHigh.getEntries().clone();
+                entries[3] = mSunshineModeHighBrightness.getTitle();
+                mSunshineModeHigh.setEntries(entries);
+                int saved = getSharedPreferences().getInt(mSunshineModeHighBrightness.getKey(), 128);
+                // 打开页面不能覆盖旧版的面板档位。仅在用户调节后保存新值。
+                mSunshineModeHighBrightness.setPersistent(false);
+                mSunshineModeHighBrightness.setMinValue(1);
+                mSunshineModeHighBrightness.setMaxValue(255);
+                mSunshineModeHighBrightness.setCurrentValue(saved >= 1 && saved <= 255 ? saved : 128);
+                mSunshineModeHighBrightness.setPersistent(true);
+            } else {
+                mSunshineModeHighBrightness.setMaxValue(maxBrightness);
+            }
             setSunshineBrightnessVisible(mSunshineModeHigh.getValue());
         } else {
             mSunshineMode.setVisible(true);

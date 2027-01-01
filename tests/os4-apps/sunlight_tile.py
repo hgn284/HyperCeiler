@@ -10,10 +10,17 @@ BASE = HC + '.libhook.appbase.systemui'
 PKG = HC + '.libhook.rules.systemui.controlcenter.tiles'
 TARGET = Path(__file__).resolve().parents[2] / 'library/libhook/src/main/java' / PKG.replace('.', '/') / 'SunlightModeTile.java'
 STUBS = {
+    'android.os.Build': 'public class Build { public static class VERSION { public static int SDK_INT=36; } }',
+    HC + '.libhook.utils.api.DeviceHelper': '''public class DeviceHelper {
+        public static class System {
+            public static boolean os4;
+            public static boolean isHyperOSVersion(float value){return os4 && value==4f;}
+        }
+    }''',
     'androidx.annotation.NonNull': 'public @interface NonNull {}',
     'androidx.annotation.Nullable': 'public @interface Nullable {}',
     'android.net.Uri': 'public record Uri(String key) {}',
-    'android.os.Handler': 'public class Handler { public Handler(Object looper) {} }',
+    'android.os.Handler': 'public class Handler { public Handler(Object looper) {} public static boolean defer; public static Runnable task; public boolean postDelayed(Runnable r,long ms){if(defer)task=r;else r.run();return true;} }',
     'android.database.ContentObserver': '''public class ContentObserver {
         public ContentObserver(android.os.Handler handler){}
         public void onChange(boolean self, android.net.Uri uri){}
@@ -53,6 +60,16 @@ STUBS = {
                 public static boolean putInt(Context c,String k,int v){
                     if(c.fail.equals(k))return false;c.values.put(k,v);return true;
                 }
+                public static String getString(Context c,String k){
+                    Integer value=c.values.get(k);
+                    return value==null?null:value.toString();
+                }
+                public static boolean putString(Context c,String k,String v){
+                    if(c.fail.equals(k))return false;
+                    if(v==null)c.values.remove(k);
+                    else c.values.put(k,Integer.parseInt(v));
+                    return true;
+                }
                 public static android.net.Uri getUriFor(String k){return new android.net.Uri(k);}
             }
         }''',
@@ -65,16 +82,19 @@ STUBS = {
         public static int getStringAsInt(String k,int d){
             reads++;return k.endsWith("_high")?high:k.endsWith("_write")?write:normal;
         }
-        public static int getInt(String k,int d){reads++;return 2791;}
+        public static int custom=2791; public static int getInt(String k,int d){reads++;return custom;}
     }''',
     HC + '.common.utils.ShellUtils': '''import test.File;
         public class ShellUtils {
-            public static int calls;
+            public static int calls,attempts;
+            public static boolean silentWrite;
             public static String rootExecCmd(String cmd){
                 calls++;
                 if(cmd.startsWith("cat "))return File.bad?"":Integer.toString(File.value);
                 if(cmd.startsWith("echo ")){
+                    attempts++;
                     if(File.badWrite)return "写入失败";
+                    if(silentWrite)return "";
                     File.value=Integer.parseInt(cmd.split(" ")[1]);return "";
                 }
                 throw new AssertionError("不允许其他命令");
@@ -152,6 +172,35 @@ STUBS = {
             }
             static void click(){tile.onTileClick(c);}
             static boolean active(){return tile.onUpdateState(c).enabled();}
+            static void checkCustomRestore(){
+                var failures=new java.util.ArrayList<String>();
+                for(Integer initial:new Integer[]{1,null,0}){
+                    for(String action:new String[]{"手动关闭","息屏","写入无效"}){
+                        File.value=96;
+                        File.bad=File.badWrite=false;
+                        ShellUtils.attempts=0;
+                        ShellUtils.silentWrite="写入无效".equals(action);
+                        init(3,2);
+                        c.values.put(AUTO,1);
+                        if(initial!=null)c.values.put(CUSTOM,initial);
+                        var before=java.util.Map.copyOf(c.values);
+                        click();
+                        assert ShellUtils.attempts>0:"未触发自定义亮度写入";
+                        if(!ShellUtils.silentWrite){
+                            assert active()&&File.value==2791&&c.values.get(AUTO)==0&&c.receiver!=null;
+                            if("息屏".equals(action))c.off();
+                            else click();
+                        }
+                        boolean enabled=active();
+                        if(enabled||File.value!=96||c.receiver!=null||!c.values.equals(before)){
+                            failures.add(action+"，自定义模式原值="+initial+"，磁贴开启="+enabled
+                                +"，背光="+File.value+"，结束设置="+c.values);
+                        }
+                        ShellUtils.silentWrite=false;
+                    }
+                }
+                assert failures.isEmpty():failures;
+            }
             public static void main(String[] args){
                 for(int high:new int[]{0,1}){
                     init(high,high==1?2:1);c.values.put(SUN,0);
@@ -191,14 +240,48 @@ STUBS = {
                 click();c.off();assert c.values.get(BRIGHT)==0&&c.values.get(AUTO)==0;
                 File.writable=true;File.value=96;init(3,2);c.values.put(AUTO,1);
                 click();assert File.value==2791&&active();int calls=ShellUtils.calls;
-                click();assert File.value==96&&ShellUtils.calls==calls+1&&!active();
+                click();assert File.value==96&&ShellUtils.calls==calls+2&&!active();
+                click();ShellUtils.silentWrite=true;click();
+                assert active()&&File.value==2791&&c.receiver!=null;
+                ShellUtils.silentWrite=false;c.off();
+                assert !active()&&File.value==96&&c.receiver==null&&c.values.get(AUTO)==1;
                 click();File.bad=true;assert active();File.bad=false;c.off();
                 assert !active()&&File.value==96&&c.values.get(AUTO)==1&&c.receiver==null;
                 click();File.value=714;assert !active()&&File.value==714&&c.receiver==null;
                 File.bad=true;click();assert !active()&&c.receiver==null&&!c.values.containsKey(BRIGHT);
                 File.bad=false;File.badWrite=true;click();assert !active()&&File.value==714;
                 assert File.reads==0&&File.writes==0&&!c.values.containsKey(BRIGHT);
-                System.out.println("系统档、自定义档、两条背光路径、权限回退、手动关闭与息屏恢复通过");
+                checkCustomRestore();
+                android.os.Build.VERSION.SDK_INT=37;
+                com.sevtinge.hyperceiler.libhook.utils.api.DeviceHelper.System.os4=true;
+                File.badWrite=false;
+                for(int saved:new int[]{-1,0,1,48,96,255,256,2048,4095}){
+                    for(int auto:new int[]{0,1}){
+                        PrefsBridge.custom=saved;
+                        init(3,0);c.values.put(BRIGHT,2);c.values.put(AUTO,auto);
+                        var before=java.util.Map.copyOf(c.values);
+                        int target=saved>=1&&saved<=255?saved:128;
+                        click();assert active()&&c.values.get(BRIGHT)==target&&c.values.get(AUTO)==0;
+                        click();assert !active()&&c.values.equals(before)&&c.receiver==null;
+                        click();c.off();assert !active()&&c.values.equals(before)&&c.receiver==null;
+                        click();c.values.put(BRIGHT,12);assert !active()&&c.values.get(BRIGHT)==12;
+                        assert c.receiver==null&&c.values.get(AUTO)==auto&&ShellUtils.calls==0&&File.writes==0;
+                    }
+                }
+                PrefsBridge.custom=48;init(3,0);c.values.put(BRIGHT,2);c.values.put(AUTO,1);
+                c.fail=BRIGHT;click();assert !active()&&c.values.get(AUTO)==1&&c.receiver==null;
+                c.fail=AUTO;click();assert !active()&&c.values.get(BRIGHT)==2&&c.receiver==null;
+                // 模拟上一档尚未执行时息屏、连点或拖动，旧回调不得重新开启。
+                android.os.Handler.defer=true;
+                for(int action=0;action<3;action++){
+                    init(3,0);c.values.put(BRIGHT,2);c.values.put(AUTO,1);
+                    click();var pending=android.os.Handler.task;
+                    assert c.values.get(BRIGHT)==2&&c.values.get(AUTO)==0;
+                    if(action==0)c.off();else if(action==1)click();else c.values.put(BRIGHT,19);
+                    pending.run();
+                    assert !active()&&c.receiver==null&&c.values.get(AUTO)==1&&c.values.get(BRIGHT)==(action==2?19:2);
+                }
+                System.out.println("澎湃 OS 4 亮度、自定义档、两条背光路径、权限回退、手动关闭、息屏及静默写入失败恢复通过");
             }
         }''',
 }
