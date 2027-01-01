@@ -45,11 +45,12 @@ class Check {
         return enhance;
     }
     static class PropUtils {
-        static String frc;
+        static String frc, debugFrc;
         static String region;
         static boolean ability;
         static String getProp(String key,String fallback) {
             if (key.equals("ro.vendor.media.video.frc.support")) return frc;
+            if (key.equals("debug.config.media.video.frc.support")) return debugFrc;
             assert key.equals("ro.miui.region") && fallback.isEmpty() : key;
             return region;
         }
@@ -172,6 +173,7 @@ class Check {
     static void checkSettings(int state, boolean expected, Consumer<PackageManager> setup) {
         enhance=true;
         PropUtils.frc="true";
+        PropUtils.debugFrc="";
         Check app=new Check();
         PackageManager pm=app.pm;
         pm.packageName="com.android.settings";
@@ -214,6 +216,10 @@ class Check {
         checkSettings(NATIVE_MEMC,false,p->p.engine.enabled=false);
         checkSettings(NATIVE_MEMC,false,p->p.memc.enabled=false);
         checkSettings(NATIVE_MEMC,false,p->enhance=false);
+        // 实机只有第二个属性为 true。属性不能代替画质引擎本身的支持标记。
+        checkSettings(NATIVE_MEMC,true,p->{PropUtils.frc=""; PropUtils.debugFrc="true";});
+        checkSettings(NATIVE_MEMC,false,p->{PropUtils.frc=""; PropUtils.debugFrc="true"; enhance=false;});
+        checkSettings(NATIVE_MEMC,false,p->{PropUtils.frc=""; PropUtils.debugFrc="false";});
         for (String value : new String[]{null,"","false","1"}) checkSettings(NATIVE_MEMC,false,p->PropUtils.frc=value);
         checkSettings(false,p->p.missing=true);
         checkSettings(false,p->p.pageMissing=true);

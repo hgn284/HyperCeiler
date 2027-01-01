@@ -144,9 +144,10 @@ public final class Os4AppCapabilities implements IntPredicate {
 
     private static boolean nativeMemc(PackageManager pm)
             throws PackageManager.NameNotFoundException, ReflectiveOperationException {
-        // 实测关闭三项解锁后，原厂设置仍可切换并在重启设置后保留状态。只读出厂能力，不读用户开关。
-        if (!matchesSettings(pm) || !feature("support_screen_enhance_engine")
-            || !"true".equals(PropUtils.getProp("ro.vendor.media.video.frc.support", ""))) return false;
+        // 关闭三项解锁后仍可切换并在重启设置后保留状态。与原厂设置一致，两种能力属性任一为真即可。
+        if (!matchesSettings(pm) || !feature("support_screen_enhance_engine")) return false;
+        if (!"true".equals(PropUtils.getProp("ro.vendor.media.video.frc.support", ""))
+            && !"true".equals(PropUtils.getProp("debug.config.media.video.frc.support", ""))) return false;
         String pkg = "com.android.settings";
         String base = pkg + ".display.ScreenEnhanceEngine";
         return pm.getActivityInfo(new ComponentName(pkg, base + "Activity"), 0).enabled
