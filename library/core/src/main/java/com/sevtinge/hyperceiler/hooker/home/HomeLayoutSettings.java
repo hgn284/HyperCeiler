@@ -87,6 +87,14 @@ public class HomeLayoutSettings extends DashboardFragment {
         // 缩小网格后，系统桌面可能把超出的图标移到其他屏。调回原行列数只能恢复间距。
         if (os4 && !pad) {
             mIconLayoutNew.setSummary(R.string.home_layout_unlock_grids_os4_desc);
+            // OS4 手机重新布局后移动的是页面指示器，底部搜索框的位置保持不变。
+            SwitchPreference marginSwitch = findPreference("prefs_key_home_layout_indicator_margin_bottom_enable");
+            if (marginSwitch != null) {
+                marginSwitch.setSummary(R.string.home_layout_indicator_margin_bottom_os4_desc);
+                if (marginSwitch.getParent() instanceof PreferenceCategory group) {
+                    group.setTitle(R.string.home_layout_seek_points);
+                }
+            }
         }
         if (pad) {
             if (os4OrLater) mSearch.setVisible(false);
