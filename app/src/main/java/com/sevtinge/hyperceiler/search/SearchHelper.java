@@ -22,6 +22,7 @@ import com.sevtinge.hyperceiler.hooker.home.HomeLayoutSettings;
 import com.sevtinge.hyperceiler.hooker.home.HomeOS4AdaptationGate;
 import com.sevtinge.hyperceiler.hooker.framework.VolumeSettings;
 import com.sevtinge.hyperceiler.hooker.home.HomeOS4EntryVisibility;
+import com.sevtinge.hyperceiler.hooker.systemui.statusbar.MobileNetworkSettings;
 import com.sevtinge.hyperceiler.libhook.utils.api.ThreadPoolManager;
 import com.sevtinge.hyperceiler.prefs.LayoutPreference;
 import com.sevtinge.hyperceiler.prefs.PreferenceHeader;
@@ -95,7 +96,8 @@ public class SearchHelper {
         return BuildConfig.VERSION_CODE + "|" + BuildConfig.GIT_HASH + "|"
             + installation + "|"
             + LanguageHelper.getCurrentLocale(context).toLanguageTag() + "|"
-            + Os4FeatureStatus.isOs4() + "|" + Os4FeatureStatus.isOs4Tablet();
+            + Os4FeatureStatus.isOs4() + "|" + Os4FeatureStatus.isOs4Tablet()
+            + "|" + MobileNetworkSettings.hideHdIcons();
     }
 
     private static void populateGroupMapsOnly(Context context) {
@@ -226,12 +228,14 @@ public class SearchHelper {
                     } else if (!shouldSkipTag(tag)) {
                         String titleAttr = xml.getAttributeValue(ANDROID_NS, "title");
                         String keyAttr = xml.getAttributeValue(ANDROID_NS, "key");
+                        // 移动网络页从澎湃 OS 3 起隐藏三个旧 HD 选项，搜索也应遵循相同规则。
+                        boolean hiddenHd = MobileNetworkSettings.isHiddenHdKey(keyAttr);
                         String isVisibleAttr = xml.getAttributeValue(APP_NS, "isPreferenceVisible");
                         String childFragment = xml.getAttributeValue(ANDROID_NS, "fragment");
 
                         // 只永久排除确定失败项。原生能力会随组件更新改变，查询时按当前设备重新过滤。
                         boolean blocked = Os4FeatureStatus.isExcludedFromIndex(keyAttr);
-                        boolean isHidden = blocked || (VolumeSettings.STEPS.equals(keyAttr)
+                        boolean isHidden = hiddenHd || blocked || (VolumeSettings.STEPS.equals(keyAttr)
                             ? !os4
                             : HomeOS4EntryVisibility.isHidden(xmlResId, keyAttr, "false".equals(isVisibleAttr), os4));
                         String modTitle = isHidden || TextUtils.isEmpty(keyAttr) ? null : resolveStringRef(res, titleAttr);
