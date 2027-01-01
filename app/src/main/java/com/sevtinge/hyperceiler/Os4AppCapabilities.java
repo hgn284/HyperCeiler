@@ -82,6 +82,7 @@ public final class Os4AppCapabilities implements IntPredicate {
                         .getMethod("getBoolean", String.class, boolean.class)
                         .invoke(null, "ro.vendor.audio.playbackcapture.screen", true);
             }
+            case NATIVE_FILE_PARSE -> nativeFileParse(pm);
             case NATIVE_THEME_IMPORT -> nativeThemeImport(pm);
             case NATIVE_WALLPAPER -> nativeWallpaper(pm);
             case NATIVE_VOLUME_BLUR -> nativeVolumeBlur(pm);
@@ -99,6 +100,25 @@ public final class Os4AppCapabilities implements IntPredicate {
     private static boolean availableBase(ApplicationInfo info) {
         return info != null && info.enabled && (info.flags & ApplicationInfo.FLAG_SUSPENDED) == 0
             && (info.splitSourceDirs == null || info.splitSourceDirs.length == 0);
+    }
+
+    private static boolean nativeFileParse(PackageManager pm)
+            throws ReflectiveOperationException, PackageManager.NameNotFoundException {
+        String pkg = "com.android.fileexplorer";
+        var explorer = pm.getPackageInfo(pkg, 0);
+        var info = explorer.applicationInfo;
+        if (explorer.getLongVersionCode() != 9310L || !"9.3.1.0".equals(explorer.versionName)
+            || !active(info) || !availableBase(info) || (info.flags & ApplicationInfo.FLAG_HAS_CODE) == 0
+            || info.sourceDir == null
+            || new File(info.sourceDir).length() != 22_522_561L) return false;
+
+        // 文件管理按国际版、精简版和原生安卓模式决定是否提供超级文档。任一条件未知时保留开关。
+        String device = PropUtils.getProp("ro.product.mod_device", "");
+        return device != null && !device.isBlank() && !device.contains("_global")
+            && Boolean.FALSE.equals(Class.forName("miui.os.Build").getField("IS_MIUI_LITE_VERSION").get(null))
+            && Boolean.FALSE.equals(android.app.ActivityManager.class.getMethod("isNativeAndroidStatic").invoke(null))
+            && pm.getActivityInfo(new ComponentName(pkg, pkg + ".activity.SettingActivity"), 0).enabled
+            && pm.getActivityInfo(new ComponentName(pkg, pkg + ".activity.fileparse.FileParsePreviewActivity"), 0).enabled;
     }
 
     private static boolean nativeSettingsEntries(PackageManager pm) throws PackageManager.NameNotFoundException {

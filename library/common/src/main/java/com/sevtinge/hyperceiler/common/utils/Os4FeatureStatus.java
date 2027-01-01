@@ -45,7 +45,8 @@ public final class Os4FeatureStatus {
     public static final int NATIVE_HOME_NO_WORD = 23;
     public static final int HIDDEN_NATIVE_HOME = 24;
     public static final int HIDDEN_OPEN_CONFIRMATION = 25;
-    public static final int CAPABILITY_LIMIT = HIDDEN_OPEN_CONFIRMATION + 1;
+    public static final int NATIVE_FILE_PARSE = 26;
+    public static final int CAPABILITY_LIMIT = NATIVE_FILE_PARSE + 1;
     private static final int HIDDEN_PHONE = CAPABILITY_LIMIT;
     private static final String UNAVAILABLE = "（OS4不适用）";
     private static volatile boolean enabled;
@@ -96,7 +97,7 @@ public final class Os4FeatureStatus {
         if (state == NATIVE_WALLPAPER || state == NATIVE_VOLUME_BLUR) return capabilities.test(state);
         if (state == NATIVE_POWER_RANK || state == NATIVE_SETTINGS_ENTRIES
             || state == NATIVE_HOME_BLUR || state == NATIVE_HOME_NO_WORD || state == HIDDEN_NATIVE_HOME
-            || state == HIDDEN_OPEN_CONFIRMATION) {
+            || state == HIDDEN_OPEN_CONFIRMATION || state == NATIVE_FILE_PARSE) {
             return !tablet.getAsBoolean() && !foldable.getAsBoolean() && capabilities.test(state);
         }
         if (state < NATIVE_DOUBLE_PRESS || state > NATIVE_THEME_IMPORT) return false;
@@ -316,6 +317,10 @@ public final class Os4FeatureStatus {
             // 系统录屏已按原厂默认值启用播放音频支持，模块只重复设置同一属性，不代表每个应用都能录音。
             case "prefs_key_screenrecorder_force_support_playback_capture":
                 return NATIVE_RECORDER;
+
+            // 文件管理原生支持超级文档时，关闭模块也能进入专业文档解析页，无需重复解锁。
+            case "prefs_key_file_explorer_unlock_file_parse":
+                return NATIVE_FILE_PARSE;
 
             // 原厂本地主题页已直接提供导入按钮，旧版页尾的编号已指向其他控件，无需再次插入。
             case "prefs_key_theme_manager_restore_local_import":
