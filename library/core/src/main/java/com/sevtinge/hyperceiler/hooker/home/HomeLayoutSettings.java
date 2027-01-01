@@ -34,6 +34,13 @@ import java.util.function.BiConsumer;
 import fan.preference.SeekBarPreferenceCompat;
 
 public class HomeLayoutSettings extends DashboardFragment {
+    public static final String GRID_KEY = "prefs_key_home_layout_unlock_grids_new";
+
+    // OS4 手机有字、无字模式共用同一组行列设置。搜索指向当前开关，保留旧键的隐藏状态。
+    public static int gridTitle() {
+        return isHyperOSVersion(4f) && !isPad()
+                ? R.string.home_layout_unlock_grids_os4 : R.string.home_layout_unlock_grids;
+    }
 
     PreferenceCategory mSearch;
     SwitchPreference mIconLayoutNew;
@@ -69,7 +76,8 @@ public class HomeLayoutSettings extends DashboardFragment {
         boolean mPaddingEnable = getSharedPreferences().getBoolean("prefs_key_home_folder_horizontal_padding_enable", false);
 
         mSearch = findPreference("prefs_key_home_layout_searchbar_title");
-        mIconLayoutNew = findPreference("prefs_key_home_layout_unlock_grids_new");
+        mIconLayoutNew = findPreference(GRID_KEY);
+        mIconLayoutNew.setTitle(gridTitle());
         mLayoutH = findPreference("prefs_key_home_layout_workspace_padding_horizontal_enable");
         mWidth = findPreference("prefs_key_home_folder_width");
         mPadding = findPreference("prefs_key_home_folder_horizontal_padding_enable");
