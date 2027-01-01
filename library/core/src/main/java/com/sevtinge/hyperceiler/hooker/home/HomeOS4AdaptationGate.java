@@ -68,6 +68,10 @@ public final class HomeOS4AdaptationGate {
 
     private HomeOS4AdaptationGate() {}
 
+    static boolean isTitleKeyAdapted(String key) {
+        return ADAPTED_TITLE_KEYS.contains(key);
+    }
+
     /**
      * 四代手机和平板都注册了反向竖屏，但只处理原厂桌面的指定活动。
      * 已确认方向请求可清除，实际旋转还取决于传感器和系统策略，不能据此认定已通过。
