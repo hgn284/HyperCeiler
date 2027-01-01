@@ -37,7 +37,7 @@ for line in text.splitlines():
         pending.clear()
     previous = current
 assert not pending and len(groups) == len(re.findall(r'(?m)^[ \t]*case\b', text)), '存在未归类的设置键'
-assert set(groups.values()) == {'HIDDEN', 'HIDDEN_PHONE', 'HIDDEN_NATIVE_HOME', 'HIDDEN_OPEN_CONFIRMATION', 'AVAILABLE', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_FILE_PARSE', 'NATIVE_VIDEO_BEAUTY', 'NATIVE_THEME_IMPORT', 'NATIVE_WALLPAPER', 'NATIVE_VOLUME_BLUR', 'NATIVE_POWER_RANK', 'NATIVE_MEMC', 'NATIVE_SETTINGS_ENTRIES', 'NATIVE_HOME_BLUR', 'NATIVE_HOME_NO_WORD', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_HOME', 'LEGACY_CAMERA', 'LEGACY_RECORDER'}
+assert set(groups.values()) == {'HIDDEN', 'HIDDEN_PHONE', 'HIDDEN_NATIVE_HOME', 'HIDDEN_OPEN_CONFIRMATION', 'AVAILABLE', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_FILE_PARSE', 'NATIVE_VIDEO_BEAUTY', 'NATIVE_THEME_IMPORT', 'NATIVE_WALLPAPER', 'NATIVE_VOLUME_BLUR', 'NATIVE_POWER_RANK', 'NATIVE_MEMC', 'NATIVE_QUICK_SCREENSHOT', 'NATIVE_SETTINGS_ENTRIES', 'NATIVE_HOME_BLUR', 'NATIVE_HOME_NO_WORD', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_HOME', 'LEGACY_CAMERA', 'LEGACY_RECORDER'}
 xml_keys = {e.get('{http://schemas.android.com/apk/res/android}key')
             for module in ('app', 'library/core', 'library/common', 'library/libhook')
             for f in (root/module/'src/main/res/xml').glob('*.xml') for e in ElementTree.parse(f).iter()}
@@ -246,6 +246,7 @@ for key in ('custom_background_blur_enabled', 'custom_background_blur_radius',
 for key in ('home_recent_card_close_haptic','home_recent_card_haptic_strength'):
     assert 'prefs_key_'+key not in groups
 assert {k for k, v in groups.items() if v == 'NATIVE_MEMC'} == {'prefs_key_system_settings_ai_image_unlock_memc'}
+assert {k for k, v in groups.items() if v == 'NATIVE_QUICK_SCREENSHOT'} == {'prefs_key_system_framework_quick_screenshot'}
 # 首页仅在整页只含这一项时才能一并隐藏。未来增加其他功能时，必须先重新判断入口。
 wallpaper = ElementTree.parse(root/'library/core/src/main/res/xml/miwallpaper.xml')
 android_key = '{http://schemas.android.com/apk/res/android}key'
@@ -399,7 +400,8 @@ class Check {
   // 同一键覆盖旧系统、直板机、平板、折叠屏，以及原生触感可用与不可用的组合。
   String[][] entries=java.util.Arrays.stream(args).map(s->s.split("=",2)).toArray(String[][]::new);
   assert LEGACY_RECORDER==17 && NATIVE_WALLPAPER==18 && NATIVE_VOLUME_BLUR==19 && NATIVE_POWER_RANK==20 && NATIVE_SETTINGS_ENTRIES==21 && NATIVE_HOME_BLUR==22;
-  assert NATIVE_HOME_NO_WORD==23 && HIDDEN_NATIVE_HOME==24 && HIDDEN_OPEN_CONFIRMATION==25 && NATIVE_FILE_PARSE==26 && NATIVE_VIDEO_BEAUTY==27 && NATIVE_MEMC==28 && CAPABILITY_LIMIT>NATIVE_MEMC && CAPABILITY_LIMIT<=Integer.SIZE;
+  assert NATIVE_HOME_NO_WORD==23 && HIDDEN_NATIVE_HOME==24 && HIDDEN_OPEN_CONFIRMATION==25 && NATIVE_FILE_PARSE==26 && NATIVE_VIDEO_BEAUTY==27 && NATIVE_MEMC==28;
+  assert NATIVE_QUICK_SCREENSHOT==29 && CAPABILITY_LIMIT>NATIVE_QUICK_SCREENSHOT && CAPABILITY_LIMIT<=Integer.SIZE;
   // 各项能力独立判定，仅隐藏匹配的直板机入口，保留搜索索引。
   for (int mode=0;mode<16;mode++) {
    boolean os=(mode&1)!=0, pad=(mode&2)!=0, folded=(mode&4)!=0, hit=(mode&8)!=0;
@@ -420,6 +422,13 @@ class Check {
    check("prefs_key_system_settings_ai_image_unlock_sr",false,false,false);
    check("prefs_key_system_settings_ai_image_unlock_ai",false,false,false);
    check("prefs_key_system_settings_apps_freezer",false,false,false);
+   String shot="prefs_key_system_framework_quick_screenshot";
+   check(shot,false,false,false);
+   Os4FeatureStatus.initialize(os,()->pad,()->folded,()->false,s->s==NATIVE_QUICK_SCREENSHOT && hit);
+   check(shot,os&&!pad&&!folded&&hit,false,false);
+   assert !isExcludedFromIndex(shot);
+   check(memc,false,false,false);
+   check("prefs_key_system_framework_screen_all_rotations",false,false,false);
    Os4FeatureStatus.initialize(os,()->pad,()->folded,()->false,s->s==NATIVE_VIDEO_BEAUTY && hit);
    String beauty="prefs_key_security_center_beauty_face";
    check(beauty,os&&!pad&&!folded&&hit,false,false);

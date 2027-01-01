@@ -48,7 +48,8 @@ public final class Os4FeatureStatus {
     public static final int NATIVE_FILE_PARSE = 26;
     public static final int NATIVE_VIDEO_BEAUTY = 27;
     public static final int NATIVE_MEMC = 28;
-    public static final int CAPABILITY_LIMIT = NATIVE_MEMC + 1;
+    public static final int NATIVE_QUICK_SCREENSHOT = 29;
+    public static final int CAPABILITY_LIMIT = NATIVE_QUICK_SCREENSHOT + 1;
     private static final int HIDDEN_PHONE = CAPABILITY_LIMIT;
     private static final String UNAVAILABLE = "（OS4不适用）";
     private static volatile boolean enabled;
@@ -98,6 +99,7 @@ public final class Os4FeatureStatus {
         if (state == NATIVE_HAPTIC) return nativeHaptic.getAsBoolean();
         if (state == NATIVE_WALLPAPER || state == NATIVE_VOLUME_BLUR) return capabilities.test(state);
         if (state == NATIVE_POWER_RANK || state == NATIVE_SETTINGS_ENTRIES || state == NATIVE_MEMC
+            || state == NATIVE_QUICK_SCREENSHOT
             || state == NATIVE_HOME_BLUR || state == NATIVE_HOME_NO_WORD || state == HIDDEN_NATIVE_HOME
             || state == HIDDEN_OPEN_CONFIRMATION || state == NATIVE_FILE_PARSE || state == NATIVE_VIDEO_BEAUTY) {
             return !tablet.getAsBoolean() && !foldable.getAsBoolean() && capabilities.test(state);
@@ -319,6 +321,10 @@ public final class Os4FeatureStatus {
             // 系统录屏已按原厂默认值启用播放音频支持，模块只重复设置同一属性，不代表每个应用都能录音。
             case "prefs_key_screenrecorder_force_support_playback_capture":
                 return NATIVE_RECORDER;
+
+            // 系统原生已取消截图组合键的等待时，隐藏重复的秒截图开关，保留原设置。
+            case "prefs_key_system_framework_quick_screenshot":
+                return NATIVE_QUICK_SCREENSHOT;
 
             // 仅在系统设置原生提供动态画面补偿时隐藏重复的入口解锁。视频工具箱和插帧效果单独判断。
             case "prefs_key_system_settings_ai_image_unlock_memc":

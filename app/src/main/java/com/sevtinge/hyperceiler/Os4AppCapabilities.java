@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Resources;
 import android.os.Build;
 import android.os.SystemClock;
 import android.provider.Settings;
@@ -91,12 +92,26 @@ public final class Os4AppCapabilities implements IntPredicate {
             case HIDDEN_OPEN_CONFIRMATION -> failedOpenConfirmation(pm);
             case NATIVE_SETTINGS_ENTRIES -> nativeSettingsEntries(pm);
             case NATIVE_MEMC -> nativeMemc(pm);
+            case NATIVE_QUICK_SCREENSHOT -> nativeQuickScreenshot();
             case LEGACY_USB -> missingUsbChooser(pm);
             case LEGACY_RESIZE -> missingResizeClasses(pm);
             case LEGACY_HOME, NATIVE_HOME_BLUR, NATIVE_HOME_NO_WORD, HIDDEN_NATIVE_HOME -> homeCapability(pm, state);
             case LEGACY_CAMERA, LEGACY_RECORDER -> missingMediaTarget(pm, state == LEGACY_CAMERA);
             default -> false;
         };
+    }
+
+    private static boolean nativeQuickScreenshot() throws ReflectiveOperationException {
+        if (Build.VERSION.SDK_INT != 37) return false;
+        Resources system = Resources.getSystem();
+        int id = system.getIdentifier("config_screenshotChordKeyTimeout", "integer", "android");
+        if (id == 0 || system.getInteger(id) != 0) return false;
+
+        // 组合键等待时间可被系统配置覆盖。仅使用系统默认值或明确的零值，读取异常时保留入口。
+        Object delay = Class.forName("android.provider.DeviceConfig")
+            .getMethod("getProperty", String.class, String.class)
+            .invoke(null, "systemui", "screenshot_keychord_delay");
+        return delay == null || "0".equals(delay);
     }
 
     private static boolean availableBase(ApplicationInfo info) {
