@@ -918,7 +918,7 @@
     <string name="system_ui_control_center_disable_device_managed">隐藏网络监控提示</string>
     <string name="system_ui_control_center_hide_edit_botton">隐藏编辑按钮</string>
     <string name="system_ui_control_center_tile_super_blur">磁贴高级材质</string>
-    <string name="system_ui_control_center_tile_super_blur_os4_summary">效果不确定，需要进一步修改完善</string>
+    <string name="system_ui_control_center_tile_super_blur_os4_summary">重启系统界面后生效。仿生玻璃模式下，点亮的普通磁贴会随背景轻微变色。</string>
     <string name="system_ui_control_center_unimportant_notification">禁止折叠为历史通知</string>
     <string name="system_ui_control_center_mute_visible_notice">亮屏时静音</string>
     <string name="system_ui_control_center_expand_notification">展开通知</string>
