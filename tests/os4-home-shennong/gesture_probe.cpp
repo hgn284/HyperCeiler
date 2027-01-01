@@ -5,6 +5,7 @@
 #include <cassert>
 #include <iostream>
 #include <iterator>
+#include <string_view>
 
 static void check_regions(std::string& bytes) {
     using namespace home_layout;
@@ -60,7 +61,12 @@ static void check_regions(std::string& bytes) {
              <<" absolute_rect="<<win->absolute_rect<<" negative_controls=passed\n";
 }
 
-int main() {
+int main(int argc, char **argv) {
+    const bool require_scene = argc == 2 && std::string_view(argv[1]) == "--require-workspace-scene";
+    if (argc > 1 && !require_scene) {
+        std::cerr << "仅支持 --require-workspace-scene 选项\n";
+        return 1;
+    }
     std::string image(std::istreambuf_iterator<char>(std::cin), {});
     check_regions(image);
     constexpr std::string_view old = " on_swipe_stop mid_state: mid_state_swipe_outward=";
@@ -101,5 +107,11 @@ int main() {
     assert(other != image.npos && other + old.size() <= image.size());
     image.replace(other, old.size(), old);
     assert(!resolve());
-    std::cout << "Gesture dispatch and negative controls passed\n";
+    std::cout << "桌面与返回手势基础派发检查及反例测试通过\n";
+    // 返回手势和双击可独立生效，不能代替工作区上下滑的场景检查。
+    std::cout << "workspace.scene=" << (targets->scene ? "resolved" : "missing") << '\n';
+    if (require_scene && !targets->scene) {
+        std::cerr << "未识别桌面工作区上下滑场景入口\n";
+        return 2;
+    }
 }

@@ -11,6 +11,14 @@ python3 tests/os4-home-shennong/check_launcher.py /path/to/com.miui.home.apk /pa
 python3 tests/os4-home-shennong/check_gestures.py /path/to/com.miui.home.apk /path/to/old/MiuiHome.apk
 ```
 
+核对桌面空白处的单指、双指上下滑时，加上 `--require-workspace-scene`。如果任一 APK 缺少工作区滑动场景入口，脚本会指出对应文件并以非零状态退出。默认只要求原有的桌面与返回手势检查通过，同时报告场景入口的识别结果。
+
+```sh
+python3 tests/os4-home-shennong/check_gestures.py --require-workspace-scene /path/to/com.miui.home.apk
+```
+
+场景入口是上下滑的必要条件。空白处双击走独立路径。验收滑动效果仍需在真机上切换目标动作，重启桌面后核对实际响应。
+
 最近任务主入口匹配时，还会分别输出划卡动画的 `recents_group.dismiss` 和关闭振动的 `recents_group.close-haptic`。默认允许可选分组缺失。每组只接受完全缺失或完整匹配，重复角色和设置错位会触发失败。`32/32` 仅统计原有入口。
 
 验收单项修复时可显式要求相应分组，每份传入的 APK 都必须具备所列分组。此检查只确认固件结构，划卡动画仍需在手机上比较开启前后卡片的大小和不透明度，关闭振动需单独实测。
