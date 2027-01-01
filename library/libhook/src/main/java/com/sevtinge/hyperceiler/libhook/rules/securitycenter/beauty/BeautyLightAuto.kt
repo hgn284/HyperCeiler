@@ -40,7 +40,7 @@ object BeautyLightAuto : BaseHook() {
         return targets.isNotEmpty()
     }
 
-    // Both predicates mention taoyao. Only the face predicate reads the camera capability.
+    // 美颜和补光判断都包含 taoyao，只有美颜读取相机能力。限定调用页面，避免误选其他判断。
     private fun resolve(face: Boolean): Method? {
         val key = if (face) "beautyFaceSettingsV1" else "beautyAutoLightSettingsV1"
         return optionalMemberList<Method>(key) { bridge ->

@@ -37,7 +37,7 @@ for line in text.splitlines():
         pending.clear()
     previous = current
 assert not pending and len(groups) == len(re.findall(r'(?m)^[ \t]*case\b', text)), '存在未归类的设置键'
-assert set(groups.values()) == {'HIDDEN', 'HIDDEN_PHONE', 'HIDDEN_NATIVE_HOME', 'HIDDEN_OPEN_CONFIRMATION', 'AVAILABLE', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_FILE_PARSE', 'NATIVE_THEME_IMPORT', 'NATIVE_WALLPAPER', 'NATIVE_VOLUME_BLUR', 'NATIVE_POWER_RANK', 'NATIVE_SETTINGS_ENTRIES', 'NATIVE_HOME_BLUR', 'NATIVE_HOME_NO_WORD', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_HOME', 'LEGACY_CAMERA', 'LEGACY_RECORDER'}
+assert set(groups.values()) == {'HIDDEN', 'HIDDEN_PHONE', 'HIDDEN_NATIVE_HOME', 'HIDDEN_OPEN_CONFIRMATION', 'AVAILABLE', 'TABLET_ONLY', 'FOLD_ONLY', 'NATIVE_HAPTIC', 'GALLERY_NATIVE', 'NATIVE_DOUBLE_PRESS', 'NATIVE_AOD_TIME', 'NATIVE_AOD_AON', 'NATIVE_TAPLUS', 'NATIVE_RECORDER', 'NATIVE_FILE_PARSE', 'NATIVE_VIDEO_BEAUTY', 'NATIVE_THEME_IMPORT', 'NATIVE_WALLPAPER', 'NATIVE_VOLUME_BLUR', 'NATIVE_POWER_RANK', 'NATIVE_SETTINGS_ENTRIES', 'NATIVE_HOME_BLUR', 'NATIVE_HOME_NO_WORD', 'LEGACY_USB', 'LEGACY_RESIZE', 'LEGACY_HOME', 'LEGACY_CAMERA', 'LEGACY_RECORDER'}
 xml_keys = {e.get('{http://schemas.android.com/apk/res/android}key')
             for module in ('app', 'library/core', 'library/common', 'library/libhook')
             for f in (root/module/'src/main/res/xml').glob('*.xml') for e in ElementTree.parse(f).iter()}
@@ -223,6 +223,7 @@ wallpaper_key = 'prefs_key_miwallpaper_unlock_super_wallpaper'
 assert groups[wallpaper_key] == 'NATIVE_WALLPAPER'
 assert groups['prefs_key_system_ui_plugin_enable_volume_blur'] == 'NATIVE_VOLUME_BLUR'
 assert {k for k, v in groups.items() if v == 'NATIVE_FILE_PARSE'} == {'prefs_key_file_explorer_unlock_file_parse'}
+assert {k for k, v in groups.items() if v == 'NATIVE_VIDEO_BEAUTY'} == {'prefs_key_security_center_beauty_face'}
 assert groups['prefs_key_security_center_remove_open_app_confirmation_popup'] == 'HIDDEN_OPEN_CONFIRMATION'
 assert groups['prefs_key_security_center_power_consumption_ranking'] == 'NATIVE_POWER_RANK'
 assert groups['prefs_key_security_center_unlock_screen_time'] == 'AVAILABLE'
@@ -398,8 +399,8 @@ class Check {
   // 同一键覆盖旧系统、直板机、平板、折叠屏，以及原生触感可用与不可用的组合。
   String[][] entries=java.util.Arrays.stream(args).map(s->s.split("=",2)).toArray(String[][]::new);
   assert LEGACY_RECORDER==17 && NATIVE_WALLPAPER==18 && NATIVE_VOLUME_BLUR==19 && NATIVE_POWER_RANK==20 && NATIVE_SETTINGS_ENTRIES==21 && NATIVE_HOME_BLUR==22;
-  assert NATIVE_HOME_NO_WORD==23 && HIDDEN_NATIVE_HOME==24 && HIDDEN_OPEN_CONFIRMATION==25 && NATIVE_FILE_PARSE==26 && CAPABILITY_LIMIT>NATIVE_FILE_PARSE && CAPABILITY_LIMIT<=Integer.SIZE;
-  // 无论系统内是否保留索引，只在实测的直板机组合隐藏链式启动入口。
+  assert NATIVE_HOME_NO_WORD==23 && HIDDEN_NATIVE_HOME==24 && HIDDEN_OPEN_CONFIRMATION==25 && NATIVE_FILE_PARSE==26 && NATIVE_VIDEO_BEAUTY==27 && CAPABILITY_LIMIT>NATIVE_VIDEO_BEAUTY && CAPABILITY_LIMIT<=Integer.SIZE;
+  // 各项能力独立判定，仅隐藏匹配的直板机入口，保留搜索索引。
   for (int mode=0;mode<16;mode++) {
    boolean os=(mode&1)!=0, pad=(mode&2)!=0, folded=(mode&4)!=0, hit=(mode&8)!=0;
    Os4FeatureStatus.initialize(os,()->pad,()->folded,()->false,s->s==HIDDEN_OPEN_CONFIRMATION && hit);
@@ -411,6 +412,14 @@ class Check {
    String parse="prefs_key_file_explorer_unlock_file_parse";
    check(parse,os&&!pad&&!folded&&hit,false,false);
    assert !isExcludedFromIndex(parse);
+   Os4FeatureStatus.initialize(os,()->pad,()->folded,()->false,s->s==NATIVE_VIDEO_BEAUTY && hit);
+   String beauty="prefs_key_security_center_beauty_face";
+   check(beauty,os&&!pad&&!folded&&hit,false,false);
+   assert !isExcludedFromIndex(beauty);
+   check("prefs_key_security_center_beauty_light_auto",false,false,false);
+   check("prefs_key_security_center_beauty_privacy",false,false,false);
+   check("prefs_key_security_center_beauty_pc",false,false,false);
+   check("prefs_key_security_center_power_consumption_ranking",false,false,false);
   }
   // 桌面能力相互独立，覆盖系统、设备类型和缓存命中前后的组合，避免将旧矩阵再扩大一倍。
   for (int flags=0;flags<64;flags++) {

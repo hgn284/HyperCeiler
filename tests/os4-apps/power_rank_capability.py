@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""核实原生耗电排行和系统设置的系统版本、组件、入口及十秒缓存。可选参数为项目根目录。"""
+"""核实手机管家和系统设置的版本、组件、入口及十秒缓存。可选参数为项目根目录。"""
 from pathlib import Path
 import subprocess
 import sys
@@ -9,6 +9,7 @@ root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().pare
 source = (root / 'app/src/main/java/com/sevtinge/hyperceiler/Os4AppCapabilities.java').read_text('utf8')
 assert 'case NATIVE_SETTINGS_ENTRIES -> nativeSettingsEntries(pm);' in source
 assert 'case NATIVE_POWER_RANK -> nativePowerRank(pm);' in source
+assert 'case NATIVE_VIDEO_BEAUTY -> nativeVideoBeauty(pm);' in source
 assert 'new long[CAPABILITY_LIMIT]' in source
 assert 'case HIDDEN_OPEN_CONFIRMATION -> failedOpenConfirmation(pm);' in source
 
@@ -21,18 +22,34 @@ def method(signature):
 
 methods = '\n'.join(method(signature) for signature in (
     'private static boolean matchesSecurityCenter(', 'private static boolean failedOpenConfirmation(',
-    'public synchronized boolean test(', 'private static boolean nativePowerRank(',
+    'public synchronized boolean test(', 'private static boolean nativePowerRank(', 'private static boolean nativeVideoBeauty(',
     'private static boolean nativeSettingsEntries(', 'private static boolean active(', 'private static boolean availableBase('))
 
-# 只模拟包管理器和文件长度，不创建安装包，也不启动手机管家。
+# 模拟包管理器、文件长度和设备属性，不创建安装包，也不启动手机管家。
 test = '''import java.util.function.Consumer;
 class Check {
-    static final int GALLERY_NATIVE=6, NATIVE_POWER_RANK=20, NATIVE_SETTINGS_ENTRIES=21, HIDDEN_OPEN_CONFIRMATION=25, CAPABILITY_LIMIT=HIDDEN_OPEN_CONFIRMATION+1;
+    static final int GALLERY_NATIVE=6, NATIVE_POWER_RANK=20, NATIVE_SETTINGS_ENTRIES=21, HIDDEN_OPEN_CONFIRMATION=25, NATIVE_VIDEO_BEAUTY=27, CAPABILITY_LIMIT=NATIVE_VIDEO_BEAUTY+1;
     static class SystemClock {
         static long now=1;
         static long elapsedRealtime() { return now; }
     }
-    static class Build { static class VERSION { static int SDK_INT=37; static String INCREMENTAL="OS4.0.2.0.XNBCNXM"; } }
+    static class Build {
+        static String DEVICE;
+        static class VERSION { static int SDK_INT=37; static String INCREMENTAL="OS4.0.2.0.XNBCNXM"; }
+    }
+    static class PropUtils {
+        static String region;
+        static boolean ability;
+        static String getProp(String key,String fallback) {
+            assert key.equals("ro.miui.region") && fallback.isEmpty() : key;
+            return region;
+        }
+        static boolean getProp(String key,boolean fallback) {
+            // 只判断设备能力，禁止读取用户当前启用状态。
+            assert key.equals("persist.vendor.vcb.ability") && !fallback : key;
+            return ability;
+        }
+    }
     static class ApplicationInfo {
         static final int FLAG_SYSTEM=1, FLAG_UPDATED_SYSTEM_APP=2, FLAG_SUSPENDED=4, FLAG_HAS_CODE=8;
         int flags=FLAG_SYSTEM | FLAG_HAS_CODE;
@@ -60,6 +77,7 @@ class Check {
         ApplicationInfo applicationInfo=new ApplicationInfo();
         ActivityInfo page=new ActivityInfo(), developer=new ActivityInfo();
         String packageName="com.miui.securitycenter";
+        String expectedPage="com.miui.powercenter.PowerMainActivity";
         String versionName="13.8.1-261023.0.1";
         long version=40001381L;
         int packages, pages;
@@ -81,7 +99,7 @@ class Check {
             if (packageName.equals("com.android.settings")) {
                 if (target.name().equals(packageName+".Settings$DevelopmentSettingsActivity")) return developer;
                 assert target.name().equals(packageName+".SubSettings");
-            } else assert target.name().equals("com.miui.powercenter.PowerMainActivity");
+            } else assert target.name().equals(expectedPage) : target;
             return page;
         }
     }
@@ -91,18 +109,29 @@ class Check {
     boolean query(int state) throws ReflectiveOperationException, PackageManager.NameNotFoundException {
         if (state==NATIVE_SETTINGS_ENTRIES) return nativeSettingsEntries(pm);
         if (state==HIDDEN_OPEN_CONFIRMATION) return failedOpenConfirmation(pm);
+        if (state==NATIVE_VIDEO_BEAUTY) return nativeVideoBeauty(pm);
         assert state==NATIVE_POWER_RANK;
         return nativePowerRank(pm);
     }
 ''' + methods + '''
     static int cases;
     static void run(boolean expected, Consumer<PackageManager> setup) {
+        // 两项共用同一个原厂包，复用版本、分包、停用和访问异常的全部反例。
+        run(NATIVE_POWER_RANK,expected,setup);
+        run(NATIVE_VIDEO_BEAUTY,expected,setup);
+    }
+    static void run(int state, boolean expected, Consumer<PackageManager> setup) {
         Check app=new Check();
         Build.VERSION.SDK_INT=37;
         File.reads=0;
+        Build.DEVICE="shennong";
+        PropUtils.region="CN";
+        PropUtils.ability=true;
+        if (state==NATIVE_VIDEO_BEAUTY)
+            app.pm.expectedPage="com.miui.gamebooster.beauty.BeautySettingsActivity";
         setup.accept(app.pm);
         cases++;
-        for (int i=0;i<100;i++) assert app.test(NATIVE_POWER_RANK)==expected : cases;
+        for (int i=0;i<100;i++) assert app.test(state)==expected : cases;
         assert app.pm.packages==(Build.VERSION.SDK_INT==37 ? 1 : 0) : cases;
         assert File.reads<=1 && app.pm.pages<=1 : cases;
         if (expected) assert File.reads==1 && app.pm.pages==1 : cases;
@@ -183,6 +212,7 @@ class Check {
         run(false,p->Build.VERSION.SDK_INT=36);
         run(false,p->Build.VERSION.SDK_INT=38);
         run(false,p->p.version++);
+        run(false,p->p.version+=1L<<32);
         run(false,p->p.versionName="13.8.1-261023.0.2");
         run(false,p->p.versionName=null);
         run(false,p->p.applicationInfo=null);
@@ -199,7 +229,18 @@ class Check {
         run(false,p->p.linkage=true);
         run(false,p->p.page=null);
         run(false,p->p.page.enabled=false);
-        run(false,p->p.page.exported=false);
+        // 美颜页仅供手机管家内部使用，耗电排行则要求对外开放。
+        run(NATIVE_POWER_RANK,false,p->p.page.exported=false);
+        run(NATIVE_VIDEO_BEAUTY,true,p->p.page.exported=false);
+        for (String value:new String[]{null,"","  ","unknown"}) {
+            run(NATIVE_VIDEO_BEAUTY,false,p->Build.DEVICE=value);
+            run(NATIVE_VIDEO_BEAUTY,false,p->PropUtils.region=value);
+        }
+        run(NATIVE_VIDEO_BEAUTY,false,p->Build.DEVICE="taoyao");
+        run(NATIVE_VIDEO_BEAUTY,false,p->PropUtils.region="IN");
+        run(NATIVE_VIDEO_BEAUTY,false,p->PropUtils.region="in");
+        run(NATIVE_VIDEO_BEAUTY,false,p->PropUtils.ability=false);
+        run(NATIVE_VIDEO_BEAUTY,true,p->{Build.DEVICE="other";PropUtils.region="ID";});
         run(false,p->p.pageMissing=true);
         run(false,p->p.pageDenied=true);
 
@@ -219,7 +260,7 @@ class Check {
         app.pm.version++;
         SystemClock.now+=10000;
         assert !app.test(NATIVE_POWER_RANK) && app.pm.packages==4 && app.pm.pages==3;
-        System.out.println("原生耗电排行 " + cases + " 组通过，每组一百次读取至多查询一次包和入口，缓存到期后重新核对。");
+        System.out.println("耗电排行与视频通话美颜 " + cases + " 组通过，每组一百次读取至多查询一次包和入口，缓存到期后重新核对。");
     }
 }'''
 

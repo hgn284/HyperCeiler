@@ -87,6 +87,7 @@ public final class Os4AppCapabilities implements IntPredicate {
             case NATIVE_WALLPAPER -> nativeWallpaper(pm);
             case NATIVE_VOLUME_BLUR -> nativeVolumeBlur(pm);
             case NATIVE_POWER_RANK -> nativePowerRank(pm);
+            case NATIVE_VIDEO_BEAUTY -> nativeVideoBeauty(pm);
             case HIDDEN_OPEN_CONFIRMATION -> failedOpenConfirmation(pm);
             case NATIVE_SETTINGS_ENTRIES -> nativeSettingsEntries(pm);
             case LEGACY_USB -> missingUsbChooser(pm);
@@ -157,6 +158,20 @@ public final class Os4AppCapabilities implements IntPredicate {
     private static boolean failedOpenConfirmation(PackageManager pm) throws PackageManager.NameNotFoundException {
         // 本版系统开启后仍要求手动确认，其他固件不沿用这一结论。
         return "OS4.0.2.0.XNBCNXM".equals(Build.VERSION.INCREMENTAL) && matchesSecurityCenter(pm);
+    }
+
+    private static boolean nativeVideoBeauty(PackageManager pm) throws PackageManager.NameNotFoundException {
+        // 美颜能力由手机管家读取，出厂支持与用户当前是否开启美颜无关。
+        if (!matchesSecurityCenter(pm) || !PropUtils.getProp("persist.vendor.vcb.ability", false)) return false;
+        String device = Build.DEVICE;
+        String region = PropUtils.getProp("ro.miui.region", "");
+        if (device == null || device.isBlank() || "unknown".equalsIgnoreCase(device) || "taoyao".equalsIgnoreCase(device)
+            || region == null || region.isBlank() || "unknown".equalsIgnoreCase(region) || "IN".equalsIgnoreCase(region)) {
+            return false;
+        }
+        var page = pm.getActivityInfo(new ComponentName(
+            "com.miui.securitycenter", "com.miui.gamebooster.beauty.BeautySettingsActivity"), 0);
+        return page != null && page.enabled;
     }
 
     private static boolean nativePowerRank(PackageManager pm) throws PackageManager.NameNotFoundException {
