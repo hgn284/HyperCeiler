@@ -30,12 +30,11 @@ import androidx.annotation.NonNull;
 import androidx.preference.Preference;
 
 import com.sevtinge.hyperceiler.common.log.LogStatusManager;
+import com.sevtinge.hyperceiler.common.utils.PrefsBridge;
 import com.sevtinge.hyperceiler.core.R;
 import com.sevtinge.hyperceiler.dashboard.SettingsPreferenceFragment;
-import com.sevtinge.hyperceiler.libhook.utils.hookapi.dexkit.DexKit;
 import com.sevtinge.hyperceiler.provision.activity.DefaultActivity;
 import com.sevtinge.hyperceiler.utils.DialogHelper;
-import com.sevtinge.hyperceiler.utils.ScopeManager;
 
 import java.util.concurrent.CompletableFuture;
 
@@ -87,16 +86,29 @@ public class DevelopmentFragment extends SettingsPreferenceFragment implements P
             }, requireContext().getMainExecutor());
     }
 
+    private void requestCacheReset(Preference preference) {
+        if (!preference.isEnabled()) return;
+        View page = requireView();
+        preference.setEnabled(false);
+        // 在后台提交清理请求。各应用重启后才会重建自己的缓存。
+        CompletableFuture.supplyAsync(PrefsBridge::requestDexKitCacheReset)
+            .whenCompleteAsync((sent, error) -> {
+                preference.setEnabled(true);
+                if (getView() != page || !isResumed()) return;
+                int message = error == null && Boolean.TRUE.equals(sent)
+                    ? R.string.delete_all_dexkit_cache_scheduled : R.string.failed;
+                Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show();
+            }, requireContext().getMainExecutor());
+    }
+
     @Override
     public boolean onPreferenceClick(@NonNull Preference preference) {
         switch (preference.getKey()) {
             case "prefs_key_development_cmd_r" ->
                     showInDialog(command -> showOutDialog(rootExecCmd(command)));
             case "prefs_key_development_delete_all_dexkit_cache" ->
-                    DialogHelper.showDialog(getActivity(), com.sevtinge.hyperceiler.core.R.string.warn, R.string.delete_all_dexkit_cache_desc, (dialog, which) -> {
-                        DexKit.deleteAllCache(requireActivity(), ScopeManager.getScopeSync());
-                        Toast.makeText(getActivity(), R.string.delete_all_dexkit_cache_success, Toast.LENGTH_LONG).show();
-                    });
+                    DialogHelper.showDialog(requireActivity(), R.string.warn, R.string.delete_all_dexkit_cache_desc,
+                            (dialog, which) -> requestCacheReset(preference));
             case "prefs_key_development_fix_lsposed_log" -> repairLogService(preference);
             case "prefs_key_development_clear_app_properties" -> {
                 DialogHelper.showDialog(getActivity(), com.sevtinge.hyperceiler.core.R.string.warn, R.string.clear_app_properties_desc, (dialog, which) -> {
