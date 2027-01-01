@@ -15,7 +15,12 @@ samples={
 open class View
 ''',
 'Image':'''package android.widget
-class ImageView:android.view.View() {var drawable:Any?=null;var background:Any?=null;var blurs=0}
+class ImageView:android.view.View() {var drawable:Any?=null;var background:Any?=null;var blurs=0
+    var isAttachedToWindow=true
+    private var queued:(()->Unit)?=null
+    fun post(task:()->Unit){if(isAttachedToWindow)task()else queued=task}
+    fun attach(){isAttachedToWindow=true;queued?.invoke();queued=null}
+}
 ''',
 'Prefs':'''package com.sevtinge.hyperceiler.common.utils
 object PrefsBridge {
@@ -34,7 +39,7 @@ object BlurButton {
     var made=0
     fun isTransparencyLow(color:Int)=true
     fun isColorDark(color:Int)=true
-    fun setNewBackgroundBlur(target:ImageView):Any {made++;return Any()}
+    fun setNewBackgroundBlur(target:ImageView,useRadius:Boolean=false):Any? {check(target.isAttachedToWindow);made++;return Any()}
     fun addHyBlur(target:ImageView){target.blurs++}
 }
 ''',
@@ -117,6 +122,17 @@ fun main(args:Array<String>){
         update(r,true)
         check(if(advanced)r.blurs==n+1 else r.background!==right)
         c.missingLeft=false
+        if(!advanced) {
+            val before=BlurButton.made
+            l.isAttachedToWindow=false
+            update(l,true)
+            check(BlurButton.made==before)
+            l.attach()
+            check(BlurButton.made==before+1&&l.background!=null)
+            l.isAttachedToWindow=false
+            update(l,true);update(l,false);l.attach()
+            check(BlurButton.made==before+1&&l.background==null)
+        }
     }
     // 厂商旧版单参样式仍按旧规则更新两个图标。
     val n=l.blurs

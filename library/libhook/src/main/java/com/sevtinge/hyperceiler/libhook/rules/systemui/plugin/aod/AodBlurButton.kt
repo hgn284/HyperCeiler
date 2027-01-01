@@ -46,59 +46,60 @@ object AodBlurButton {
             "com.miui.keyguard.shortcuts.controller.ShortcutViewLayoutController",
             classLoader
         )
-
         val perSide = isHyperOSVersion(4f)
         aodPlugin.findMethod { name("updateShortcutView") }
             .createAfterHook {
                 val controller = it.thisObject
-                val icon = if (perSide && it.args.size == 3) {
-                    val target = it.args[1] as? ImageView ?: return@createAfterHook
-                    // 左右按钮不一定同时创建。已命中左侧时不再反射读取右侧。
-                    if (it.args[2] !is View ||
-                        (target !== controller.getObjectFieldOrNullAs<ImageView>("shortcutViewLeft") &&
-                            target !== controller.getObjectFieldOrNullAs<ImageView>("shortcutViewRight"))
-                    ) {
-                        return@createAfterHook
+                if (perSide && it.args.size == 3) {
+                    val icon = it.args[1] as? ImageView
+                    if (icon != null && it.args[2] is View && ownsIcon(controller, icon)) {
+                        updateContrast(controller)
+                        updateIcon(icon)
                     }
-                    target
-                } else null
-
-                if (useCustomContrast) controller.setBooleanField(
-                    "isBottomIconRectIsDeep",
-                    BlurButton.isColorDark(
-                        PrefsBridge.getInt("system_ui_lock_screen_blur_button_bg_color", 0)
-                    )
-                )
-
-                // 澎湃系统 4 按左右侧分别更新。以本次已绑定的实际图像为准。
-                if (icon != null) {
-                    if (hyperBlur) {
-                        // 图像为空时宿主已隐藏该侧，无需为不可见按钮设置材质。
-                        if (icon.drawable != null) BlurButton.addHyBlur(icon)
-                    } else {
-                        icon.background = if (icon.drawable != null) BlurButton.setNewBackgroundBlur(icon) else null
-                    }
-                    return@createAfterHook
-                }
-
-                val shortcutViewLeft = controller.getObjectFieldAs<ImageView>("shortcutViewLeft")
-                val shortcutViewRight = controller.getObjectFieldAs<ImageView>("shortcutViewRight")
-
-                if (hyperBlur) {
-                    BlurButton.addHyBlur(shortcutViewLeft)
-                    BlurButton.addHyBlur(shortcutViewRight)
                 } else {
-                    val entity = it.args.firstOrNull() ?: return@createAfterHook
-                    if (ShortcutEntity(entity).drawable != null) {
-                        shortcutViewLeft.background =
-                            BlurButton.setNewBackgroundBlur(shortcutViewLeft)
-                        shortcutViewRight.background =
-                            BlurButton.setNewBackgroundBlur(shortcutViewRight)
-                    } else {
-                        shortcutViewLeft.background = null
-                        shortcutViewRight.background = null
-                    }
+                    updateContrast(controller)
+                    updatePair(controller, it.args.firstOrNull())
                 }
             }
+    }
+
+    private fun ownsIcon(controller: Any, icon: ImageView): Boolean =
+        icon === controller.getObjectFieldOrNullAs<ImageView>("shortcutViewLeft") ||
+            icon === controller.getObjectFieldOrNullAs<ImageView>("shortcutViewRight")
+
+    private fun updateContrast(controller: Any) {
+        if (useCustomContrast) {
+            val color = PrefsBridge.getInt("system_ui_lock_screen_blur_button_bg_color", 0)
+            controller.setBooleanField("isBottomIconRectIsDeep", BlurButton.isColorDark(color))
+        }
+    }
+
+    // 澎湃系统 4 分别绑定左右图标，另一侧此时可能还没有创建。
+    private fun updateIcon(icon: ImageView) {
+        if (hyperBlur) {
+            if (icon.drawable != null) BlurButton.addHyBlur(icon)
+        } else if (icon.drawable == null) {
+            icon.background = null
+        } else {
+            // 普通模糊依赖窗口。首次绑定可能早于视图加入窗口，延后再核实图标状态。
+            icon.post {
+                if (icon.isAttachedToWindow && icon.drawable != null) {
+                    BlurButton.setNewBackgroundBlur(icon, useRadius = true)?.let { icon.background = it }
+                }
+            }
+        }
+    }
+
+    private fun updatePair(controller: Any, entity: Any?) {
+        val left = controller.getObjectFieldAs<ImageView>("shortcutViewLeft")
+        val right = controller.getObjectFieldAs<ImageView>("shortcutViewRight")
+        if (hyperBlur) {
+            BlurButton.addHyBlur(left)
+            BlurButton.addHyBlur(right)
+        } else if (entity != null) {
+            val visible = ShortcutEntity(entity).drawable != null
+            left.background = if (visible) BlurButton.setNewBackgroundBlur(left) else null
+            right.background = if (visible) BlurButton.setNewBackgroundBlur(right) else null
+        }
     }
 }
