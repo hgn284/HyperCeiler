@@ -83,24 +83,14 @@ final class QSPluginColors {
 
     // For active tiles use the plugin's drawable branch instead of its material overlay.
     // Leave the off, restricted and unavailable states to the original theme.
-    private static void preferDrawable(Method blend, Field state, boolean card, boolean shape) {
+    private static void preferDrawable(Method blend, Field state, boolean card) {
         after(blend, p -> {
             if (!Boolean.TRUE.equals(p.getResult())) return;
             Object view = p.getThisObject();
             Object current = state.get(view);
             if (!card && !ordinary(view, current)) return;
-            if (shape || active(current)) p.setResult(false);
+            if (active(current)) p.setResult(false);
         });
-    }
-
-    static void installShape(Class<?> type) {
-        try {
-            Method blend = method(type, "getApplyBlendStyle");
-            Field state = field(type, "state");
-            if (blend.getReturnType() == boolean.class) preferDrawable(blend, state, false, true);
-        } catch (ReflectiveOperationException | LinkageError | SecurityException ignored) {
-            // Older versions already use shape drawables.
-        }
     }
 
     static boolean installSmall(ClassLoader loader, int background, int foreground) {
@@ -127,7 +117,7 @@ final class QSPluginColors {
                     tint(drawable, foreground);
                 }
             });
-            preferDrawable(blend, current, false, false);
+            preferDrawable(blend, current, false);
             return true;
         } catch (ReflectiveOperationException | LinkageError | SecurityException unsupported) {
             return false;
@@ -169,7 +159,7 @@ final class QSPluginColors {
                         && BaseHook.getBooleanField(tile, "warning")) return;
                 if (status.get(views) instanceof TextView s) s.setTextColor(foreground);
             });
-            preferDrawable(blend, current, true, false);
+            preferDrawable(blend, current, true);
             return true;
         } catch (ReflectiveOperationException | LinkageError | SecurityException unsupported) {
             return false;

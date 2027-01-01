@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Run the actual plugin color callbacks on a host JVM using small view doubles."""
+"""在主机上以简化视图执行实际磁贴配色和圆角轮廓回调。"""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -43,9 +43,36 @@ public class GradientDrawable extends Drawable {
     public void setColor(int c){assert isolated; count++; fill=c;}
 }
 """)
+    source('android.graphics.Outline', """
+public class Outline {
+    public int left, top, right, bottom;
+    public float radius, alpha=1f;
+    public void setRoundRect(int l, int t, int r, int b, float value) {
+        left=l; top=t; right=r; bottom=b; radius=value;
+    }
+    public void setAlpha(float value){ alpha=value; }
+}
+""")
+    source('android.view.ViewOutlineProvider', """
+public abstract class ViewOutlineProvider {
+    public abstract void getOutline(View view, android.graphics.Outline outline);
+}
+""")
+    source('android.view.View', """
+public class View {
+    public int width=200, height=204, writes;
+    private ViewOutlineProvider provider=new ViewOutlineProvider() {
+        @Override public void getOutline(View view, android.graphics.Outline outline) {}
+    };
+    public int getWidth(){ return width; }
+    public int getHeight(){ return height; }
+    public ViewOutlineProvider getOutlineProvider(){ return provider; }
+    public void setOutlineProvider(ViewOutlineProvider value){ provider=value; writes++; }
+}
+""")
     source('android.widget.ImageView', """
 import android.graphics.drawable.Drawable;
-public class ImageView {
+public class ImageView extends android.view.View {
     public Drawable icon = new Drawable();
     public Drawable getDrawable(){ return icon; }
 }
@@ -82,9 +109,17 @@ public interface IMethodHook { void after(HookParam p); }
     source(HOOK + '.base.BaseHook', imports + """
 import io.github.lingqiqi5211.ezhooktool.xposed.java.IMethodHook;
 import java.util.HashMap;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 public class BaseHook {
     public static final HashMap<String,IMethodHook> hooks = new HashMap<>();
+    public static Field findFieldIfExists(Class<?> type, String name) {
+        try {
+            Field field=type.getDeclaredField(name);
+            field.setAccessible(true);
+            return field;
+        } catch (NoSuchFieldException missing) { return null; }
+    }
     public static int getIntField(Object v, String key) {
         if ("activeBgColor".equals(key)) return ((State)v).activeBgColor;
         assert "state".equals(key);
@@ -109,6 +144,8 @@ public class BaseHook {
 public class QSTileItemIconView {
     public boolean card, isDetailTile;
     public State state;
+    public ImageView icon = new ImageView();
+    public void applyBlendColor(State state, boolean animate){}
     private boolean getApplyBlendStyle(){ return true; }
     private Drawable getActiveBackgroundDrawable(State state){ return null; }
     private void drawableTint(State state, Drawable drawable){}
@@ -138,6 +175,57 @@ public class QSCardItemView {
 import miui.systemui.controlcenter.qs.tileview.*;
 import static com.sevtinge.hyperceiler.libhook.base.BaseHook.*;
 public class ColorTest {
+    static void verifyShape() {
+        hooks.clear();
+        QSTileShape.install(QSCardItemView.class,18f);
+        assert hooks.isEmpty();
+        QSTileShape.install(QSTileItemIconView.class,18f);
+        // 单开圆角时不拦截原生混合背景，避免关闭状态只剩图标。
+        assert hooks.keySet().equals(java.util.Set.of("applyBlendColor"));
+        var tile=new QSTileItemIconView();
+        var s=new State();
+        tile.state=s;
+        var icon=tile.icon;
+        var original=icon.getOutlineProvider();
+        assert original!=null;
+        for (int state : new int[]{1,2,1,2}) {
+            s.state=state;
+            fire(tile,"applyBlendColor",null,s,state==2);
+            var provider=icon.getOutlineProvider();
+            assert provider!=null && provider!=original && icon.writes==1;
+            var outline=new android.graphics.Outline();
+            provider.getOutline(icon,outline);
+            assert outline.left==0 && outline.top==0;
+            assert outline.right==icon.getWidth() && outline.bottom==icon.getHeight();
+            assert outline.radius==18f && outline.alpha==0f;
+            icon.width+=2;
+            icon.height+=3;
+        }
+        // 列表复用到特殊磁贴后还原原有轮廓，重复回调不能再次写入。
+        for (int kind=0; kind<3; kind++) {
+            tile.card=kind==0;
+            tile.isDetailTile=kind==1;
+            s.activeBgColor=kind==2 ? 1 : 0;
+            int before=icon.writes;
+            fire(tile,"applyBlendColor",null,s,false);
+            fire(tile,"applyBlendColor",null,s,false);
+            assert icon.getOutlineProvider()==original && icon.writes==before+1;
+            tile.card=tile.isDetailTile=false;
+            s.activeBgColor=0;
+            fire(tile,"applyBlendColor",null,s,false);
+            assert icon.getOutlineProvider()!=original && icon.writes==before+2;
+        }
+        // 新状态可先于视图字段刷新。视图未绑定时不补造原生轮廓。
+        var special=new State();
+        special.activeBgColor=1;
+        fire(tile,"applyBlendColor",null,special,true);
+        assert icon.getOutlineProvider()==original;
+        icon.setOutlineProvider(null);
+        fire(tile,"applyBlendColor",null,s,false);
+        assert icon.getOutlineProvider()==null;
+        tile.icon=null;
+        fire(tile,"applyBlendColor",null,s,false);
+    }
     public static void main(String[] unused) {
         var absent = new ClassLoader(null){};
         assert !QSPluginColors.installSmall(absent,11,12);
@@ -216,11 +304,7 @@ public class ColorTest {
         tile.card=true;
         assert (boolean)fire(tile,"getApplyBlendStyle",true);
         tile.card=false;
-        hooks.clear();
-        QSPluginColors.installShape(QSTileItemIconView.class);
-        s.state=1;
-        assert !(boolean)fire(tile,"getApplyBlendStyle",true);
-        s.state=2;
+        verifyShape();
         hooks.clear();
         assert QSPluginColors.installSmall(loader,11,12);
         assert QSPluginColors.installCard(loader,21,22);
@@ -233,6 +317,7 @@ public class ColorTest {
 }
 """)
     subprocess.run(['javac', '-encoding', 'UTF-8', '--release', '17', '-d', root, SOURCE,
+                    SOURCE.with_name('QSTileShape.java'),
                     *root.rglob('*.java')], check=True)
     subprocess.run(['java', '-ea', '-cp', root, QS + '.ColorTest'], check=True)
 
@@ -240,4 +325,4 @@ public class ColorTest {
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as work:
         test(Path(work))
-    print('PASS plugin selection, enabled layers, glyphs, card labels, state and null handling')
+    print('通过：插件选择、配色、圆角开关态、轮廓复用与恢复、空值处理')

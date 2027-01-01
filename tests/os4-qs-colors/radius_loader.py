@@ -54,9 +54,16 @@ import android.graphics.drawable.*
 import java.net.URLClassLoader
 import java.io.File
 import com.sevtinge.hyperceiler.common.utils.PrefsBridge
-object QSPluginColors { fun installShape(type: Class<*>) = Unit }
+// 两个插件加载器的同名类必须分别绑定各自的半径。
+object QSTileShape {
+    val radii=mutableMapOf<Class<*>, Float>()
+    fun install(type: Class<*>, radius: Float) {
+        check(radii.put(type, radius)==null)
+    }
+}
 fun verify(view: Any, expected: Float) {
     val type=view.javaClass
+    check(QSTileShape.radii[type]==expected)
     fun call(name: String, p: Param) = callbacks.getValue(type to name)(p)
     val empty=Param(view,emptyArray())
     val actual=call("getCornerRadius", empty)
@@ -79,7 +86,7 @@ fun verify(view: Any, expected: Float) {
 }
 fun main(args: Array<String>) {
     CCGridForHyperOSKt.initCCGridForHyperOS(null)
-    check(PrefsBridge.reads==0)
+    check(PrefsBridge.reads==0 && QSTileShape.radii.isEmpty())
     val path=arrayOf(File(args.single()).toURI().toURL())
     fun instance(loader: ClassLoader): Any {
         val type=loader.loadClass("miui.systemui.controlcenter.qs.tileview.QSTileItemIconView")
@@ -96,8 +103,8 @@ fun main(args: Array<String>) {
             verify(first,72f)
         }
     }
-    check(PrefsBridge.reads==2)
-    println("PASS default 72, second loader 18, first unchanged, seven callbacks per loader")
+    check(PrefsBridge.reads==2 && QSTileShape.radii.size==2)
+    println("通过：两个加载器分别绑定半径 72 和 18，轮廓与原有七个回调一致")
 }
 """,
 }
