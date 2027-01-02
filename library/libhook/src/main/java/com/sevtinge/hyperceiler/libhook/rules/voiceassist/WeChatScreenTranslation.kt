@@ -9,6 +9,8 @@ import io.github.lingqiqi5211.ezhooktool.xposed.dsl.interceptHookMethod
 object WeChatScreenTranslation : BaseHook() {
     private const val SERVICE = "com.xiaomi.voiceassist.ScreenTranslationService"
 
+    private const val SCENE_REQUEST = "com.sevtinge.hyperceiler.extra.USER_SCREEN_TRANSLATION"
+
     override fun init() {
         val service = findClassIfExists(SERVICE) ?: return
         val bottom = findClassIfExists("$SERVICE\$d") ?: return
@@ -22,12 +24,16 @@ object WeChatScreenTranslation : BaseHook() {
         val policy = WeChatTranslationPolicy()
         registerHotReloadCleanup { policy.retire() }
 
+        if (api == WeChatTranslationApi.V84) markAssistantRequest(language)
+
         // 只处理明确的手动请求，保留切换应用、滚动、自动重启和无障碍检查的原有行为。
         service.interceptHookMethod("onStartCommand", Intent::class.java,
             Int::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!) { chain ->
             val intent = chain.getArg(0) as? Intent
             val menu = chain.getArg(1) == 0 && runCatching {
-                intent?.getBooleanExtra("extra_from_internal_menu", false) == true
+                intent != null && !intent.getBooleanExtra("extra_is_external_call", false) &&
+                    (intent.getBooleanExtra("extra_from_internal_menu", false) ||
+                        (api == WeChatTranslationApi.V84 && intent.getBooleanExtra(SCENE_REQUEST, false)))
             }.getOrDefault(false)
             policy.duringAction(menu) { chain.proceed() }
         }
@@ -57,6 +63,34 @@ object WeChatScreenTranslation : BaseHook() {
                 field.get(null) as? Set<*>
             }.getOrNull()
             policy.check(packages) { chain.proceed() as Boolean }
+        }
+    }
+
+    // 小爱 8.4 的悬浮菜单经场景指令启动翻译，和内部菜单用的是不同的入口。
+    // 只随本次请求传递标记，不改变小爱的内部菜单标志，也不把普通服务启动视为手动操作。
+    private fun markAssistantRequest(language: Class<*>) {
+        val bridge = findClassIfExists("gr0.a0") ?: return
+        val method = bridge.declaredMethods.singleOrNull {
+            it.name == "Q" && it.returnType == Void.TYPE && it.parameterTypes.let { args ->
+                args.size == 3 && args[0] == language && args[1] == String::class.java &&
+                    args[2].componentType?.name == "kotlin.Pair"
+            }
+        } ?: return
+        // 宿主与模块的 Kotlin 类加载器可能不同，沿用宿主实际声明的数组元素类型。
+        val item = method.parameterTypes[2].componentType ?: return
+        val marker = runCatching {
+            item.getConstructor(Any::class.java, Any::class.java).newInstance(SCENE_REQUEST, true)
+        }.getOrNull() ?: return
+        bridge.interceptHookMethod(method.name, *method.parameterTypes) { chain ->
+            val extras = chain.getArg(2) as? Array<*>
+            if (chain.getArg(1) != "startScreenTranslationService" || extras == null || extras.isNotEmpty()) {
+                return@interceptHookMethod chain.proceed()
+            }
+            val args = chain.args.toTypedArray()
+            args[2] = java.lang.reflect.Array.newInstance(item, 1).also {
+                java.lang.reflect.Array.set(it, 0, marker)
+            }
+            chain.proceed(args)
         }
     }
 }
